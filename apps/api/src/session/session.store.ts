@@ -1,0 +1,37 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { DeskSession } from './session.types.js';
+
+const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+const dataDir = process.env.DEV_ASSISTENT_DATA_DIR
+  ? path.resolve(process.env.DEV_ASSISTENT_DATA_DIR)
+  : path.resolve(moduleDir, '../../../data');
+const dataFile = path.join(dataDir, 'session.json');
+
+const EMPTY: DeskSession = {
+  activeProjectSlug: null,
+  updatedAt: null,
+};
+
+export class SessionStore {
+  async read(): Promise<DeskSession> {
+    try {
+      const raw = await readFile(dataFile, 'utf8');
+      const parsed = JSON.parse(raw) as DeskSession;
+      return {
+        activeProjectSlug: parsed.activeProjectSlug ?? null,
+        updatedAt: parsed.updatedAt ?? null,
+      };
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      if (err.code === 'ENOENT') return { ...EMPTY };
+      throw error;
+    }
+  }
+
+  async write(session: DeskSession): Promise<void> {
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(dataFile, JSON.stringify(session, null, 2), 'utf8');
+  }
+}

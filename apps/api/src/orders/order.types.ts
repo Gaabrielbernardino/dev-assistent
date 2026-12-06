@@ -1,6 +1,11 @@
 export type OrderStatus =
   | 'accepted_stub'
   | 'needs_confirmation'
+  | 'running'
+  | 'done'
+  | 'failed'
+  | 'cancelled'
+  | 'undone'
   | 'error'
   | 'rejected';
 
@@ -17,6 +22,12 @@ export type Order = {
   status: OrderStatus;
   confirmationPrompt: string | null;
   message: string | null;
+  agentSummary: string | null;
+  agentRunId: string | null;
+  /** Sessão Cursor (conversa) usada neste pedido. */
+  agentId: string | null;
+  /** Commit-ish git do working tree antes da execução (para Desfazer). */
+  undoBaseline: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -28,4 +39,6 @@ export type CreateOrderDto = {
 
 export type ConfirmOrderDto = {
   confirmed?: boolean;
+  /** Permite definir/corrigir o projeto na confirmação (ex.: sticky ausente). */
+  projectSlug?: string | null;
 };

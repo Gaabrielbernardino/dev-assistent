@@ -17,7 +17,15 @@ INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
     ("commit", re.compile(r"\b(commit|commitar|commita)\b", re.I)),
     ("push", re.compile(r"\b(push|pushe|force\s*push)\b", re.I)),
     ("merge", re.compile(r"\b(merge|mergi|mesclar)\b", re.I)),
-    ("delete", re.compile(r"\b(delete|apaga|apagar|remove|remover|exclui|excluir)\b", re.I)),
+    # delete destrutivo — "remova informação/texto/header" é UI, não delete
+    (
+        "delete",
+        re.compile(
+            r"\b(delete|apaga|apagar|exclui|excluir)\b|"
+            r"\b(remove|remover|remova)\b.{0,40}\b(arquivo|pasta|diretorio|branch|remote|projeto|secret|secrets)\b",
+            re.I,
+        ),
+    ),
     ("deploy", re.compile(r"\b(deploy|publica|publicar|release)\b", re.I)),
     (
         "review",
@@ -29,7 +37,8 @@ INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
     (
         "implement",
         re.compile(
-            r"\b(implementa|implemente|implementar|cria|crie|criar|adicione|adicionar)\b",
+            r"\b(implementa|implemente|implementar|cria|crie|criar|adicione|adicionar|"
+            r"remova|remover|remove|tire|tirar|altere|alterar|mude|mudar|atualize|atualizar)\b",
             re.I,
         ),
     ),
@@ -53,7 +62,7 @@ def _detect_intent(utterance: str) -> tuple[Intent, float]:
             return intent, confidence
     # "faca uma revisao" etc. — verbo genérico só conta com objeto de ação já coberto acima
     if re.search(r"\b(faca|faz|fazer)\b", normalized) and re.search(
-        r"\b(tela|feature|endpoint|api|componente)\b",
+        r"\b(tela|feature|endpoint|api|componente|header|ui)\b",
         normalized,
     ):
         return "implement", 0.75
@@ -148,26 +157,41 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
     project, project_confidence, candidates = _match_project(
         utterance, request.projects
     )
-    confidence = min(intent_confidence, project_confidence) if project else intent_confidence * 0.5
-    if project:
-        confidence = (intent_confidence + project_confidence) / 2
-
     high_impact = _is_high_impact(intent, utterance)
 
-    # Unknown project explicitly named
-    if (
+    # Nomeou um projeto que não existe → erro (não usa sticky).
+    named_unknown = (
         project is None
-        and re.search(r"projeto\s+\S+", utterance, re.I)
         and not candidates
-    ):
+        and bool(re.search(r"projeto\s+\S+", utterance, re.I))
+    )
+    if named_unknown:
         return InterpretResponse(
             intent=intent,
-            confidence=confidence,
+            confidence=min(intent_confidence, project_confidence, 0.35),
             highImpact=high_impact,
             status="error",
             message="Projeto não encontrado",
             source=source,
         )
+
+    # Sticky: projeto ativo da sessão (ou único cadastrado) quando o pedido não nomeia outro.
+    if project is None:
+        active = (request.activeProjectSlug or "").strip()
+        if active:
+            sticky = next((p for p in request.projects if p.slug == active), None)
+            if sticky is not None:
+                project = sticky
+                project_confidence = 0.88
+                candidates = []
+        elif len(request.projects) == 1:
+            project = request.projects[0]
+            project_confidence = 0.8
+            candidates = []
+
+    confidence = min(intent_confidence, project_confidence) if project else intent_confidence * 0.5
+    if project:
+        confidence = (intent_confidence + project_confidence) / 2
 
     # Ambiguous / missing project
     if project is None:
@@ -175,7 +199,7 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
         prompt = (
             "Não entendi qual projeto. "
             + (f"Seria um destes: {names}? " if candidates else "")
-            + "Pode repetir nomeando o projeto?"
+            + "Escolha o projeto na confirmação ou repita nomeando-o."
         )
         return InterpretResponse(
             intent=intent if intent != "unknown" else "unknown",

@@ -27,6 +27,7 @@ class InterpretRequest(BaseModel):
     utterance: str = Field(default="")
     projects: list[ProjectRef] = Field(default_factory=list)
     source: Literal["voice", "text", "device"] = "text"
+    activeProjectSlug: str | None = None
 
 
 class InterpretResponse(BaseModel):

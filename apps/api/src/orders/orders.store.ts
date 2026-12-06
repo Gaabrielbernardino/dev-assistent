@@ -26,4 +26,13 @@ export class OrdersStore {
     await mkdir(dataDir, { recursive: true });
     await writeFile(dataFile, JSON.stringify(orders, null, 2), 'utf8');
   }
+
+  async update(
+    mutator: (orders: Order[]) => Order[] | Promise<Order[]>,
+  ): Promise<Order[]> {
+    const orders = await this.readAll();
+    const next = await mutator(orders);
+    await this.writeAll(next);
+    return next;
+  }
 }

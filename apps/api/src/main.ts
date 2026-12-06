@@ -1,3 +1,7 @@
+import { loadRootEnv } from './load-env.js';
+
+loadRootEnv();
+
 import { NestFactory } from '@nestjs/core';
 import { AppModule, ObserveInstrument } from './app.module.js';
 

@@ -1,23 +1,39 @@
 import {
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import {
+  cancelCursorAgent,
+  runCursorAgent,
+} from '../agent/cursor-agent.runner.js';
+import {
+  captureUndoBaseline,
+  restoreUndoBaseline,
+} from '../agent/git-undo.js';
 import { interpretUtterance } from '../orchestrator/orchestrator.client.js';
 import { ProjectsService } from '../projects/projects.service.js';
+import { SessionService } from '../session/session.service.js';
 import type { CreateOrderDto, Order } from './order.types.js';
 import { OrdersStore } from './orders.store.js';
 
 @Injectable()
 export class OrdersService {
   private readonly store = new OrdersStore();
+  private readonly logger = new Logger(OrdersService.name);
 
-  constructor(private readonly projectsService: ProjectsService) {}
+  constructor(
+    private readonly projectsService: ProjectsService,
+    private readonly sessionService: SessionService,
+  ) {}
 
   async list(): Promise<Order[]> {
     const orders = await this.store.readAll();
-    return orders.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return orders
+      .map((order) => this.normalize(order))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   async getById(id: string): Promise<Order> {
@@ -26,7 +42,7 @@ export class OrdersService {
     if (!order) {
       throw new NotFoundException('Pedido não encontrado');
     }
-    return order;
+    return this.normalize(order);
   }
 
   async create(dto: CreateOrderDto): Promise<Order> {
@@ -35,7 +51,7 @@ export class OrdersService {
     const now = new Date().toISOString();
 
     if (!utterance) {
-      const order: Order = {
+      const order = this.normalize({
         id: randomUUID(),
         utterance: '',
         source,
@@ -46,17 +62,26 @@ export class OrdersService {
         status: 'error',
         confirmationPrompt: null,
         message: 'Pedido vazio',
+        agentSummary: null,
+        agentRunId: null,
+        agentId: null,
+        undoBaseline: null,
         createdAt: now,
         updatedAt: now,
-      };
-      await this.append(order);
+      });
+      await this.store.update((orders) => {
+        orders.push(order);
+        return orders;
+      });
       return order;
     }
 
     const projects = await this.projectsService.list();
+    const activeProjectSlug = await this.sessionService.getActiveProjectSlug();
     const interpreted = await interpretUtterance({
       utterance,
       source,
+      activeProjectSlug,
       projects: projects.map((project) => ({
         slug: project.slug,
         name: project.name,
@@ -64,7 +89,7 @@ export class OrdersService {
       })),
     });
 
-    const order: Order = {
+    let order = this.normalize({
       id: randomUUID(),
       utterance,
       source: interpreted.source,
@@ -75,69 +100,390 @@ export class OrdersService {
       status: interpreted.status,
       confirmationPrompt: interpreted.confirmationPrompt ?? null,
       message: interpreted.message ?? null,
+      agentSummary: null,
+      agentRunId: null,
+      agentId: null,
+      undoBaseline: null,
       createdAt: now,
       updatedAt: now,
-    };
+    });
 
-    await this.append(order);
+    await this.store.update((orders) => {
+      orders.push(order);
+      return orders;
+    });
+
+    if (order.projectSlug) {
+      await this.sessionService.touchProject(order.projectSlug);
+    }
+
+    if (order.status === 'accepted_stub') {
+      order = await this.beginExecution(order.id);
+    }
+
     return order;
   }
 
-  async confirm(id: string): Promise<Order> {
-    const orders = await this.store.readAll();
-    const index = orders.findIndex((item) => item.id === id);
-    if (index < 0) {
-      throw new NotFoundException('Pedido não encontrado');
-    }
+  async confirm(
+    id: string,
+    body: { projectSlug?: string | null } = {},
+  ): Promise<Order> {
+    const overrideSlug = body.projectSlug?.trim() || null;
 
-    const current = orders[index];
-    if (current.status !== 'needs_confirmation') {
+    await this.store.update(async (orders) => {
+      const index = orders.findIndex((item) => item.id === id);
+      if (index < 0) {
+        throw new NotFoundException('Pedido não encontrado');
+      }
+
+      const current = this.normalize(orders[index]);
+      if (current.status !== 'needs_confirmation') {
+        throw new ConflictException(
+          'Só é possível confirmar pedidos em needs_confirmation',
+        );
+      }
+
+      let projectSlug = overrideSlug ?? current.projectSlug;
+      if (!projectSlug) {
+        projectSlug = await this.sessionService.getActiveProjectSlug();
+      }
+      if (!projectSlug) {
+        throw new ConflictException(
+          'Selecione um projeto antes de confirmar este pedido',
+        );
+      }
+      const project = await this.projectsService.getBySlug(projectSlug);
+      if (!project) {
+        throw new ConflictException(`Projeto não encontrado: ${projectSlug}`);
+      }
+
+      orders[index] = {
+        ...current,
+        projectSlug,
+        status: 'accepted_stub',
+        confirmationPrompt: null,
+        message: `Confirmado pelo usuário (${projectSlug})`,
+        updatedAt: new Date().toISOString(),
+      };
+      return orders;
+    });
+
+    const confirmed = await this.getById(id);
+    if (confirmed.projectSlug) {
+      await this.sessionService.touchProject(confirmed.projectSlug);
+    }
+    return this.beginExecution(id);
+  }
+
+  async cancel(id: string): Promise<Order> {
+    const current = await this.getById(id);
+    if (current.status !== 'running') {
       throw new ConflictException(
-        'Só é possível confirmar pedidos em needs_confirmation',
+        'Só é possível parar pedidos em execução (running)',
       );
     }
 
-    const updated: Order = {
-      ...current,
-      status: 'accepted_stub',
-      confirmationPrompt: null,
-      message: 'Confirmado pelo usuário (stub)',
-      updatedAt: new Date().toISOString(),
-    };
-    orders[index] = updated;
-    await this.store.writeAll(orders);
-    return updated;
+    const cancelled = await this.patchOrder(id, {
+      status: 'cancelled',
+      message: 'Execução interrompida pelo usuário.',
+      agentSummary: 'Parado pelo usuário.',
+    });
+
+    try {
+      await cancelCursorAgent(id);
+    } catch (error) {
+      this.logger.warn(
+        `Falha ao cancelar run Cursor do pedido ${id}`,
+        error as Error,
+      );
+    }
+
+    return cancelled;
+  }
+
+  async undo(id: string): Promise<Order> {
+    const current = await this.getById(id);
+    if (current.status !== 'done') {
+      throw new ConflictException(
+        'Só é possível desfazer o pedido concluído mais recente (done)',
+      );
+    }
+    if (!current.undoBaseline) {
+      throw new ConflictException(
+        'Este pedido não tem snapshot para desfazer — não é seguro restaurar o código',
+      );
+    }
+    if (!current.projectSlug) {
+      throw new ConflictException('Pedido sem projeto');
+    }
+
+    const latestDone = (await this.list()).find(
+      (item) =>
+        item.projectSlug === current.projectSlug && item.status === 'done',
+    );
+    if (!latestDone || latestDone.id !== current.id) {
+      throw new ConflictException(
+        'Só o pedido concluído mais recente deste projeto pode ser desfeito',
+      );
+    }
+
+    const project = await this.projectsService.getBySlug(current.projectSlug);
+    if (!project?.localPath) {
+      throw new ConflictException(
+        'Projeto sem caminho local — não é possível desfazer',
+      );
+    }
+
+    const result = await restoreUndoBaseline(
+      project.localPath,
+      current.undoBaseline,
+      { orderId: current.id },
+    );
+    if (!result.ok) {
+      throw new ConflictException(result.summary);
+    }
+
+    const recoveryNote = result.recoveryRef
+      ? `\nRecuperação disponível: ${result.recoveryRef}`
+      : '';
+
+    return this.patchOrder(id, {
+      status: 'undone',
+      message: 'Alterações deste pedido desfeitas no código (com snapshot de recuperação).',
+      agentSummary: [
+        current.agentSummary?.trim(),
+        '',
+        '—',
+        result.summary + recoveryNote,
+      ]
+        .filter((part) => part !== undefined)
+        .join('\n')
+        .trim(),
+      undoBaseline: null,
+    });
   }
 
   async reject(id: string): Promise<Order> {
+    const updatedList = await this.store.update((orders) => {
+      const index = orders.findIndex((item) => item.id === id);
+      if (index < 0) {
+        throw new NotFoundException('Pedido não encontrado');
+      }
+
+      const current = this.normalize(orders[index]);
+      if (current.status !== 'needs_confirmation') {
+        throw new ConflictException(
+          'Só é possível rejeitar pedidos em needs_confirmation',
+        );
+      }
+
+      orders[index] = {
+        ...current,
+        status: 'rejected',
+        confirmationPrompt: null,
+        message: 'Rejeitado pelo usuário',
+        updatedAt: new Date().toISOString(),
+      };
+      return orders;
+    });
+
+    return this.normalize(updatedList.find((item) => item.id === id)!);
+  }
+
+  private async beginExecution(orderId: string): Promise<Order> {
     const orders = await this.store.readAll();
-    const index = orders.findIndex((item) => item.id === id);
-    if (index < 0) {
+    const current = orders.find((item) => item.id === orderId);
+    if (!current) {
       throw new NotFoundException('Pedido não encontrado');
     }
 
-    const current = orders[index];
-    if (current.status !== 'needs_confirmation') {
-      throw new ConflictException(
-        'Só é possível rejeitar pedidos em needs_confirmation',
-      );
+    const normalized = this.normalize(current);
+
+    if (!normalized.projectSlug) {
+      return this.patchOrder(orderId, {
+        status: 'failed',
+        message: 'Pedido sem projeto — não é possível executar no Cursor.',
+      });
     }
 
-    const updated: Order = {
-      ...current,
-      status: 'rejected',
-      confirmationPrompt: null,
-      message: 'Rejeitado pelo usuário',
-      updatedAt: new Date().toISOString(),
-    };
-    orders[index] = updated;
-    await this.store.writeAll(orders);
-    return updated;
+    const project = await this.projectsService.getBySlug(normalized.projectSlug);
+    if (!project?.localPath) {
+      return this.patchOrder(orderId, {
+        status: 'accepted_stub',
+        message:
+          'Pedido aceito, mas o projeto não tem caminho local. Configure localPath em Projetos para executar no Cursor.',
+      });
+    }
+
+    const priorSummaries = await this.recentSummariesForProject(
+      normalized.projectSlug,
+      orderId,
+    );
+
+    const undoBaseline = await captureUndoBaseline(project.localPath);
+    const continuing = Boolean(project.cursorAgentId);
+    const running = await this.patchOrder(orderId, {
+      status: 'running',
+      message: continuing
+        ? 'Continuando no Cursor (mesmo contexto)…'
+        : 'Executando no Cursor…',
+      agentId: project.cursorAgentId,
+      undoBaseline,
+    });
+
+    void this.executeInBackground(orderId, {
+      utterance: normalized.utterance,
+      intent: normalized.intent,
+      projectName: project.name,
+      projectSlug: project.slug,
+      localPath: project.localPath,
+      agentId: project.cursorAgentId,
+      priorSummaries,
+    });
+
+    return running;
   }
 
-  private async append(order: Order): Promise<void> {
+  private async recentSummariesForProject(
+    projectSlug: string,
+    excludeOrderId: string,
+  ): Promise<string[]> {
     const orders = await this.store.readAll();
-    orders.push(order);
-    await this.store.writeAll(orders);
+    return orders
+      .filter(
+        (item) =>
+          item.projectSlug === projectSlug &&
+          item.id !== excludeOrderId &&
+          item.status === 'done' &&
+          Boolean(item.agentSummary),
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 3)
+      .reverse()
+      .map((item) => {
+        const head = item.utterance?.trim() || '(sem texto)';
+        return `Pedido: ${head}\n${item.agentSummary}`;
+      });
+  }
+
+  private async patchOrder(
+    orderId: string,
+    patch: Partial<Order>,
+  ): Promise<Order> {
+    const updatedList = await this.store.update((orders) => {
+      const index = orders.findIndex((item) => item.id === orderId);
+      if (index < 0) {
+        throw new NotFoundException('Pedido não encontrado');
+      }
+      orders[index] = {
+        ...this.normalize(orders[index]),
+        ...patch,
+        updatedAt: new Date().toISOString(),
+      };
+      return orders;
+    });
+    return this.normalize(updatedList.find((item) => item.id === orderId)!);
+  }
+
+  private async executeInBackground(
+    orderId: string,
+    input: {
+      utterance: string;
+      intent: string | null;
+      projectName: string;
+      projectSlug: string;
+      localPath: string;
+      agentId: string | null;
+      priorSummaries: string[];
+    },
+  ): Promise<void> {
+    try {
+      const result = await runCursorAgent(orderId, input);
+      if (result.agentId) {
+        await this.projectsService.setCursorAgentId(
+          input.projectSlug,
+          result.agentId,
+        );
+      }
+      await this.finishExecution(orderId, result);
+    } catch (error) {
+      this.logger.error(`Falha no runner do pedido ${orderId}`, error as Error);
+      await this.finishExecution(orderId, {
+        ok: false,
+        summary:
+          error instanceof Error
+            ? error.message
+            : 'Falha inesperada ao executar no Cursor',
+      });
+    }
+  }
+
+  private async finishExecution(
+    orderId: string,
+    result: {
+      ok: boolean;
+      cancelled?: boolean;
+      summary: string;
+      runId?: string;
+      agentId?: string;
+    },
+  ): Promise<void> {
+    await this.store.update((orders) => {
+      const index = orders.findIndex((item) => item.id === orderId);
+      if (index < 0) return orders;
+
+      const current = this.normalize(orders[index]);
+      // Já parado via API: só completa metadados do run, sem sobrescrever status.
+      if (current.status === 'cancelled') {
+        orders[index] = {
+          ...current,
+          agentSummary: result.summary || current.agentSummary,
+          agentRunId: result.runId ?? current.agentRunId,
+          agentId: result.agentId ?? current.agentId,
+          updatedAt: new Date().toISOString(),
+        };
+        return orders;
+      }
+
+      if (current.status !== 'running') return orders;
+
+      if (result.cancelled) {
+        orders[index] = {
+          ...current,
+          status: 'cancelled',
+          message: 'Execução interrompida pelo usuário.',
+          agentSummary: result.summary,
+          agentRunId: result.runId ?? null,
+          agentId: result.agentId ?? current.agentId,
+          updatedAt: new Date().toISOString(),
+        };
+        return orders;
+      }
+
+      orders[index] = {
+        ...current,
+        status: result.ok ? 'done' : 'failed',
+        message: result.ok
+          ? result.agentId && current.agentId
+            ? 'Pedido executado no Cursor (continuação da sessão).'
+            : 'Pedido executado no Cursor.'
+          : 'Falha ao executar no Cursor.',
+        agentSummary: result.summary,
+        agentRunId: result.runId ?? null,
+        agentId: result.agentId ?? current.agentId,
+        updatedAt: new Date().toISOString(),
+      };
+      return orders;
+    });
+  }
+
+  private normalize(order: Order): Order {
+    return {
+      ...order,
+      agentSummary: order.agentSummary ?? null,
+      agentRunId: order.agentRunId ?? null,
+      agentId: order.agentId ?? null,
+      undoBaseline: order.undoBaseline ?? null,
+    };
   }
 }

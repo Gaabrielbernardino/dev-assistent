@@ -7,6 +7,8 @@ export type Project = {
   name: string;
   slug: string;
   speakableAlias: string;
+  localPath: string | null;
+  cursorAgentId: string | null;
   createdAt: string;
 };
 
@@ -50,6 +52,7 @@ export function createProject(input: {
   name: string;
   speakableAlias: string;
   slug?: string;
+  localPath?: string;
 }) {
   return request<Project>("/projects", {
     method: "POST",
@@ -57,9 +60,35 @@ export function createProject(input: {
   });
 }
 
+export function updateProject(
+  id: string,
+  input: {
+    name?: string;
+    speakableAlias?: string;
+    slug?: string;
+    localPath?: string | null;
+  },
+) {
+  return request<Project>(`/projects/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
 export function deleteProject(id: string) {
   return request<void>(`/projects/${id}`, { method: "DELETE" });
 }
+
+export type OrderStatus =
+  | "accepted_stub"
+  | "needs_confirmation"
+  | "running"
+  | "done"
+  | "failed"
+  | "cancelled"
+  | "undone"
+  | "error"
+  | "rejected";
 
 export type Order = {
   id: string;
@@ -69,9 +98,13 @@ export type Order = {
   intent: string | null;
   confidence: number;
   highImpact: boolean;
-  status: "accepted_stub" | "needs_confirmation" | "error" | "rejected";
+  status: OrderStatus;
   confirmationPrompt: string | null;
   message: string | null;
+  agentSummary: string | null;
+  agentRunId: string | null;
+  agentId: string | null;
+  undoBaseline: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -86,14 +119,48 @@ export function createOrder(input: {
   });
 }
 
-export function confirmOrder(id: string) {
-  return request<Order>(`/orders/${id}/confirm`, { method: "POST" });
+export function getOrder(id: string) {
+  return request<Order>(`/orders/${id}`);
+}
+
+export function confirmOrder(
+  id: string,
+  body: { projectSlug?: string | null } = {},
+) {
+  return request<Order>(`/orders/${id}/confirm`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }
 
 export function rejectOrder(id: string) {
   return request<Order>(`/orders/${id}/reject`, { method: "POST" });
 }
 
+export function cancelOrder(id: string) {
+  return request<Order>(`/orders/${id}/cancel`, { method: "POST" });
+}
+
+export function undoOrder(id: string) {
+  return request<Order>(`/orders/${id}/undo`, { method: "POST" });
+}
+
 export function listOrders() {
   return request<Order[]>("/orders");
+}
+
+export type DeskSession = {
+  activeProjectSlug: string | null;
+  updatedAt: string | null;
+  expiresAt: string | null;
+  ttlMinutes: number;
+  active: boolean;
+};
+
+export function getSession() {
+  return request<DeskSession>("/session");
+}
+
+export function clearSession() {
+  return request<DeskSession>("/session", { method: "DELETE" });
 }

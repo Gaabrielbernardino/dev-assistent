@@ -77,3 +77,30 @@ def test_b1_empty_utterance():
     result = interpret(InterpretRequest(utterance="   ", projects=[DEV]))
     assert result.status == "error"
     assert result.message == "Pedido vazio"
+
+
+def test_sticky_active_project_without_naming():
+    result = interpret(
+        InterpretRequest(
+            utterance="Remova a informação de Mesa de Pedidos do header",
+            projects=[DEV, OTHER],
+            activeProjectSlug="dev-assistent",
+            source="text",
+        )
+    )
+    assert result.projectSlug == "dev-assistent"
+    assert result.intent == "implement"
+    assert result.status == "accepted_stub"
+    assert result.highImpact is False
+
+
+def test_single_project_used_when_unnamed():
+    result = interpret(
+        InterpretRequest(
+            utterance="adicione um botão no header",
+            projects=[DEV],
+        )
+    )
+    assert result.projectSlug == "dev-assistent"
+    assert result.intent == "implement"
+    assert result.status == "accepted_stub"

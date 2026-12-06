@@ -28,12 +28,25 @@ export class OrdersController {
   }
 
   @Post(':id/confirm')
-  confirm(@Param('id') id: string): Promise<Order> {
-    return this.ordersService.confirm(id);
+  confirm(
+    @Param('id') id: string,
+    @Body() body: { projectSlug?: string | null } = {},
+  ): Promise<Order> {
+    return this.ordersService.confirm(id, body);
   }
 
   @Post(':id/reject')
   reject(@Param('id') id: string): Promise<Order> {
     return this.ordersService.reject(id);
+  }
+
+  @Post(':id/cancel')
+  cancel(@Param('id') id: string): Promise<Order> {
+    return this.ordersService.cancel(id);
+  }
+
+  @Post(':id/undo')
+  undo(@Param('id') id: string): Promise<Order> {
+    return this.ordersService.undo(id);
   }
 }

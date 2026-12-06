@@ -22,13 +22,23 @@ function slugify(value: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
+function normalize(project: Project): Project {
+  return {
+    ...project,
+    localPath: project.localPath ?? null,
+    cursorAgentId: project.cursorAgentId ?? null,
+  };
+}
+
 @Injectable()
 export class ProjectsService {
   private readonly store = new ProjectsStore();
 
   async list(): Promise<Project[]> {
     const projects = await this.store.readAll();
-    return projects.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+    return projects
+      .map(normalize)
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   }
 
   async getById(id: string): Promise<Project> {
@@ -37,7 +47,13 @@ export class ProjectsService {
     if (!project) {
       throw new NotFoundException('Projeto não encontrado');
     }
-    return project;
+    return normalize(project);
+  }
+
+  async getBySlug(slug: string): Promise<Project | null> {
+    const projects = await this.store.readAll();
+    const project = projects.find((item) => item.slug === slug);
+    return project ? normalize(project) : null;
   }
 
   async create(dto: CreateProjectDto): Promise<Project> {
@@ -52,6 +68,8 @@ export class ProjectsService {
       throw new BadRequestException('slug inválido');
     }
 
+    const localPath = dto.localPath?.trim() || null;
+
     const projects = await this.store.readAll();
     if (projects.some((item) => item.slug === slug)) {
       throw new ConflictException(`Já existe um projeto com slug "${slug}"`);
@@ -62,6 +80,8 @@ export class ProjectsService {
       name,
       slug,
       speakableAlias,
+      localPath,
+      cursorAgentId: null,
       createdAt: new Date().toISOString(),
     };
 
@@ -77,10 +97,14 @@ export class ProjectsService {
       throw new NotFoundException('Projeto não encontrado');
     }
 
-    const current = projects[index];
+    const current = normalize(projects[index]);
     const nextName = dto.name?.trim() ?? current.name;
     const nextAlias = dto.speakableAlias?.trim() ?? current.speakableAlias;
     const nextSlug = dto.slug ? slugify(dto.slug) : current.slug;
+    const nextPath =
+      dto.localPath === undefined
+        ? current.localPath
+        : dto.localPath?.trim() || null;
 
     if (!nextName || !nextAlias || !nextSlug) {
       throw new BadRequestException('Dados inválidos');
@@ -95,6 +119,24 @@ export class ProjectsService {
       name: nextName,
       speakableAlias: nextAlias,
       slug: nextSlug,
+      localPath: nextPath,
+    };
+    projects[index] = updated;
+    await this.store.writeAll(projects);
+    return updated;
+  }
+
+  async setCursorAgentId(
+    slug: string,
+    cursorAgentId: string | null,
+  ): Promise<Project | null> {
+    const projects = await this.store.readAll();
+    const index = projects.findIndex((item) => item.slug === slug);
+    if (index < 0) return null;
+
+    const updated: Project = {
+      ...normalize(projects[index]),
+      cursorAgentId,
     };
     projects[index] = updated;
     await this.store.writeAll(projects);

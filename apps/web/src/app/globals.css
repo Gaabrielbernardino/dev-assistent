@@ -1,15 +1,277 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #0f1419;
-  --fg: #e8eef4;
-  --accent: #3d9cf0;
+  --paper: #f3f2ee;
+  --stage: #d8d8d8;
+  --ink: #111111;
+  --muted: #5a5a56;
+  --line: rgba(17, 17, 17, 0.1);
+  --grid: rgba(17, 17, 17, 0.055);
+  --accent: #1ad4c5;
+  --selection: #c9efe9;
 }
 
-body {
-  margin: 0;
-  min-height: 100vh;
-  background: radial-gradient(ellipse at top, #1a2430 0%, var(--bg) 55%);
-  color: var(--fg);
-  font-family: "Segoe UI", system-ui, sans-serif;
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--ink);
+    background: var(--paper);
+    font-family: var(--font-sans), "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background: var(--selection);
+    color: var(--ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 3px;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+}
+
+.page-grid {
+  background-image:
+    linear-gradient(to right, var(--grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid) 1px, transparent 1px);
+  background-size: 72px 72px;
+  background-position: center top;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes orbit-a {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orbit-b {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes companion-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+@keyframes eye-pulse {
+  0%,
+  100% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.rise {
+  animation: rise 0.85s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.rise-2 {
+  animation: rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both;
+}
+.rise-3 {
+  animation: rise 0.95s cubic-bezier(0.16, 1, 0.3, 1) 0.18s both;
+}
+
+.orbit-a {
+  animation: orbit-a 28s linear infinite;
+  transform-origin: center;
+}
+.orbit-b {
+  animation: orbit-b 40s linear infinite;
+  transform-origin: center;
+}
+.orbit-c {
+  animation: orbit-a 52s linear infinite;
+  transform-origin: center;
+}
+
+.companion-bob {
+  animation: companion-bob 4.8s ease-in-out infinite;
+}
+
+.eye-glow {
+  animation: eye-pulse 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .rise-2,
+  .rise-3,
+  .orbit-a,
+  .orbit-b,
+  .orbit-c,
+  .companion-bob,
+  .eye-glow {
+    animation: none;
+  }
+}
+
+/* Resumos do Cursor (markdown) */
+.agent-md {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  overflow-x: auto;
+}
+
+.agent-md > :first-child {
+  margin-top: 0;
+}
+
+.agent-md > :last-child {
+  margin-bottom: 0;
+}
+
+.agent-md h1,
+.agent-md h2,
+.agent-md h3,
+.agent-md h4 {
+  margin: 1rem 0 0.4rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.agent-md h1 {
+  font-size: 1.15rem;
+}
+.agent-md h2 {
+  font-size: 1.05rem;
+}
+.agent-md h3,
+.agent-md h4 {
+  font-size: 0.95rem;
+}
+
+.agent-md p,
+.agent-md ul,
+.agent-md ol,
+.agent-md blockquote,
+.agent-md pre,
+.agent-md table {
+  margin: 0.65rem 0;
+}
+
+.agent-md ul,
+.agent-md ol {
+  padding-left: 1.2rem;
+}
+
+.agent-md li {
+  margin: 0.2rem 0;
+}
+
+.agent-md li + li {
+  margin-top: 0.25rem;
+}
+
+.agent-md strong {
+  font-weight: 600;
+}
+
+.agent-md a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.agent-md code {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.8em;
+  padding: 0.1em 0.35em;
+  border-radius: 0.3rem;
+  background: rgba(17, 17, 17, 0.06);
+}
+
+.agent-md pre {
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--line);
+  background: rgba(17, 17, 17, 0.04);
+  overflow-x: auto;
+}
+
+.agent-md pre code {
+  padding: 0;
+  background: transparent;
+  font-size: 0.78rem;
+}
+
+.agent-md blockquote {
+  margin-left: 0;
+  padding-left: 0.85rem;
+  border-left: 3px solid rgba(17, 17, 17, 0.18);
+  color: var(--muted);
+}
+
+.agent-md table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+  display: block;
+  overflow-x: auto;
+}
+
+.agent-md thead {
+  background: rgba(17, 17, 17, 0.04);
+}
+
+.agent-md th,
+.agent-md td {
+  border: 1px solid var(--line);
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.agent-md th {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.agent-md hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 1rem 0;
+}
+
+.agent-md--compact {
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.agent-md--compact h1,
+.agent-md--compact h2,
+.agent-md--compact h3 {
+  font-size: 0.85rem;
+  margin-top: 0.65rem;
 }

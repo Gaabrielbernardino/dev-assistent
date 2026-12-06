@@ -1,21 +1,120 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
+  cancelOrder,
+  clearSession,
   confirmOrder,
   createOrder,
+  getOrder,
+  getSession,
+  listOrders,
+  listProjects,
   rejectOrder,
+  undoOrder,
+  type DeskSession,
   type Order,
+  type Project,
 } from "@/lib/api";
+import {
+  AgentMarkdown,
+  markdownPlainText,
+} from "@/components/AgentMarkdown";
+import { BrandMark } from "@/components/CharacterMark";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
+import {
+  bucketFor,
+  groupOrdersByDay,
+  intentLabel,
+  shortTime,
+  statusLabel,
+  statusTone,
+} from "./ask-labels";
+
+type ProjectFilter = "all" | "active" | string;
 
 export default function AskPage() {
   const speech = useSpeechRecognition("pt-BR");
   const [order, setOrder] = useState<Order | null>(null);
+  const [history, setHistory] = useState<Order[]>([]);
+  const [session, setSession] = useState<DeskSession | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastSource, setLastSource] = useState<"voice" | "text">("voice");
+  const [projectFilter, setProjectFilter] = useState<ProjectFilter>("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | Order["status"]>(
+    "all",
+  );
+  const [showStatusFilter, setShowStatusFilter] = useState(false);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [confirmProjectSlug, setConfirmProjectSlug] = useState("");
+  const composerEndRef = useRef<HTMLDivElement | null>(null);
+  const queueScrollRef = useRef<HTMLDivElement | null>(null);
+
+  async function refreshHistory() {
+    try {
+      const items = await listOrders();
+      setHistory(items.slice(0, 80));
+    } catch {
+      // histórico é auxiliar
+    }
+  }
+
+  async function refreshSession() {
+    try {
+      setSession(await getSession());
+    } catch {
+      // sessão é auxiliar
+    }
+  }
+
+  useEffect(() => {
+    void refreshHistory();
+    void refreshSession();
+    void listProjects()
+      .then(setProjects)
+      .catch(() => setProjects([]));
+  }, []);
+
+  useEffect(() => {
+    if (!order || order.status !== "needs_confirmation") {
+      setConfirmProjectSlug("");
+      return;
+    }
+    setConfirmProjectSlug(
+      order.projectSlug ??
+        session?.activeProjectSlug ??
+        projects[0]?.slug ??
+        "",
+    );
+  }, [order, session?.activeProjectSlug, projects]);
+
+  useEffect(() => {
+    if (!order || order.status !== "running") return;
+    const timer = window.setInterval(() => {
+      void getOrder(order.id)
+        .then((next) => {
+          setOrder(next);
+          if (
+            next.status === "done" ||
+            next.status === "failed" ||
+            next.status === "cancelled"
+          ) {
+            void refreshHistory();
+          }
+        })
+        .catch(() => undefined);
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [order]);
+
+  useEffect(() => {
+    const root = queueScrollRef.current;
+    if (!root) return;
+    root.scrollTop = 0;
+  }, [history.length]);
 
   async function submitUtterance(utterance: string, source: "voice" | "text") {
     const text = utterance.trim();
@@ -29,9 +128,15 @@ export default function AskPage() {
     try {
       const created = await createOrder({ utterance: text, source });
       setOrder(created);
+      if (created.projectSlug) setProjectFilter(created.projectSlug);
+      void refreshHistory();
+      void refreshSession();
       if (source === "voice") {
         speech.setTranscript(text);
       }
+      requestAnimationFrame(() => {
+        composerEndRef.current?.scrollIntoView({ block: "end" });
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao enviar pedido");
     } finally {
@@ -51,10 +156,21 @@ export default function AskPage() {
 
   async function onConfirm() {
     if (!order) return;
+    const projectSlug =
+      confirmProjectSlug.trim() ||
+      order.projectSlug ||
+      session?.activeProjectSlug ||
+      null;
+    if (!projectSlug) {
+      setError("Escolha um projeto antes de confirmar.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      setOrder(await confirmOrder(order.id));
+      setOrder(await confirmOrder(order.id, { projectSlug }));
+      void refreshHistory();
+      void refreshSession();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao confirmar");
     } finally {
@@ -68,6 +184,7 @@ export default function AskPage() {
     setError(null);
     try {
       setOrder(await rejectOrder(order.id));
+      void refreshHistory();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao rejeitar");
     } finally {
@@ -75,150 +192,694 @@ export default function AskPage() {
     }
   }
 
+  async function onStop() {
+    if (!order || order.status !== "running") return;
+    setBusy(true);
+    setError(null);
+    try {
+      setOrder(await cancelOrder(order.id));
+      void refreshHistory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao parar");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const latestDoneOrderIdForProject = useMemo(() => {
+    if (!order?.projectSlug) return null;
+    return (
+      history.find(
+        (item) =>
+          item.projectSlug === order.projectSlug && item.status === "done",
+      )?.id ?? null
+    );
+  }, [history, order?.projectSlug]);
+
+  async function onUndo() {
+    if (!order?.undoBaseline) return;
+    if (
+      !window.confirm(
+        "Desfazer as alterações deste pedido no código? Isso restaura o working tree ao estado de antes da execução.",
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      setOrder(await undoOrder(order.id));
+      void refreshHistory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao desfazer");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const canUndo =
+    Boolean(order?.undoBaseline) &&
+    order?.status === "done" &&
+    order.id === latestDoneOrderIdForProject;
+
   const listening = speech.status === "listening";
   const showFallbackHint =
     speech.status === "unsupported" ||
     speech.status === "denied" ||
     speech.status === "error";
 
+  const stageHint = useMemo(() => {
+    if (busy) return "Processando o pedido…";
+    if (listening) return "Ouvindo — diga o próximo pedido.";
+    if (showFallbackHint) return "Mic indisponível — use o campo abaixo.";
+    if (order?.status === "needs_confirmation") {
+      return "Há uma confirmação aberta na mesa.";
+    }
+    if (order?.status === "running") {
+      return "Pedido em execução no Cursor.";
+    }
+    return "Histórico por data. Novo pedido fica no fim da lista.";
+  }, [busy, listening, showFallbackHint, order]);
+
+  const projectOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of history) {
+      if (item.projectSlug) set.add(item.projectSlug);
+    }
+    if (order?.projectSlug) set.add(order.projectSlug);
+    if (session?.activeProjectSlug) set.add(session.activeProjectSlug);
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [history, order, session]);
+
+  const filteredQueue = useMemo(() => {
+    return history.filter((item) => {
+      if (projectFilter === "active") {
+        if (!session?.activeProjectSlug) return true;
+        return item.projectSlug === session.activeProjectSlug;
+      }
+      if (projectFilter !== "all" && item.projectSlug !== projectFilter) {
+        return false;
+      }
+      if (statusFilter !== "all" && item.status !== statusFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [history, projectFilter, statusFilter, session]);
+
+  const datedQueue = useMemo(
+    () => groupOrdersByDay(filteredQueue),
+    [filteredQueue],
+  );
+
+  const attentionCount = history.filter(
+    (item) => bucketFor(item) === "attention",
+  ).length;
+  const runningCount = history.filter(
+    (item) => bucketFor(item) === "running",
+  ).length;
+
+  useEffect(() => {
+    if (order) return;
+    const preferred =
+      history.find((item) => bucketFor(item) === "attention") ??
+      history.find((item) => bucketFor(item) === "running") ??
+      history[0];
+    if (preferred) setOrder(preferred);
+  }, [history, order]);
+
+  const statusOptions: Array<"all" | Order["status"]> = [
+    "all",
+    "needs_confirmation",
+    "running",
+    "done",
+    "failed",
+    "cancelled",
+    "undone",
+    "rejected",
+    "accepted_stub",
+    "error",
+  ];
+
   return (
-    <main className="mx-auto flex min-h-screen max-w-2xl flex-col gap-8 px-6 py-12">
-      <header className="space-y-2">
-        <div className="flex flex-wrap gap-3 text-sm">
-          <Link href="/" className="text-sky-400 hover:underline">
-            ← Início
-          </Link>
-          <Link href="/app/projects" className="text-slate-400 hover:underline">
+    <main className="page-grid flex h-dvh max-h-dvh flex-col overflow-hidden bg-[var(--paper)] text-[var(--ink)]">
+      <header className="mx-auto flex h-14 w-full shrink-0 items-center justify-between px-4 sm:h-16 sm:px-6 lg:px-8">
+        <Link href="/" className="flex items-center gap-2.5">
+          <BrandMark className="h-7 w-6 text-[var(--ink)]" />
+          <span className="text-[16px] font-semibold tracking-tight">
+            Dev Assistant
+          </span>
+        </Link>
+        <div className="flex items-center gap-3 text-sm text-[#111]/70">
+          <span className="hidden font-[family-name:var(--font-mono)] text-[11px] uppercase tracking-[0.06em] text-[#111]/45 sm:inline">
+            Mesa de pedidos
+          </span>
+          <Link href="/app/projects" className="hover:text-[var(--ink)]">
             Projetos
           </Link>
+          <Link
+            href="/"
+            className="rounded-full border border-[#111]/22 px-3.5 py-1.5 font-medium transition hover:border-[#111]/55"
+          >
+            Início
+          </Link>
         </div>
-        <h1 className="text-3xl font-semibold">Pedir por voz</h1>
-        <p className="text-slate-300">
-          Fale o pedido. Em dúvida ou ação de alto impacto, o assistente pede
-          confirmação antes de seguir.
-        </p>
       </header>
 
-      <section className="flex flex-col items-center gap-4 border border-slate-700/80 bg-slate-900/40 p-6">
-        <button
-          type="button"
-          onClick={() => (listening ? speech.stop() : speech.start())}
-          disabled={!speech.canUseVoice || busy}
-          className={`flex h-28 w-28 items-center justify-center rounded-full text-sm font-semibold transition ${
-            listening
-              ? "bg-rose-500 text-white animate-pulse"
-              : "bg-sky-500 text-slate-950"
-          } disabled:cursor-not-allowed disabled:opacity-50`}
-          aria-pressed={listening}
-        >
-          {listening ? "Ouvindo…" : "Falar"}
-        </button>
-        <p className="text-center text-sm text-slate-400">
-          {listening
-            ? "Pode falar. Toque de novo para parar."
-            : showFallbackHint
-              ? "Voz indisponível — use o texto abaixo."
-              : "Toque no microfone e diga o pedido."}
-        </p>
-        {speech.transcript ? (
-          <p className="w-full rounded border border-slate-600 bg-slate-950/60 px-3 py-2 text-sm">
-            “{speech.transcript}”
-          </p>
-        ) : null}
-        {speech.transcript && !listening ? (
-          <button
-            type="button"
-            onClick={() => void onVoiceSend()}
-            disabled={busy}
-            className="rounded bg-sky-500 px-4 py-2 text-sm font-medium text-slate-950 disabled:opacity-60"
+      {/* Status da sessão (sem composer) */}
+      <section className="mx-auto w-full shrink-0 border-y border-[var(--line)] bg-white/45 px-4 py-2.5 sm:px-6 lg:px-8">
+        <div className="flex items-center gap-3">
+          <div
+            className={`relative h-14 w-14 shrink-0 sm:h-16 sm:w-16 ${
+              listening ? "companion-bob" : ""
+            }`}
           >
-            Enviar pedido por voz
-          </button>
-        ) : null}
+            <Image
+              src="/brand/assistent.png"
+              alt=""
+              fill
+              priority
+              className="object-contain"
+              sizes="64px"
+            />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p
+              className="text-sm font-medium leading-snug text-[var(--ink)]"
+              aria-live="polite"
+            >
+              {stageHint}
+            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--muted)]">
+              {session?.active && session.activeProjectSlug ? (
+                <>
+                  <span>
+                    Projeto ativo:{" "}
+                    <strong className="font-medium text-[var(--ink)]">
+                      {session.activeProjectSlug}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void clearSession()
+                        .then(setSession)
+                        .catch(() => undefined);
+                    }}
+                    className="underline-offset-2 hover:underline"
+                  >
+                    limpar sessão
+                  </button>
+                </>
+              ) : (
+                <span>Nenhum projeto ativo — cite o nome no próximo pedido.</span>
+              )}
+              {attentionCount > 0 ? (
+                <span className="rounded-full bg-[#111]/08 px-2 py-0.5 font-medium text-[var(--ink)]">
+                  {attentionCount} aguardando você
+                </span>
+              ) : null}
+              {runningCount > 0 ? (
+                <span className="rounded-full bg-[#1ad4c5]/18 px-2 py-0.5 font-medium text-[#0b6f66]">
+                  {runningCount} em execução
+                </span>
+              ) : null}
+            </div>
+          </div>
+          {order?.status === "running" ? (
+            <button
+              type="button"
+              onClick={() => void onStop()}
+              disabled={busy}
+              className="inline-flex shrink-0 items-center gap-2 rounded-full border border-[#b42318]/35 bg-[#b42318]/08 px-3.5 py-2 text-sm font-medium text-[#8a1c14] transition hover:bg-[#b42318]/12 disabled:opacity-45"
+            >
+              <span
+                aria-hidden
+                className="inline-block h-2.5 w-2.5 rounded-[2px] bg-[#8a1c14]"
+              />
+              Parar
+            </button>
+          ) : null}
+        </div>
+        {(error || speech.error) && (
+          <p
+            role="alert"
+            className="mt-2 rounded-lg border border-[#b42318]/25 bg-[#b42318]/08 px-3 py-2 text-sm text-[#8a1c14]"
+          >
+            {error ?? speech.error}
+          </p>
+        )}
       </section>
 
-      <form
-        onSubmit={onTextSubmit}
-        className="flex flex-col gap-3 border border-slate-700/60 p-5"
-      >
-        <label className="text-sm text-slate-300" htmlFor="utterance">
-          Fallback em texto {showFallbackHint ? "(necessário agora)" : "(se a voz falhar)"}
-        </label>
-        <textarea
-          id="utterance"
-          value={speech.transcript}
-          onChange={(e) => speech.setTranscript(e.target.value)}
-          rows={3}
-          className="rounded border border-slate-600 bg-slate-950 px-3 py-2"
-          placeholder='Ex.: "Faça uma revisão no projeto dev-assistent"'
-        />
-        <button
-          type="submit"
-          disabled={busy}
-          className="w-fit rounded border border-slate-500 px-4 py-2 text-sm disabled:opacity-60"
+      <div className="mx-auto grid min-h-0 w-full flex-1 grid-cols-1 grid-rows-[minmax(0,0.95fr)_minmax(0,1.1fr)] lg:grid-cols-[minmax(300px,36%)_minmax(0,1fr)] lg:grid-rows-1">
+        <aside
+          aria-label="Histórico"
+          className="flex min-h-0 flex-col border-b border-[var(--line)] bg-[#ecebe6]/70 lg:border-b-0 lg:border-r"
         >
-          Enviar como texto
-        </button>
-      </form>
-
-      {(error || speech.error) && (
-        <p className="rounded border border-red-500/40 bg-red-950/40 px-3 py-2 text-sm text-red-200">
-          {error ?? speech.error}
-        </p>
-      )}
-
-      {busy ? (
-        <p className="text-sm text-slate-400">Processando…</p>
-      ) : null}
-
-      {order ? (
-        <section className="space-y-3 border border-slate-700/80 bg-slate-900/50 p-5">
-          <h2 className="text-lg font-medium">Resultado</h2>
-          <dl className="grid grid-cols-[8rem_1fr] gap-y-2 text-sm">
-            <dt className="text-slate-400">Status</dt>
-            <dd>{order.status}</dd>
-            <dt className="text-slate-400">Projeto</dt>
-            <dd>{order.projectSlug ?? "—"}</dd>
-            <dt className="text-slate-400">Intenção</dt>
-            <dd>{order.intent ?? "—"}</dd>
-            <dt className="text-slate-400">Origem</dt>
-            <dd>
-              {order.source} (último envio: {lastSource})
-            </dd>
-            <dt className="text-slate-400">Alto impacto</dt>
-            <dd>{order.highImpact ? "sim" : "não"}</dd>
-          </dl>
-          {order.message ? (
-            <p className="text-sm text-slate-300">{order.message}</p>
-          ) : null}
-
-          {order.status === "needs_confirmation" ? (
-            <div className="space-y-3 rounded border border-amber-500/40 bg-amber-950/30 p-4">
-              <p className="text-sm text-amber-100">
-                {order.confirmationPrompt ?? "Confirma este pedido?"}
+          <div className="shrink-0 space-y-2.5 border-b border-[var(--line)] px-4 py-3 sm:px-5">
+            <div>
+              <h1 className="text-base font-semibold tracking-tight">
+                Histórico
+              </h1>
+              <p className="text-xs text-[var(--muted)]">
+                Agrupado por data. Status aparece em cada pedido.
               </p>
-              <div className="flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => void onConfirm()}
-                  disabled={busy}
-                  className="rounded bg-sky-500 px-4 py-2 text-sm font-medium text-slate-950"
-                >
-                  Confirmar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void onReject()}
-                  disabled={busy}
-                  className="rounded border border-slate-500 px-4 py-2 text-sm"
-                >
-                  Não
-                </button>
-              </div>
             </div>
-          ) : null}
+
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setProjectFilter("all")}
+                className={`rounded-full px-2.5 py-1 text-xs transition ${
+                  projectFilter === "all"
+                    ? "bg-[#111]/10 font-medium text-[var(--ink)]"
+                    : "text-[#111]/60 hover:bg-[#111]/06"
+                }`}
+              >
+                Todos os projetos
+              </button>
+              {session?.activeProjectSlug ? (
+                <button
+                  type="button"
+                  onClick={() => setProjectFilter("active")}
+                  className={`rounded-full px-2.5 py-1 text-xs transition ${
+                    projectFilter === "active"
+                      ? "bg-[#1ad4c5]/22 font-medium text-[#0b6f66]"
+                      : "text-[#111]/60 hover:bg-[#111]/06"
+                  }`}
+                >
+                  Só ativo
+                </button>
+              ) : null}
+              {projectOptions.map((slug) => (
+                <button
+                  key={slug}
+                  type="button"
+                  onClick={() => setProjectFilter(slug)}
+                  className={`rounded-full px-2.5 py-1 text-xs transition ${
+                    projectFilter === slug
+                      ? "bg-[#111]/10 font-medium text-[var(--ink)]"
+                      : "text-[#111]/60 hover:bg-[#111]/06"
+                  }`}
+                >
+                  {slug}
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowStatusFilter((v) => !v)}
+                className="text-xs text-[#111]/55 underline-offset-2 hover:underline"
+              >
+                {showStatusFilter
+                  ? "Ocultar filtro de status"
+                  : statusFilter === "all"
+                    ? "Filtrar por status…"
+                    : `Filtrando: ${statusLabel(statusFilter as Order["status"])} · alterar`}
+              </button>
+              {showStatusFilter ? (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {statusOptions.map((id) => {
+                    const active = statusFilter === id;
+                    const label =
+                      id === "all" ? "Todos" : statusLabel(id as Order["status"]);
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          setStatusFilter(id);
+                          if (id === "all") setShowStatusFilter(false);
+                        }}
+                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                          active
+                            ? "bg-[var(--ink)] text-[#f3f2ee]"
+                            : "border border-[var(--line)] bg-white/60 text-[#111]/70 hover:border-[#111]/35"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <div
+            ref={queueScrollRef}
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+          >
+            <div className="flex-1 px-3 py-3 sm:px-4">
+              {datedQueue.length === 0 ? (
+                <div className="flex min-h-[8rem] items-center justify-center rounded-2xl border border-dashed border-[var(--line)] px-4 py-8 text-center text-sm text-[var(--muted)]">
+                  Nenhum pedido ainda. Use o campo abaixo para criar o primeiro.
+                </div>
+              ) : (
+                <div className="space-y-5">
+                  {datedQueue.map((group) => (
+                    <section key={group.key}>
+                      <div className="sticky top-0 z-[1] mb-2 bg-[#ecebe6]/95 px-1 py-1 backdrop-blur-sm">
+                        <h2 className="text-xs font-semibold uppercase tracking-[0.06em] text-[#111]/50">
+                          {group.label}
+                        </h2>
+                      </div>
+                      <ul className="space-y-1.5">
+                        {group.items.map((item) => {
+                          const selected = order?.id === item.id;
+                          return (
+                            <li key={item.id}>
+                              <button
+                                type="button"
+                                onClick={() => setOrder(item)}
+                                className={`w-full rounded-xl border px-3 py-2.5 text-left transition ${
+                                  selected
+                                    ? "border-[#111]/40 bg-white shadow-[0_10px_28px_-18px_rgba(17,17,17,0.45)]"
+                                    : "border-transparent bg-white/50 hover:border-[var(--line)] hover:bg-white/80"
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <p className="text-sm font-medium leading-snug text-[var(--ink)]">
+                                    {item.utterance || "(vazio)"}
+                                  </p>
+                                  <span
+                                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${statusTone(item.status)}`}
+                                  >
+                                    {statusLabel(item.status)}
+                                  </span>
+                                </div>
+                                <p className="mt-1 text-[11px] text-[var(--muted)]">
+                                  {shortTime(item.createdAt)}
+                                  {item.projectSlug
+                                    ? ` · ${item.projectSlug}`
+                                    : ""}
+                                  {item.intent
+                                    ? ` · ${intentLabel(item.intent)}`
+                                    : ""}
+                                </p>
+                                {item.agentSummary ? (
+                                  <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-[#111]/65">
+                                    {markdownPlainText(item.agentSummary, 120)}
+                                  </p>
+                                ) : null}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Novo pedido no final do histórico */}
+            <div
+              ref={composerEndRef}
+              className="sticky bottom-0 shrink-0 border-t border-[var(--line)] bg-[#e6e5df]/95 px-3 py-3 backdrop-blur-sm sm:px-4"
+            >
+              <p className="mb-2 text-xs font-medium text-[var(--ink)]">
+                Novo pedido
+              </p>
+              <div className="mb-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => (listening ? speech.stop() : speech.start())}
+                  disabled={!speech.canUseVoice || busy}
+                  aria-pressed={listening}
+                  className={`rounded-full px-4 py-1.5 text-xs font-medium transition disabled:opacity-45 ${
+                    listening
+                      ? "bg-[#c23b3b] text-white"
+                      : "bg-[var(--ink)] text-[#f3f2ee] hover:bg-[#2a2a2a]"
+                  }`}
+                >
+                  {listening ? "Parar mic" : "Falar"}
+                </button>
+                {speech.transcript && !listening ? (
+                  <button
+                    type="button"
+                    onClick={() => void onVoiceSend()}
+                    disabled={busy}
+                    className="rounded-full border border-[#111]/25 px-3.5 py-1.5 text-xs font-medium transition hover:border-[#111]/55 disabled:opacity-45"
+                  >
+                    Enviar voz
+                  </button>
+                ) : null}
+              </div>
+              <form
+                onSubmit={onTextSubmit}
+                className="flex min-w-0 flex-col gap-2"
+              >
+                <label htmlFor="utterance" className="sr-only">
+                  Novo pedido
+                </label>
+                <textarea
+                  id="utterance"
+                  value={speech.transcript}
+                  onChange={(e) => speech.setTranscript(e.target.value)}
+                  rows={2}
+                  className="w-full resize-none rounded-xl border border-[var(--line)] bg-white/90 px-3 py-2 text-sm outline-none transition placeholder:text-[#111]/35 focus:border-[#111]/35"
+                  placeholder={
+                    showFallbackHint
+                      ? "Escreva o pedido…"
+                      : 'Ex.: "ajuste o layout da ask"'
+                  }
+                />
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="rounded-full bg-[var(--ink)] px-4 py-2 text-sm font-medium text-[#f3f2ee] transition hover:bg-[#2a2a2a] disabled:opacity-45"
+                >
+                  Enviar pedido
+                </button>
+              </form>
+            </div>
+          </div>
+        </aside>
+
+        <section
+          aria-label="Mesa de trabalho"
+          className="flex min-h-0 min-w-0 flex-col bg-white/55"
+        >
+          {!order ? (
+            <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+              <p className="text-lg font-semibold tracking-tight">
+                Mesa vazia
+              </p>
+              <p className="max-w-sm text-sm leading-relaxed text-[var(--muted)]">
+                Crie um pedido no final do histórico. A mesa mostra o trabalho
+                em foco — confirmação, execução e resultado.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="shrink-0 border-b border-[var(--line)] px-4 py-3 sm:px-6">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-[family-name:var(--font-mono)] text-[11px] uppercase tracking-[0.06em] text-[#111]/45">
+                      Trabalho em foco
+                    </p>
+                    <h2 className="mt-1 text-lg font-semibold leading-snug tracking-tight sm:text-xl">
+                      {order.utterance || "(pedido vazio)"}
+                    </h2>
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-medium ${statusTone(order.status)}`}
+                      >
+                        {statusLabel(order.status)}
+                      </span>
+                      <span>{order.projectSlug ?? "sem projeto"}</span>
+                      <span>·</span>
+                      <span>{intentLabel(order.intent)}</span>
+                      <span>·</span>
+                      <span>{lastSource === "voice" ? "voz" : "texto"}</span>
+                      <span>·</span>
+                      <span>{shortTime(order.createdAt)}</span>
+                      {order.agentId ? (
+                        <>
+                          <span>·</span>
+                          <span className="text-[#0b6f66]">
+                            sessão Cursor ligada
+                          </span>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {order.status === "running" ? (
+                      <button
+                        type="button"
+                        onClick={() => void onStop()}
+                        disabled={busy}
+                        className="inline-flex items-center gap-2 rounded-full border border-[#b42318]/35 bg-[#b42318]/08 px-4 py-2 text-sm font-medium text-[#8a1c14] transition hover:bg-[#b42318]/12 disabled:opacity-45"
+                      >
+                        <span
+                          aria-hidden
+                          className="inline-block h-2.5 w-2.5 rounded-[2px] bg-[#8a1c14]"
+                        />
+                        Parar
+                      </button>
+                    ) : null}
+                    {canUndo ? (
+                      <button
+                        type="button"
+                        onClick={() => void onUndo()}
+                        disabled={busy}
+                        className="inline-flex items-center gap-2 rounded-full border border-[#111]/22 bg-white/80 px-4 py-2 text-sm font-medium text-[var(--ink)] transition hover:border-[#111]/45 hover:bg-white disabled:opacity-45"
+                        title="Restaura o código ao estado de antes deste pedido"
+                      >
+                        <svg
+                          aria-hidden
+                          viewBox="0 0 16 16"
+                          className="h-3.5 w-3.5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                        >
+                          <path d="M3.5 7.5H11a3 3 0 0 1 0 6H8" />
+                          <path d="M6 4.5 3.5 7.5 6 10.5" />
+                        </svg>
+                        Desfazer
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+                <div className="mx-auto flex max-w-3xl flex-col gap-4">
+                  {order.message ? (
+                    <p className="rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 text-sm leading-relaxed text-[var(--muted)]">
+                      {order.message}
+                    </p>
+                  ) : null}
+
+                  {order.status === "needs_confirmation" ? (
+                    <div className="space-y-4 rounded-2xl border border-[#111]/14 bg-[var(--paper)] p-4 sm:p-5">
+                      <p className="text-sm font-medium text-[var(--ink)]">
+                        Decisão necessária
+                      </p>
+                      <p className="text-sm leading-relaxed text-[var(--ink)]">
+                        {order.confirmationPrompt ?? "Confirma este pedido?"}
+                      </p>
+                      <label className="block space-y-1.5">
+                        <span className="text-xs font-medium text-[var(--muted)]">
+                          Projeto
+                        </span>
+                        <select
+                          value={confirmProjectSlug}
+                          onChange={(event) =>
+                            setConfirmProjectSlug(event.target.value)
+                          }
+                          disabled={busy || projects.length === 0}
+                          className="w-full rounded-xl border border-[var(--line)] bg-white px-3 py-2.5 text-sm text-[var(--ink)] outline-none transition focus:border-[#111]/45"
+                        >
+                          <option value="">
+                            {projects.length
+                              ? "Selecione o projeto…"
+                              : "Nenhum projeto cadastrado"}
+                          </option>
+                          {projects.map((project) => (
+                            <option key={project.id} value={project.slug}>
+                              {project.name}
+                              {session?.activeProjectSlug === project.slug
+                                ? " (ativo)"
+                                : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="flex flex-wrap gap-3">
+                        <button
+                          type="button"
+                          onClick={() => void onConfirm()}
+                          disabled={busy || !confirmProjectSlug}
+                          className="rounded-full bg-[var(--ink)] px-5 py-2.5 text-sm font-medium text-[#f3f2ee] transition hover:bg-[#2a2a2a] disabled:opacity-45"
+                        >
+                          Confirmar e seguir
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onReject()}
+                          disabled={busy}
+                          className="rounded-full border border-[#111]/25 px-5 py-2.5 text-sm font-medium transition hover:border-[#111]/55 disabled:opacity-45"
+                        >
+                          Recusar
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <dl className="grid gap-3 rounded-2xl border border-[var(--line)] bg-white/80 p-4 text-sm sm:grid-cols-2">
+                    <div>
+                      <dt className="text-xs text-[var(--muted)]">Projeto</dt>
+                      <dd className="mt-0.5 font-medium">
+                        {order.projectSlug ?? "—"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-[var(--muted)]">Intenção</dt>
+                      <dd className="mt-0.5 font-medium">
+                        {intentLabel(order.intent)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-[var(--muted)]">
+                        Alto impacto
+                      </dt>
+                      <dd className="mt-0.5 font-medium">
+                        {order.highImpact ? "sim — exige confirmação" : "não"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-[var(--muted)]">Confiança</dt>
+                      <dd className="mt-0.5 font-medium">
+                        {Math.round((order.confidence ?? 0) * 100)}%
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {order.agentSummary ? (
+                    <article className="rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4 sm:p-5">
+                      <header className="mb-3 flex items-center justify-between gap-3">
+                        <h3 className="text-sm font-semibold tracking-tight">
+                          Resultado do agente
+                        </h3>
+                        {order.agentRunId ? (
+                          <span className="font-[family-name:var(--font-mono)] text-[10px] text-[#111]/45">
+                            run {order.agentRunId.slice(0, 8)}
+                          </span>
+                        ) : null}
+                      </header>
+                      <AgentMarkdown content={order.agentSummary} />
+                    </article>
+                  ) : order.status === "running" ? (
+                    <div className="flex min-h-[12rem] items-center justify-center rounded-2xl border border-dashed border-[var(--line)] px-4 py-10 text-sm text-[var(--muted)]">
+                      O Cursor está trabalhando neste pedido…
+                    </div>
+                  ) : order.status === "done" ? (
+                    <p className="text-sm text-[var(--muted)]">
+                      Pedido concluído sem resumo textual.
+                    </p>
+                  ) : null}
+
+                  {order.status === "done" && order.projectSlug ? (
+                    <p className="text-xs leading-relaxed text-[var(--muted)]">
+                      Próximos pedidos sem citar o projeto usam{" "}
+                      <strong className="font-medium text-[var(--ink)]">
+                        {order.projectSlug}
+                      </strong>{" "}
+                      enquanto a sessão estiver ativa.
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            </>
+          )}
         </section>
-      ) : null}
+      </div>
     </main>
   );
 }

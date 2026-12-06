@@ -8,6 +8,7 @@ export type InterpretRequest = {
   utterance: string;
   projects: ProjectRef[];
   source?: 'voice' | 'text' | 'device';
+  activeProjectSlug?: string | null;
 };
 
 export type InterpretResponse = {
