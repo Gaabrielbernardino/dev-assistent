@@ -1,0 +1,42 @@
+# Dev Assistant (assistente de mesa por voz)
+
+**Etapa atual:** 5 Implementação — Fatia 2 (Projects API + UI)
+**Última atualização:** 2026-12-06
+
+## Progresso
+- [x] 0 Concepção
+- [x] 1 Definição
+- [x] 2 Regras
+- [x] 3 Pensamento
+- [x] 4 Negócio
+- [ ] 5 Implementação
+- [ ] 6 Testes
+- [ ] 7 Produção
+- [ ] 8 Pós-lançamento
+
+## Fatias (Etapa 5)
+- [x] 1 Skeleton monorepo (aceito 2026-12-06)
+- [ ] 2 Projects API + UI
+- [ ] 3 Orchestrator intent
+- [ ] 4 Orders API + confirmação
+- [ ] 5 Ask UI com voz
+- [ ] 6 Landing
+
+## Decisões (data, decisão, motivo)
+- 2026-12-06: Nome provisório "Dev Assistant"; controlador por voz de agentes em vários projetos.
+- 2026-12-06: 1º ciclo = interface + voz; hardware (robô tipo Eilik) depois.
+- 2026-12-06: Stack = Python + NestJS + Next.js; monorepo; stub de execução de agente.
+- 2026-12-06: Confirmação em dúvida/baixo entendimento e em alto impacto.
+- 2026-12-06: Etapas 0–4 aprovadas; início da implementação na fatia 1.
+
+## Riscos e etapas puladas (com confirmação do usuário)
+- STT/mic: fallback texto (T8).
+- Stub de agente aceitável no ciclo atual.
+- Hardware fora do ciclo de interface.
+
+## Artefatos
+- Builder Brief: docs/projeto/00-brief.md (aprovado)
+- Problem Brief e testes: docs/projeto/01-definicao.md (aprovado)
+- Regras: docs/projeto/02-regras.md + AGENTS.md (aprovado)
+- Pensamento: docs/projeto/03-pensamento.md (aprovado)
+- Negócio: docs/projeto/04-negocio.md (aprovado)
