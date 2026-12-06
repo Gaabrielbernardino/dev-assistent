@@ -13,16 +13,23 @@ HIGH_IMPACT_INTENTS: set[Intent] = {
     "deploy",
 }
 
+# Objetos de delete destrutivo (código/repo), não UX de chat/UI.
+_DESTRUCTIVE_OBJECT = (
+    r"(arquivo|pasta|diretorio|branch|remote|projeto|secret|secrets|"
+    r"tabela|banco|database|volume|bucket|repositorio|repo)"
+)
+
 INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
     ("commit", re.compile(r"\b(commit|commitar|commita)\b", re.I)),
     ("push", re.compile(r"\b(push|pushe|force\s*push)\b", re.I)),
     ("merge", re.compile(r"\b(merge|mergi|mesclar)\b", re.I)),
-    # delete destrutivo — "remova informação/texto/header" é UI, não delete
+    # delete só com alvo destrutivo — "apagar o campo/texto do chat" é implement
     (
         "delete",
         re.compile(
-            r"\b(delete|apaga|apagar|exclui|excluir)\b|"
-            r"\b(remove|remover|remova)\b.{0,40}\b(arquivo|pasta|diretorio|branch|remote|projeto|secret|secrets)\b",
+            rf"\b(delete|apaga|apagar|apague|exclui|excluir|exclua|remove|remover|remova)\b"
+            rf".{{0,48}}\b{_DESTRUCTIVE_OBJECT}\b|"
+            rf"\b{_DESTRUCTIVE_OBJECT}\b.{{0,24}}\b(delete|apaga|apagar|apague|exclui|excluir|exclua)\b",
             re.I,
         ),
     ),
@@ -38,7 +45,8 @@ INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
         "implement",
         re.compile(
             r"\b(implementa|implemente|implementar|cria|crie|criar|adicione|adicionar|"
-            r"remova|remover|remove|tire|tirar|altere|alterar|mude|mudar|atualize|atualizar)\b",
+            r"remova|remover|remove|apaga|apagar|limpa|limpar|tire|tirar|"
+            r"altere|alterar|mude|mudar|atualize|atualizar)\b",
             re.I,
         ),
     ),
@@ -48,6 +56,12 @@ INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
     ),
 ]
 
+_UI_CHANGE = re.compile(
+    r"\b(chat|campo|composer|textarea|input|pedido|ui|ux|tela|header|"
+    r"botao|layout|enter|enviar|texto|escrito|mensagem|formulario)\b",
+    re.I,
+)
+
 
 def _normalize(text: str) -> str:
     decomposed = unicodedata.normalize("NFD", text.lower())
@@ -56,6 +70,14 @@ def _normalize(text: str) -> str:
 
 def _detect_intent(utterance: str) -> tuple[Intent, float]:
     normalized = _normalize(utterance)
+
+    # UX/UI ("apagar o texto ao enviar", "enviar com Enter") nunca é delete.
+    if _UI_CHANGE.search(normalized) and re.search(
+        r"\b(apaga|apagar|limpa|limpar|limpe|deve|possa|pode|quando|clicar|enviar|enter)\b",
+        normalized,
+    ):
+        return "implement", 0.88
+
     for intent, pattern in INTENT_PATTERNS:
         if pattern.search(normalized):
             confidence = 0.9 if intent in HIGH_IMPACT_INTENTS else 0.85

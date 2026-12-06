@@ -1,10 +1,14 @@
 import { Injectable } from '@nestjs/common';
+import { getCurrentBranch } from '../agent/git-undo.js';
+import { ProjectsService } from '../projects/projects.service.js';
 import { SessionStore } from './session.store.js';
 import type { DeskSession, DeskSessionView } from './session.types.js';
 
 @Injectable()
 export class SessionService {
   private readonly store = new SessionStore();
+
+  constructor(private readonly projectsService: ProjectsService) {}
 
   ttlMinutes(): number {
     const raw = Number(process.env.ACTIVE_PROJECT_TTL_MINUTES ?? 45);
@@ -58,7 +62,20 @@ export class SessionService {
     return this.toView(session);
   }
 
-  private toView(session: DeskSession): DeskSessionView {
+  private async resolveActiveBranch(
+    projectSlug: string | null,
+  ): Promise<string | null> {
+    if (!projectSlug) return null;
+    try {
+      const project = await this.projectsService.getBySlug(projectSlug);
+      if (!project?.localPath) return null;
+      return getCurrentBranch(project.localPath);
+    } catch {
+      return null;
+    }
+  }
+
+  private async toView(session: DeskSession): Promise<DeskSessionView> {
     const ttlMinutes = this.ttlMinutes();
     if (!session.activeProjectSlug || !session.updatedAt) {
       return {
@@ -68,15 +85,20 @@ export class SessionService {
         expiresAt: null,
         ttlMinutes,
         active: false,
+        activeBranch: null,
       };
     }
 
     const updatedMs = Date.parse(session.updatedAt);
     const expiresMs = updatedMs + ttlMinutes * 60_000;
     const active = Number.isFinite(updatedMs) && Date.now() < expiresMs;
+    const activeProjectSlug = active ? session.activeProjectSlug : null;
+    const activeBranch = active
+      ? await this.resolveActiveBranch(activeProjectSlug)
+      : null;
 
     return {
-      activeProjectSlug: active ? session.activeProjectSlug : null,
+      activeProjectSlug,
       activeWorkSessionId: active ? (session.activeWorkSessionId ?? null) : null,
       updatedAt: session.updatedAt,
       expiresAt: Number.isFinite(expiresMs)
@@ -84,6 +106,7 @@ export class SessionService {
         : null,
       ttlMinutes,
       active,
+      activeBranch,
     };
   }
 }

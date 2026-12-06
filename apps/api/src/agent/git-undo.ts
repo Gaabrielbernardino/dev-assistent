@@ -60,6 +60,16 @@ export async function isGitRepo(cwd: string): Promise<boolean> {
   return result.code === 0 && result.stdout === 'true';
 }
 
+/** Nome da branch atual (`HEAD` detached → null ou SHA curto). */
+export async function getCurrentBranch(cwd: string): Promise<string | null> {
+  if (!(await isGitRepo(cwd))) return null;
+  const named = await git(cwd, ['branch', '--show-current']);
+  if (named.code === 0 && named.stdout) return named.stdout;
+  const short = await git(cwd, ['rev-parse', '--short', 'HEAD']);
+  if (short.code === 0 && short.stdout) return `detached@${short.stdout}`;
+  return null;
+}
+
 function isProtectedPath(relPath: string): boolean {
   const normalized = relPath.replace(/\\/g, '/');
   if (normalized === '.env' || normalized.startsWith('.env.')) return true;

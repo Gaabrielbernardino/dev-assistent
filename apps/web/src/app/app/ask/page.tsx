@@ -34,11 +34,8 @@ import {
   groupOrdersByDay,
   intentLabel,
   shortTime,
-  statusLabel,
-  statusTone,
 } from "./ask-labels";
-
-type ProjectFilter = "all" | "active" | string;
+import { OrderOutcomeHint, StatusPill } from "./order-status-ui";
 
 export default function AskPage() {
   const speech = useSpeechRecognition("pt-BR");
@@ -48,11 +45,6 @@ export default function AskPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastSource, setLastSource] = useState<"voice" | "text">("voice");
-  const [projectFilter, setProjectFilter] = useState<ProjectFilter>("all");
-  const [statusFilter, setStatusFilter] = useState<"all" | Order["status"]>(
-    "all",
-  );
-  const [showStatusFilter, setShowStatusFilter] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [workSessions, setWorkSessions] = useState<WorkSession[]>([]);
   const [confirmProjectSlug, setConfirmProjectSlug] = useState("");
@@ -134,11 +126,7 @@ export default function AskPage() {
     root.scrollTop = 0;
   }, [history.length]);
 
-  const sessionsProjectSlug = useMemo(() => {
-    if (projectFilter === "active") return session?.activeProjectSlug ?? null;
-    if (projectFilter !== "all") return projectFilter;
-    return session?.activeProjectSlug ?? null;
-  }, [projectFilter, session?.activeProjectSlug]);
+  const sessionsProjectSlug = session?.activeProjectSlug ?? null;
 
   useEffect(() => {
     void refreshWorkSessions(sessionsProjectSlug);
@@ -161,14 +149,11 @@ export default function AskPage() {
       });
       setOrder(created);
       if (created.projectSlug) {
-        setProjectFilter(created.projectSlug);
         void refreshWorkSessions(created.projectSlug);
       }
       void refreshHistory();
       void refreshSession();
-      if (source === "voice") {
-        speech.setTranscript(text);
-      }
+      speech.setTranscript("");
       requestAnimationFrame(() => {
         composerEndRef.current?.scrollIntoView({ block: "end" });
       });
@@ -356,23 +341,10 @@ export default function AskPage() {
     return "Histórico por data. Novo pedido fica no fim da lista.";
   }, [busy, listening, showFallbackHint, order]);
 
-  const projectOptions = useMemo(() => {
-    const set = new Set<string>();
-    for (const item of history) {
-      if (item.projectSlug) set.add(item.projectSlug);
-    }
-    if (order?.projectSlug) set.add(order.projectSlug);
-    if (session?.activeProjectSlug) set.add(session.activeProjectSlug);
-    return Array.from(set).sort((a, b) => a.localeCompare(b, "pt-BR"));
-  }, [history, order, session]);
-
   const filteredQueue = useMemo(() => {
     return history.filter((item) => {
-      if (projectFilter === "active") {
-        if (!session?.activeProjectSlug) return true;
+      if (session?.activeProjectSlug) {
         if (item.projectSlug !== session.activeProjectSlug) return false;
-      } else if (projectFilter !== "all" && item.projectSlug !== projectFilter) {
-        return false;
       }
       if (
         session?.activeWorkSessionId &&
@@ -381,12 +353,9 @@ export default function AskPage() {
       ) {
         return false;
       }
-      if (statusFilter !== "all" && item.status !== statusFilter) {
-        return false;
-      }
       return true;
     });
-  }, [history, projectFilter, statusFilter, session]);
+  }, [history, session]);
 
   const datedQueue = useMemo(
     () => groupOrdersByDay(filteredQueue),
@@ -408,19 +377,6 @@ export default function AskPage() {
       history[0];
     if (preferred) setOrder(preferred);
   }, [history, order]);
-
-  const statusOptions: Array<"all" | Order["status"]> = [
-    "all",
-    "needs_confirmation",
-    "running",
-    "done",
-    "failed",
-    "cancelled",
-    "undone",
-    "rejected",
-    "accepted_stub",
-    "error",
-  ];
 
   return (
     <main className="page-grid flex h-dvh max-h-dvh flex-col overflow-hidden bg-[var(--paper)] text-[var(--ink)]">
@@ -480,6 +436,14 @@ export default function AskPage() {
                       {session.activeProjectSlug}
                     </strong>
                   </span>
+                  {session.activeBranch ? (
+                    <span>
+                      Branch:{" "}
+                      <strong className="font-[family-name:var(--font-mono)] font-medium text-[var(--ink)]">
+                        {session.activeBranch}
+                      </strong>
+                    </span>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => {
@@ -593,96 +557,10 @@ export default function AskPage() {
           aria-label="Histórico"
           className="flex min-h-0 flex-col border-b border-[var(--line)] bg-[#ecebe6]/70 lg:border-b-0 lg:border-r"
         >
-          <div className="shrink-0 space-y-2.5 border-b border-[var(--line)] px-4 py-3 sm:px-5">
-            <div>
-              <h1 className="text-base font-semibold tracking-tight">
-                Histórico
-              </h1>
-              <p className="text-xs text-[var(--muted)]">
-                Agrupado por data. Status aparece em cada pedido.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => setProjectFilter("all")}
-                className={`rounded-full px-2.5 py-1 text-xs transition ${
-                  projectFilter === "all"
-                    ? "bg-[#111]/10 font-medium text-[var(--ink)]"
-                    : "text-[#111]/60 hover:bg-[#111]/06"
-                }`}
-              >
-                Todos os projetos
-              </button>
-              {session?.activeProjectSlug ? (
-                <button
-                  type="button"
-                  onClick={() => setProjectFilter("active")}
-                  className={`rounded-full px-2.5 py-1 text-xs transition ${
-                    projectFilter === "active"
-                      ? "bg-[#1ad4c5]/22 font-medium text-[#0b6f66]"
-                      : "text-[#111]/60 hover:bg-[#111]/06"
-                  }`}
-                >
-                  Só ativo
-                </button>
-              ) : null}
-              {projectOptions.map((slug) => (
-                <button
-                  key={slug}
-                  type="button"
-                  onClick={() => setProjectFilter(slug)}
-                  className={`rounded-full px-2.5 py-1 text-xs transition ${
-                    projectFilter === slug
-                      ? "bg-[#111]/10 font-medium text-[var(--ink)]"
-                      : "text-[#111]/60 hover:bg-[#111]/06"
-                  }`}
-                >
-                  {slug}
-                </button>
-              ))}
-            </div>
-
-            <div>
-              <button
-                type="button"
-                onClick={() => setShowStatusFilter((v) => !v)}
-                className="text-xs text-[#111]/55 underline-offset-2 hover:underline"
-              >
-                {showStatusFilter
-                  ? "Ocultar filtro de status"
-                  : statusFilter === "all"
-                    ? "Filtrar por status…"
-                    : `Filtrando: ${statusLabel(statusFilter as Order["status"])} · alterar`}
-              </button>
-              {showStatusFilter ? (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {statusOptions.map((id) => {
-                    const active = statusFilter === id;
-                    const label =
-                      id === "all" ? "Todos" : statusLabel(id as Order["status"]);
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => {
-                          setStatusFilter(id);
-                          if (id === "all") setShowStatusFilter(false);
-                        }}
-                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                          active
-                            ? "bg-[var(--ink)] text-[#f3f2ee]"
-                            : "border border-[var(--line)] bg-white/60 text-[#111]/70 hover:border-[#111]/35"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
-            </div>
+          <div className="shrink-0 border-b border-[var(--line)] px-4 py-3 sm:px-5">
+            <h1 className="text-base font-semibold tracking-tight">
+              Histórico
+            </h1>
           </div>
 
           <div
@@ -721,11 +599,7 @@ export default function AskPage() {
                                   <p className="text-sm font-medium leading-snug text-[var(--ink)]">
                                     {item.utterance || "(vazio)"}
                                   </p>
-                                  <span
-                                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${statusTone(item.status)}`}
-                                  >
-                                    {statusLabel(item.status)}
-                                  </span>
+                                  <StatusPill status={item.status} />
                                 </div>
                                 <p className="mt-1 text-[11px] text-[var(--muted)]">
                                   {shortTime(item.createdAt)}
@@ -796,12 +670,18 @@ export default function AskPage() {
                   id="utterance"
                   value={speech.transcript}
                   onChange={(e) => speech.setTranscript(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" || e.shiftKey) return;
+                    e.preventDefault();
+                    if (busy) return;
+                    void submitUtterance(speech.transcript, "text");
+                  }}
                   rows={2}
                   className="w-full resize-none rounded-xl border border-[var(--line)] bg-white/90 px-3 py-2 text-sm outline-none transition placeholder:text-[#111]/35 focus:border-[#111]/35"
                   placeholder={
                     showFallbackHint
-                      ? "Escreva o pedido…"
-                      : 'Ex.: "ajuste o layout da ask"'
+                      ? "Escreva o pedido… (Enter envia)"
+                      : 'Ex.: "ajuste o layout da ask" — Enter envia'
                   }
                 />
                 <button
@@ -842,11 +722,7 @@ export default function AskPage() {
                       {order.utterance || "(pedido vazio)"}
                     </h2>
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
-                      <span
-                        className={`rounded-full px-2 py-0.5 font-medium ${statusTone(order.status)}`}
-                      >
-                        {statusLabel(order.status)}
-                      </span>
+                      <StatusPill status={order.status} size="md" />
                       <span>{order.projectSlug ?? "sem projeto"}</span>
                       <span>·</span>
                       <span>{intentLabel(order.intent)}</span>
@@ -907,11 +783,13 @@ export default function AskPage() {
 
               <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
                 <div className="mx-auto flex max-w-3xl flex-col gap-4">
-                  {order.message ? (
+                  {order.message && order.status !== "rejected" ? (
                     <p className="rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 text-sm leading-relaxed text-[var(--muted)]">
                       {order.message}
                     </p>
                   ) : null}
+
+                  <OrderOutcomeHint order={order} />
 
                   {order.status === "needs_confirmation" ? (
                     <div className="space-y-4 rounded-2xl border border-[#111]/14 bg-[var(--paper)] p-4 sm:p-5">
@@ -1016,10 +894,6 @@ export default function AskPage() {
                     <div className="flex min-h-[12rem] items-center justify-center rounded-2xl border border-dashed border-[var(--line)] px-4 py-10 text-sm text-[var(--muted)]">
                       O Cursor está trabalhando neste pedido…
                     </div>
-                  ) : order.status === "done" ? (
-                    <p className="text-sm text-[var(--muted)]">
-                      Pedido concluído sem resumo textual.
-                    </p>
                   ) : null}
 
                   {order.status === "done" && order.projectSlug ? (

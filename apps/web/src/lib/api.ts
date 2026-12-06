@@ -193,6 +193,7 @@ export function listOrders() {
 export type DeskSession = {
   activeProjectSlug: string | null;
   activeWorkSessionId: string | null;
+  activeBranch: string | null;
   updatedAt: string | null;
   expiresAt: string | null;
   ttlMinutes: number;

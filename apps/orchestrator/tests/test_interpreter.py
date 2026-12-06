@@ -104,3 +104,32 @@ def test_single_project_used_when_unnamed():
     assert result.projectSlug == "dev-assistent"
     assert result.intent == "implement"
     assert result.status == "accepted_stub"
+
+
+def test_ui_clear_composer_is_implement_not_delete():
+    result = interpret(
+        InterpretRequest(
+            utterance=(
+                "O chat deve apagar o que foi escrito quando eu clicar "
+                "em enviar pedido, e também o enviar pedido pode ser enviado com Enter"
+            ),
+            projects=[DEV],
+            activeProjectSlug="dev-assistent",
+        )
+    )
+    assert result.intent == "implement"
+    assert result.highImpact is False
+    assert result.status == "accepted_stub"
+    assert result.projectSlug == "dev-assistent"
+
+
+def test_delete_file_still_high_impact():
+    result = interpret(
+        InterpretRequest(
+            utterance="apague o arquivo secrets.env do projeto dev-assistent",
+            projects=[DEV],
+        )
+    )
+    assert result.intent == "delete"
+    assert result.highImpact is True
+    assert result.status == "needs_confirmation"

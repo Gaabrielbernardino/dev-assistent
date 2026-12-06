@@ -150,12 +150,13 @@ export function statusTone(status: Order["status"]): string {
     case "running":
       return "bg-[#1ad4c5]/18 text-[#0b6f66]";
     case "done":
-      return "bg-[#111]/06 text-[#111]/75";
+      return "bg-[#0d7a5f]/11 text-[#0a5c47]";
     case "failed":
     case "error":
       return "bg-[#b42318]/10 text-[#8a1c14]";
-    case "cancelled":
     case "rejected":
+      return "bg-[#8a1c14]/08 text-[#7a1812]/88";
+    case "cancelled":
       return "bg-[#111]/05 text-[#111]/55";
     default:
       return "bg-[#111]/05 text-[#111]/65";
