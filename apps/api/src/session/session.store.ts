@@ -11,6 +11,7 @@ const dataFile = path.join(dataDir, 'session.json');
 
 const EMPTY: DeskSession = {
   activeProjectSlug: null,
+  activeWorkSessionId: null,
   updatedAt: null,
 };
 
@@ -21,6 +22,7 @@ export class SessionStore {
       const parsed = JSON.parse(raw) as DeskSession;
       return {
         activeProjectSlug: parsed.activeProjectSlug ?? null,
+        activeWorkSessionId: parsed.activeWorkSessionId ?? null,
         updatedAt: parsed.updatedAt ?? null,
       };
     } catch (error) {

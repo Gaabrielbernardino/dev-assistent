@@ -4,19 +4,24 @@ import Image from "next/image";
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
+  activateWorkSession,
   cancelOrder,
   clearSession,
   confirmOrder,
   createOrder,
+  createWorkSession,
+  deleteWorkSession,
   getOrder,
   getSession,
   listOrders,
   listProjects,
+  listWorkSessions,
   rejectOrder,
   undoOrder,
   type DeskSession,
   type Order,
   type Project,
+  type WorkSession,
 } from "@/lib/api";
 import {
   AgentMarkdown,
@@ -49,6 +54,7 @@ export default function AskPage() {
   );
   const [showStatusFilter, setShowStatusFilter] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [workSessions, setWorkSessions] = useState<WorkSession[]>([]);
   const [confirmProjectSlug, setConfirmProjectSlug] = useState("");
   const composerEndRef = useRef<HTMLDivElement | null>(null);
   const queueScrollRef = useRef<HTMLDivElement | null>(null);
@@ -67,6 +73,18 @@ export default function AskPage() {
       setSession(await getSession());
     } catch {
       // sessão é auxiliar
+    }
+  }
+
+  async function refreshWorkSessions(projectSlug: string | null | undefined) {
+    if (!projectSlug) {
+      setWorkSessions([]);
+      return;
+    }
+    try {
+      setWorkSessions(await listWorkSessions(projectSlug));
+    } catch {
+      setWorkSessions([]);
     }
   }
 
@@ -116,6 +134,16 @@ export default function AskPage() {
     root.scrollTop = 0;
   }, [history.length]);
 
+  const sessionsProjectSlug = useMemo(() => {
+    if (projectFilter === "active") return session?.activeProjectSlug ?? null;
+    if (projectFilter !== "all") return projectFilter;
+    return session?.activeProjectSlug ?? null;
+  }, [projectFilter, session?.activeProjectSlug]);
+
+  useEffect(() => {
+    void refreshWorkSessions(sessionsProjectSlug);
+  }, [sessionsProjectSlug]);
+
   async function submitUtterance(utterance: string, source: "voice" | "text") {
     const text = utterance.trim();
     if (!text) {
@@ -126,9 +154,16 @@ export default function AskPage() {
     setError(null);
     setLastSource(source);
     try {
-      const created = await createOrder({ utterance: text, source });
+      const created = await createOrder({
+        utterance: text,
+        source,
+        workSessionId: session?.activeWorkSessionId ?? null,
+      });
       setOrder(created);
-      if (created.projectSlug) setProjectFilter(created.projectSlug);
+      if (created.projectSlug) {
+        setProjectFilter(created.projectSlug);
+        void refreshWorkSessions(created.projectSlug);
+      }
       void refreshHistory();
       void refreshSession();
       if (source === "voice") {
@@ -139,6 +174,61 @@ export default function AskPage() {
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao enviar pedido");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onNewWorkSession() {
+    const slug = sessionsProjectSlug;
+    if (!slug) {
+      setError("Ative ou filtre um projeto para criar uma sessão.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await createWorkSession({ projectSlug: slug });
+      await refreshSession();
+      await refreshWorkSessions(slug);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao criar sessão");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onSelectWorkSession(id: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await activateWorkSession(id);
+      await refreshSession();
+      setOrder(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao trocar sessão");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onRemoveWorkSession(id: string, title: string) {
+    if (
+      !window.confirm(
+        `Remover a sessão “${title}”? O histórico dos pedidos permanece; o contexto Cursor desta aba deixa de ser usado.`,
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteWorkSession(id);
+      await refreshSession();
+      await refreshWorkSessions(sessionsProjectSlug);
+      setOrder(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao remover sessão");
     } finally {
       setBusy(false);
     }
@@ -206,21 +296,26 @@ export default function AskPage() {
     }
   }
 
-  const latestDoneOrderIdForProject = useMemo(() => {
-    if (!order?.projectSlug) return null;
+  const latestDoneOrderIdForSession = useMemo(() => {
+    if (!order) return null;
     return (
-      history.find(
-        (item) =>
-          item.projectSlug === order.projectSlug && item.status === "done",
-      )?.id ?? null
+      history.find((item) => {
+        if (item.status !== "done") return false;
+        if (order.workSessionId) {
+          return item.workSessionId === order.workSessionId;
+        }
+        return (
+          item.projectSlug === order.projectSlug && !item.workSessionId
+        );
+      })?.id ?? null
     );
-  }, [history, order?.projectSlug]);
+  }, [history, order]);
 
   async function onUndo() {
     if (!order?.undoBaseline) return;
     if (
       !window.confirm(
-        "Desfazer as alterações deste pedido no código? Isso restaura o working tree ao estado de antes da execução.",
+        "Desfazer só as alterações deste pedido nesta sessão? O working tree volta ao estado de antes desta execução.",
       )
     ) {
       return;
@@ -240,7 +335,7 @@ export default function AskPage() {
   const canUndo =
     Boolean(order?.undoBaseline) &&
     order?.status === "done" &&
-    order.id === latestDoneOrderIdForProject;
+    order.id === latestDoneOrderIdForSession;
 
   const listening = speech.status === "listening";
   const showFallbackHint =
@@ -275,9 +370,15 @@ export default function AskPage() {
     return history.filter((item) => {
       if (projectFilter === "active") {
         if (!session?.activeProjectSlug) return true;
-        return item.projectSlug === session.activeProjectSlug;
+        if (item.projectSlug !== session.activeProjectSlug) return false;
+      } else if (projectFilter !== "all" && item.projectSlug !== projectFilter) {
+        return false;
       }
-      if (projectFilter !== "all" && item.projectSlug !== projectFilter) {
+      if (
+        session?.activeWorkSessionId &&
+        item.workSessionId &&
+        item.workSessionId !== session.activeWorkSessionId
+      ) {
         return false;
       }
       if (statusFilter !== "all" && item.status !== statusFilter) {
@@ -429,6 +530,62 @@ export default function AskPage() {
             {error ?? speech.error}
           </p>
         )}
+        {sessionsProjectSlug ? (
+          <div className="mt-2.5 flex items-center gap-2 overflow-x-auto pb-0.5">
+            <span className="shrink-0 font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-[0.06em] text-[#111]/45">
+              Sessões
+            </span>
+            {workSessions.map((ws) => {
+              const active = session?.activeWorkSessionId === ws.id;
+              const canRemove = workSessions.length > 1;
+              return (
+                <div
+                  key={ws.id}
+                  className={`inline-flex shrink-0 items-center overflow-hidden rounded-full border text-xs font-medium transition ${
+                    active
+                      ? "border-[#111]/55 bg-[var(--ink)] text-[#f3f2ee]"
+                      : "border-[#111]/18 bg-white/70 text-[var(--ink)]"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void onSelectWorkSession(ws.id)}
+                    className={`px-3 py-1 transition disabled:opacity-45 ${
+                      active ? "" : "hover:bg-[#111]/06"
+                    }`}
+                  >
+                    {ws.title}
+                  </button>
+                  {canRemove ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      title={`Remover ${ws.title}`}
+                      aria-label={`Remover ${ws.title}`}
+                      onClick={() => void onRemoveWorkSession(ws.id, ws.title)}
+                      className={`border-l px-2 py-1 transition disabled:opacity-45 ${
+                        active
+                          ? "border-white/25 hover:bg-white/15"
+                          : "border-[#111]/12 hover:bg-[#b42318]/10 hover:text-[#8a1c14]"
+                      }`}
+                    >
+                      ×
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onNewWorkSession()}
+              className="shrink-0 rounded-full border border-dashed border-[#111]/28 px-3 py-1 text-xs font-medium text-[var(--muted)] transition hover:border-[#111]/55 hover:text-[var(--ink)] disabled:opacity-45"
+            >
+              + Nova sessão
+            </button>
+          </div>
+        ) : null}
       </section>
 
       <div className="mx-auto grid min-h-0 w-full flex-1 grid-cols-1 grid-rows-[minmax(0,0.95fr)_minmax(0,1.1fr)] lg:grid-cols-[minmax(300px,36%)_minmax(0,1fr)] lg:grid-rows-1">

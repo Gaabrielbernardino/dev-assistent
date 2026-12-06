@@ -22,9 +22,26 @@ export class SessionService {
     return view.active ? view.activeProjectSlug : null;
   }
 
-  async touchProject(slug: string): Promise<DeskSessionView> {
+  async getActiveWorkSessionId(): Promise<string | null> {
+    const view = await this.getView();
+    return view.active ? view.activeWorkSessionId : null;
+  }
+
+  async touchProject(
+    slug: string,
+    workSessionId?: string | null,
+  ): Promise<DeskSessionView> {
+    const current = await this.store.read();
+    const keepWorkSession =
+      workSessionId !== undefined
+        ? workSessionId
+        : current.activeProjectSlug === slug
+          ? current.activeWorkSessionId
+          : null;
+
     const session: DeskSession = {
       activeProjectSlug: slug,
+      activeWorkSessionId: keepWorkSession,
       updatedAt: new Date().toISOString(),
     };
     await this.store.write(session);
@@ -34,6 +51,7 @@ export class SessionService {
   async clear(): Promise<DeskSessionView> {
     const session: DeskSession = {
       activeProjectSlug: null,
+      activeWorkSessionId: null,
       updatedAt: null,
     };
     await this.store.write(session);
@@ -44,7 +62,9 @@ export class SessionService {
     const ttlMinutes = this.ttlMinutes();
     if (!session.activeProjectSlug || !session.updatedAt) {
       return {
-        ...session,
+        activeProjectSlug: null,
+        activeWorkSessionId: null,
+        updatedAt: session.updatedAt,
         expiresAt: null,
         ttlMinutes,
         active: false,
@@ -57,6 +77,7 @@ export class SessionService {
 
     return {
       activeProjectSlug: active ? session.activeProjectSlug : null,
+      activeWorkSessionId: active ? (session.activeWorkSessionId ?? null) : null,
       updatedAt: session.updatedAt,
       expiresAt: Number.isFinite(expiresMs)
         ? new Date(expiresMs).toISOString()

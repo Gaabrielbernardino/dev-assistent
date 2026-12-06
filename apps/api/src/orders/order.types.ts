@@ -26,6 +26,8 @@ export type Order = {
   agentRunId: string | null;
   /** Sessão Cursor (conversa) usada neste pedido. */
   agentId: string | null;
+  /** Aba de trabalho (sessão paralela) deste pedido. */
+  workSessionId: string | null;
   /** Commit-ish git do working tree antes da execução (para Desfazer). */
   undoBaseline: string | null;
   createdAt: string;
@@ -35,6 +37,7 @@ export type Order = {
 export type CreateOrderDto = {
   utterance: string;
   source?: OrderSource;
+  workSessionId?: string | null;
 };
 
 export type ConfirmOrderDto = {

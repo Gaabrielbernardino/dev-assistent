@@ -76,10 +76,37 @@ function makeDeps() {
       getActiveProjectSlug: vi.fn(async () => null),
       touchProject: vi.fn(async () => ({
         activeProjectSlug: 'dev-assistent',
+        activeWorkSessionId: 'ws-1',
         active: true,
         ttlMinutes: 45,
         updatedAt: new Date().toISOString(),
         expiresAt: null,
+      })),
+    },
+    workSessionsService: {
+      ensureActiveForProject: vi.fn(async () => ({
+        id: 'ws-1',
+        projectSlug: 'dev-assistent',
+        title: 'Sessão 1',
+        cursorAgentId: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      })),
+      getById: vi.fn(async () => ({
+        id: 'ws-1',
+        projectSlug: 'dev-assistent',
+        title: 'Sessão 1',
+        cursorAgentId: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      })),
+      setCursorAgentId: vi.fn(async () => ({
+        id: 'ws-1',
+        projectSlug: 'dev-assistent',
+        title: 'Sessão 1',
+        cursorAgentId: 'agent-1',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
       })),
     },
   };
@@ -92,10 +119,12 @@ describe('OrdersService', () => {
   });
 
   it('T7: high impact needs confirmation then confirm advances to stub', async () => {
-    const { projectsService, sessionService } = makeDeps();
+    const { projectsService, sessionService, workSessionsService } =
+      makeDeps();
     const service = new OrdersService(
       projectsService as never,
       sessionService as never,
+      workSessionsService as never,
     );
 
     const created = await service.create({
@@ -110,10 +139,12 @@ describe('OrdersService', () => {
   });
 
   it('B2: confirm on accepted_stub returns conflict', async () => {
-    const { projectsService, sessionService } = makeDeps();
+    const { projectsService, sessionService, workSessionsService } =
+      makeDeps();
     const service = new OrdersService(
       projectsService as never,
       sessionService as never,
+      workSessionsService as never,
     );
 
     const created = await service.create({

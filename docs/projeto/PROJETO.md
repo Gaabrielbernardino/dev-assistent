@@ -28,6 +28,7 @@
 - 2026-12-06: Stack = Python + NestJS + Next.js; monorepo; stub de execução de agente.
 - 2026-12-06: Confirmação em dúvida/baixo entendimento e em alto impacto.
 - 2026-12-06: Etapas 0–4 aprovadas; início da implementação na fatia 1.
+- 2026-12-06: Sessões paralelas por projeto (abas); cada sessão tem seu `cursorAgentId`; Desfazer só o último `done` daquela sessão.
 
 ## Riscos e etapas puladas (com confirmação do usuário)
 - STT/mic: fallback texto (T8).

@@ -104,7 +104,17 @@ export type Order = {
   agentSummary: string | null;
   agentRunId: string | null;
   agentId: string | null;
+  workSessionId: string | null;
   undoBaseline: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type WorkSession = {
+  id: string;
+  projectSlug: string;
+  title: string;
+  cursorAgentId: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -112,11 +122,42 @@ export type Order = {
 export function createOrder(input: {
   utterance: string;
   source?: "voice" | "text" | "device";
+  workSessionId?: string | null;
 }) {
   return request<Order>("/orders", {
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+export function listWorkSessions(projectSlug?: string) {
+  const q = projectSlug
+    ? `?projectSlug=${encodeURIComponent(projectSlug)}`
+    : "";
+  return request<WorkSession[]>(`/work-sessions${q}`);
+}
+
+export function createWorkSession(input: {
+  projectSlug: string;
+  title?: string;
+}) {
+  return request<WorkSession>("/work-sessions", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function activateWorkSession(id: string) {
+  return request<WorkSession>(`/work-sessions/${id}/activate`, {
+    method: "POST",
+  });
+}
+
+export function deleteWorkSession(id: string) {
+  return request<{ ok: true; activatedId: string | null }>(
+    `/work-sessions/${id}`,
+    { method: "DELETE" },
+  );
 }
 
 export function getOrder(id: string) {
@@ -151,6 +192,7 @@ export function listOrders() {
 
 export type DeskSession = {
   activeProjectSlug: string | null;
+  activeWorkSessionId: string | null;
   updatedAt: string | null;
   expiresAt: string | null;
   ttlMinutes: number;
