@@ -1,6 +1,6 @@
 # Dev Assistant (assistente de mesa por voz)
 
-**Etapa atual:** 5 Implementação — Fatia 5 (Ask UI com voz)
+**Etapa atual:** 5 Implementação — Fatia 6 (Landing)
 **Última atualização:** 2026-12-06
 
 ## Progresso
@@ -19,7 +19,7 @@
 - [x] 2 Projects API + UI (aceito 2026-12-06)
 - [x] 3 Orchestrator intent (aceito 2026-12-06)
 - [x] 4 Orders API + confirmação (aceito 2026-12-06)
-- [ ] 5 Ask UI com voz
+- [x] 5 Ask UI com voz (aceito 2026-12-06)
 - [ ] 6 Landing
 
 ## Decisões (data, decisão, motivo)

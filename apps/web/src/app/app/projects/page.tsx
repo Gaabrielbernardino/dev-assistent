@@ -62,9 +62,14 @@ export default function ProjectsPage() {
   return (
     <main className="mx-auto flex min-h-screen max-w-2xl flex-col gap-8 px-6 py-12">
       <header className="space-y-2">
-        <Link href="/" className="text-sm text-sky-400 hover:underline">
-          ← Dev Assistant
-        </Link>
+        <div className="flex flex-wrap gap-3 text-sm">
+          <Link href="/" className="text-sky-400 hover:underline">
+            ← Dev Assistant
+          </Link>
+          <Link href="/app/ask" className="text-slate-400 hover:underline">
+            Pedir por voz
+          </Link>
+        </div>
         <h1 className="text-3xl font-semibold">Projetos</h1>
         <p className="text-slate-300">
           Cadastre projetos com um alias falável para o assistente reconhecer

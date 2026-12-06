@@ -12,12 +12,20 @@ export default function HomePage() {
       <p className="max-w-xl text-lg text-slate-300">
         Configure projetos e, em breve, peça tarefas por voz sem abrir a IDE.
       </p>
-      <Link
-        href="/app/projects"
-        className="w-fit rounded bg-sky-500 px-4 py-2 font-medium text-slate-950"
-      >
-        Configurar projetos
-      </Link>
+      <div className="flex flex-wrap gap-3">
+        <Link
+          href="/app/ask"
+          className="w-fit rounded bg-sky-500 px-4 py-2 font-medium text-slate-950"
+        >
+          Pedir por voz
+        </Link>
+        <Link
+          href="/app/projects"
+          className="w-fit rounded border border-slate-500 px-4 py-2 font-medium text-slate-100"
+        >
+          Configurar projetos
+        </Link>
+      </div>
     </main>
   );
 }
