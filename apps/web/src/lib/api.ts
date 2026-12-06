@@ -60,3 +60,40 @@ export function createProject(input: {
 export function deleteProject(id: string) {
   return request<void>(`/projects/${id}`, { method: "DELETE" });
 }
+
+export type Order = {
+  id: string;
+  utterance: string;
+  source: "voice" | "text" | "device";
+  projectSlug: string | null;
+  intent: string | null;
+  confidence: number;
+  highImpact: boolean;
+  status: "accepted_stub" | "needs_confirmation" | "error" | "rejected";
+  confirmationPrompt: string | null;
+  message: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export function createOrder(input: {
+  utterance: string;
+  source?: "voice" | "text" | "device";
+}) {
+  return request<Order>("/orders", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function confirmOrder(id: string) {
+  return request<Order>(`/orders/${id}/confirm`, { method: "POST" });
+}
+
+export function rejectOrder(id: string) {
+  return request<Order>(`/orders/${id}/reject`, { method: "POST" });
+}
+
+export function listOrders() {
+  return request<Order[]>("/orders");
+}
