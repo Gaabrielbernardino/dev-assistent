@@ -1,0 +1,79 @@
+from app.interpreter import interpret
+from app.models import InterpretRequest, ProjectRef
+
+DEV = ProjectRef(
+    slug="dev-assistent",
+    name="dev-assistent",
+    speakableAlias="dev assistente",
+)
+OTHER = ProjectRef(
+    slug="outro-app",
+    name="outro-app",
+    speakableAlias="outro app",
+)
+
+
+def test_t3_review_on_named_project():
+    result = interpret(
+        InterpretRequest(
+            utterance="Faça uma revisão de código no projeto dev-assistent",
+            projects=[DEV],
+            source="voice",
+        )
+    )
+    assert result.projectSlug == "dev-assistent"
+    assert result.intent == "review"
+    assert result.status == "accepted_stub"
+    assert result.source == "voice"
+
+
+def test_t4_two_projects_resolves_named():
+    result = interpret(
+        InterpretRequest(
+            utterance="Revise o projeto outro-app",
+            projects=[DEV, OTHER],
+        )
+    )
+    assert result.projectSlug == "outro-app"
+    assert result.intent == "review"
+    assert result.status == "accepted_stub"
+
+
+def test_t5_unknown_project():
+    result = interpret(
+        InterpretRequest(
+            utterance="Revise o projeto inexistente-xyz",
+            projects=[DEV],
+        )
+    )
+    assert result.status == "error"
+    assert result.message and "não encontrado" in result.message.lower()
+
+
+def test_t6_ambiguous_needs_confirmation():
+    result = interpret(
+        InterpretRequest(
+            utterance="revise o código",
+            projects=[DEV, OTHER],
+        )
+    )
+    assert result.status == "needs_confirmation"
+    assert result.confirmationPrompt
+
+
+def test_t7_high_impact_needs_confirmation():
+    result = interpret(
+        InterpretRequest(
+            utterance="faça commit e push no projeto dev-assistent",
+            projects=[DEV],
+        )
+    )
+    assert result.highImpact is True
+    assert result.status == "needs_confirmation"
+    assert result.projectSlug == "dev-assistent"
+
+
+def test_b1_empty_utterance():
+    result = interpret(InterpretRequest(utterance="   ", projects=[DEV]))
+    assert result.status == "error"
+    assert result.message == "Pedido vazio"
