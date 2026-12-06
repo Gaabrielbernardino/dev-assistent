@@ -1,6 +1,6 @@
 # Dev Assistant (assistente de mesa por voz)
 
-**Etapa atual:** 5 Implementação — Fatia 2 (Projects API + UI)
+**Etapa atual:** 5 Implementação — Fatia 3 (Orchestrator intent)
 **Última atualização:** 2026-12-06
 
 ## Progresso
@@ -16,7 +16,7 @@
 
 ## Fatias (Etapa 5)
 - [x] 1 Skeleton monorepo (aceito 2026-12-06)
-- [ ] 2 Projects API + UI
+- [x] 2 Projects API + UI (aceito 2026-12-06)
 - [ ] 3 Orchestrator intent
 - [ ] 4 Orders API + confirmação
 - [ ] 5 Ask UI com voz
