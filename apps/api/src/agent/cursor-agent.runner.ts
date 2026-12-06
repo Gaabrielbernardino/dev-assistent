@@ -6,10 +6,15 @@ import {
   type AgentProgress,
 } from './agent-progress.js';
 import {
+  resolveModelSelection,
+  type ModelSelection,
+} from './cursor-models.js';
+import {
   extractFollowUps,
   FOLLOWUPS_PROMPT_HINT,
   type AgentFollowUp,
 } from './follow-ups.js';
+import { RunUsageTracker, type RunUsageSnapshot } from './run-usage.js';
 
 export type CursorRunInput = {
   utterance: string;
@@ -20,6 +25,8 @@ export type CursorRunInput = {
   agentId?: string | null;
   /** Resumos recentes se a sessão não puder ser retomada. */
   priorSummaries?: string[];
+  /** Modelo escolhido na mesa (Auto ou ID fixo). */
+  modelSelection?: ModelSelection | null;
   /** Atualiza o pedido com o progresso live do stream. */
   onProgress?: (progress: AgentProgress) => void | Promise<void>;
 };
@@ -31,6 +38,7 @@ export type CursorRunResult = {
   followUps?: AgentFollowUp[];
   runId?: string;
   agentId?: string;
+  runUsage?: RunUsageSnapshot | null;
 };
 
 type ActiveHandle = {
@@ -38,6 +46,11 @@ type ActiveHandle = {
 };
 
 const activeHandles = new Map<string, ActiveHandle>();
+
+/** Não gravar progresso no disco mais que 1× por este intervalo (evita stall do stream). */
+const PROGRESS_FLUSH_MS = 1500;
+/** Após silêncio pós-ferramenta, avisar que ainda está gerando a resposta. */
+const SILENCE_HINT_MS = 45_000;
 
 function buildPrompt(
   input: CursorRunInput,
@@ -113,10 +126,13 @@ export async function runCursorAgent(
 
   try {
     const { Agent } = await import('@cursor/sdk');
-    const modelId = process.env.CURSOR_MODEL?.trim() || 'composer-2.5';
+    const model = await resolveModelSelection({
+      preferred: input.modelSelection ?? null,
+      apiKey,
+    });
     const options = {
       apiKey,
-      model: { id: modelId },
+      model,
       local: { cwd },
     };
 
@@ -137,6 +153,7 @@ export async function runCursorAgent(
       }
 
       const run = await agent.send(buildPrompt(input, { resumed }));
+      const usageTracker = new RunUsageTracker(model.id);
       activeHandles.set(orderId, {
         cancel: async () => {
           await run.cancel();
@@ -145,52 +162,150 @@ export async function runCursorAgent(
 
       let latestProgress: AgentProgress | null = null;
       let lastFlushAt = 0;
-      let flushChain: Promise<void> = Promise.resolve();
+      let flushTimer: ReturnType<typeof setTimeout> | null = null;
+      let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+      let writing = false;
+      let pendingWrite: AgentProgress | null = null;
 
-      const enqueueProgress = (next: AgentProgress, force = false) => {
-        latestProgress = next;
-        const now = Date.now();
-        if (!force && now - lastFlushAt < 900) return;
-        lastFlushAt = now;
-        const snapshot = next;
-        flushChain = flushChain
-          .then(async () => {
-            if (!input.onProgress) return;
-            await input.onProgress(snapshot);
-          })
-          .catch(() => undefined);
+      const writeProgress = (progress: AgentProgress) => {
+        if (!input.onProgress) return;
+        pendingWrite = {
+          ...progress,
+          runUsage: usageTracker.snapshot(),
+        };
+        if (writing) return;
+        writing = true;
+        void (async () => {
+          while (pendingWrite) {
+            const snapshot = pendingWrite;
+            pendingWrite = null;
+            try {
+              await input.onProgress?.(snapshot);
+            } catch {
+              // best-effort
+            }
+          }
+          writing = false;
+        })();
       };
 
-      if (typeof run.stream === 'function') {
+      const scheduleFlush = (progress: AgentProgress, force = false) => {
+        latestProgress = progress;
+        const now = Date.now();
+        if (force || now - lastFlushAt >= PROGRESS_FLUSH_MS) {
+          if (flushTimer) {
+            clearTimeout(flushTimer);
+            flushTimer = null;
+          }
+          lastFlushAt = now;
+          writeProgress(progress);
+          return;
+        }
+        if (flushTimer) return;
+        const wait = PROGRESS_FLUSH_MS - (now - lastFlushAt);
+        flushTimer = setTimeout(() => {
+          flushTimer = null;
+          if (!latestProgress) return;
+          lastFlushAt = Date.now();
+          writeProgress(latestProgress);
+        }, Math.max(wait, 50));
+      };
+
+      const armSilenceHint = () => {
+        if (silenceTimer) clearTimeout(silenceTimer);
+        silenceTimer = setTimeout(() => {
+          if (!latestProgress) return;
+          const hint: AgentProgress = {
+            ...latestProgress,
+            phase:
+              'Ainda gerando a resposta final (sem novas ferramentas)…',
+            detail: latestProgress.detail,
+            lastEventAt: new Date().toISOString(),
+            eventCount: latestProgress.eventCount + 1,
+          };
+          latestProgress = hint;
+          writeProgress(hint);
+        }, SILENCE_HINT_MS);
+      };
+
+      const consumeStream = async () => {
+        if (typeof run.stream !== 'function') return;
         try {
           for await (const event of run.stream()) {
+            usageTracker.ingest(
+              event as Parameters<typeof usageTracker.ingest>[0],
+            );
             const mapped = progressFromStreamEvent(
               event as Parameters<typeof progressFromStreamEvent>[0],
               latestProgress,
             );
-            if (!mapped) continue;
+            if (!mapped) {
+              if (
+                event &&
+                typeof event === 'object' &&
+                (event as { type?: string }).type === 'thinking'
+              ) {
+                armSilenceHint();
+              }
+              continue;
+            }
+            const type = (event as { type?: string }).type;
             const force =
-              event?.type === 'tool_call' ||
-              event?.type === 'task' ||
-              event?.type === 'status';
-            enqueueProgress(mapped, force);
+              type === 'task' ||
+              type === 'status' ||
+              (type === 'tool_call' &&
+                (event as { status?: string }).status === 'running');
+            scheduleFlush(mapped, force);
+            if (
+              type === 'tool_call' &&
+              (event as { status?: string }).status === 'completed'
+            ) {
+              armSilenceHint();
+            } else if (type === 'assistant' || type === 'status') {
+              if (silenceTimer) {
+                clearTimeout(silenceTimer);
+                silenceTimer = null;
+              }
+            }
           }
         } catch {
-          // Stream pode falhar sem impedir wait(); progresso só fica incompleto.
+          // Stream pode falhar sem impedir wait().
         }
-      }
+      };
 
-      await flushChain;
-      if (latestProgress && input.onProgress) {
-        try {
-          await input.onProgress(latestProgress);
-        } catch {
-          // ignore
-        }
-      }
-
+      const streamDone = consumeStream();
       const result = await run.wait();
+      await streamDone.catch(() => undefined);
+
+      if (flushTimer) clearTimeout(flushTimer);
+      if (silenceTimer) clearTimeout(silenceTimer);
+      if (latestProgress) writeProgress(latestProgress);
+
+      for (let i = 0; i < 20 && writing; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+
       const agentId = agent.agentId;
+      let agentUsage: unknown = null;
+      try {
+        if (typeof agent.getUsage === 'function') {
+          agentUsage = await agent.getUsage({ runId: result.id });
+        }
+      } catch {
+        // Conta pode não expor billing.
+      }
+      const runUsage = usageTracker.finalize(
+        {
+          model:
+            typeof result.model === 'object' && result.model
+              ? result.model
+              : typeof result.model === 'string'
+                ? { id: result.model }
+                : { id: model.id },
+          usage: result.usage,
+        },
+        agentUsage as Parameters<typeof usageTracker.finalize>[1],
+      );
 
       if (result.status === 'cancelled') {
         return {
@@ -199,6 +314,7 @@ export async function runCursorAgent(
           summary: 'Execução interrompida pelo usuário.',
           runId: result.id,
           agentId,
+          runUsage,
         };
       }
 
@@ -208,6 +324,7 @@ export async function runCursorAgent(
           summary: `Agente Cursor falhou (run ${result.id}).`,
           runId: result.id,
           agentId,
+          runUsage,
         };
       }
 
@@ -223,6 +340,7 @@ export async function runCursorAgent(
         followUps,
         runId: result.id,
         agentId,
+        runUsage,
       };
     } finally {
       activeHandles.delete(orderId);

@@ -1,7 +1,16 @@
+export type ModelParam = { id: string; value: string };
+
+export type ModelSelection = {
+  id: string;
+  params?: ModelParam[];
+};
+
 export type DeskSession = {
   activeProjectSlug: string | null;
   /** Aba de trabalho (sessão Cursor) ativa neste projeto. */
   activeWorkSessionId: string | null;
+  /** Modelo Cursor escolhido na mesa (Auto ou ID fixo). */
+  modelSelection: ModelSelection | null;
   updatedAt: string | null;
 };
 

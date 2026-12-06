@@ -1,9 +1,12 @@
+import type { RunUsageSnapshot } from './run-usage.js';
+
 export type AgentProgress = {
   phase: string;
   detail: string | null;
   toolName: string | null;
   lastEventAt: string;
   eventCount: number;
+  runUsage?: RunUsageSnapshot | null;
 };
 
 const TOOL_LABELS: Record<string, string> = {

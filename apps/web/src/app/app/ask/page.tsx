@@ -21,12 +21,16 @@ import {
   deleteWorkSession,
   getOrder,
   getSession,
+  listCursorModels,
   listOrders,
   listProjects,
   listWorkSessions,
   rejectOrder,
+  setSessionModel,
   undoOrder,
+  type CursorModelInfo,
   type DeskSession,
+  type ModelSelection,
   type Order,
   type Project,
   type WorkSession,
@@ -49,6 +53,7 @@ import {
   orderContextFromAsk,
   readAskContextQuery,
 } from "./ask-context-url";
+import { ModelPicker } from "./model-picker";
 import {
   AgentRunningPanel,
   OrderOutcomeHint,
@@ -71,8 +76,15 @@ function AskPageContent() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [workSessions, setWorkSessions] = useState<WorkSession[]>([]);
   const [confirmProjectSlug, setConfirmProjectSlug] = useState("");
+  const [namingSession, setNamingSession] = useState(false);
+  const [newSessionTitle, setNewSessionTitle] = useState("");
+  const [cursorModels, setCursorModels] = useState<CursorModelInfo[]>([]);
+  const [modelSelection, setModelSelection] = useState<ModelSelection | null>(
+    null,
+  );
   const composerEndRef = useRef<HTMLDivElement | null>(null);
   const queueScrollRef = useRef<HTMLDivElement | null>(null);
+  const newSessionInputRef = useRef<HTMLInputElement | null>(null);
 
   async function refreshHistory() {
     const scope = orderContextFromAsk(searchParams, session);
@@ -111,7 +123,16 @@ function AskPageContent() {
     void listProjects()
       .then(setProjects)
       .catch(() => setProjects([]));
+    void listCursorModels()
+      .then((payload) => setCursorModels(payload.models))
+      .catch(() => setCursorModels([]));
   }, []);
+
+  useEffect(() => {
+    if (session?.modelSelection) {
+      setModelSelection(session.modelSelection);
+    }
+  }, [session?.modelSelection]);
 
   useEffect(() => {
     void refreshHistory();
@@ -304,16 +325,57 @@ function AskPageContent() {
     }
   }
 
-  async function onNewWorkSession() {
-    const slug = sessionsProjectSlug;
-    if (!slug) {
-      setError("Ative ou filtre um projeto para criar uma sessão.");
-      return;
-    }
+  async function onModelChange(next: ModelSelection) {
+    setModelSelection(next);
     setBusy(true);
     setError(null);
     try {
-      await createWorkSession({ projectSlug: slug });
+      const updated = await setSessionModel(next);
+      setSession(updated);
+      setModelSelection(updated.modelSelection ?? next);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao salvar modelo Cursor",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startNamingSession() {
+    if (!sessionsProjectSlug) {
+      setError("Ative ou filtre um projeto para criar uma sessão.");
+      return;
+    }
+    setError(null);
+    setNewSessionTitle(`Sessão ${workSessions.length + 1}`);
+    setNamingSession(true);
+    requestAnimationFrame(() => {
+      const input = newSessionInputRef.current;
+      if (!input) return;
+      input.focus();
+      input.select();
+    });
+  }
+
+  function cancelNamingSession() {
+    setNamingSession(false);
+    setNewSessionTitle("");
+  }
+
+  async function confirmNewWorkSession() {
+    const slug = sessionsProjectSlug;
+    if (!slug) {
+      setError("Ative ou filtre um projeto para criar uma sessão.");
+      cancelNamingSession();
+      return;
+    }
+    const title = newSessionTitle.trim() || `Sessão ${workSessions.length + 1}`;
+    setBusy(true);
+    setError(null);
+    try {
+      await createWorkSession({ projectSlug: slug, title });
+      cancelNamingSession();
       await refreshSession();
       await refreshWorkSessions(slug);
     } catch (err) {
@@ -584,6 +646,14 @@ function AskPageContent() {
                       </strong>
                     </span>
                   ) : null}
+                  {cursorModels.length > 0 ? (
+                    <ModelPicker
+                      models={cursorModels}
+                      selection={modelSelection}
+                      disabled={busy || order?.status === "running"}
+                      onChange={(next) => void onModelChange(next)}
+                    />
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => {
@@ -600,7 +670,17 @@ function AskPageContent() {
                   </button>
                 </>
               ) : (
-                <span>Nenhum projeto ativo — cite o nome no próximo pedido.</span>
+                <>
+                  <span>Nenhum projeto ativo — cite o nome no próximo pedido.</span>
+                  {cursorModels.length > 0 ? (
+                    <ModelPicker
+                      models={cursorModels}
+                      selection={modelSelection}
+                      disabled={busy || order?.status === "running"}
+                      onChange={(next) => void onModelChange(next)}
+                    />
+                  ) : null}
+                </>
               )}
               {attentionCount > 0 ? (
                 <span className="rounded-full bg-[#111]/08 px-2 py-0.5 font-medium text-[var(--ink)]">
@@ -683,14 +763,62 @@ function AskPageContent() {
                 </div>
               );
             })}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void onNewWorkSession()}
-              className="shrink-0 rounded-full border border-dashed border-[#111]/28 px-3 py-1 text-xs font-medium text-[var(--muted)] transition hover:border-[#111]/55 hover:text-[var(--ink)] disabled:opacity-45"
-            >
-              + Nova sessão
-            </button>
+            {namingSession ? (
+              <form
+                className="inline-flex shrink-0 items-center overflow-hidden rounded-full border border-[#111]/40 bg-white shadow-[0_8px_20px_-14px_rgba(17,17,17,0.55)]"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void confirmNewWorkSession();
+                }}
+              >
+                <label htmlFor="new-session-title" className="sr-only">
+                  Nome da nova sessão
+                </label>
+                <input
+                  id="new-session-title"
+                  ref={newSessionInputRef}
+                  value={newSessionTitle}
+                  disabled={busy}
+                  onChange={(e) => setNewSessionTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      cancelNamingSession();
+                    }
+                  }}
+                  onBlur={() => {
+                    if (busy) return;
+                    window.setTimeout(() => {
+                      if (document.activeElement === newSessionInputRef.current) {
+                        return;
+                      }
+                      cancelNamingSession();
+                    }, 0);
+                  }}
+                  placeholder={`Sessão ${workSessions.length + 1}`}
+                  className="w-[9.5rem] bg-transparent px-3 py-1 text-xs font-medium text-[var(--ink)] outline-none placeholder:text-[#111]/35 disabled:opacity-45"
+                />
+                <button
+                  type="submit"
+                  disabled={busy}
+                  title="Criar sessão"
+                  aria-label="Criar sessão"
+                  onMouseDown={(e) => e.preventDefault()}
+                  className="border-l border-[#111]/12 px-2.5 py-1 text-xs font-medium text-[var(--ink)] transition hover:bg-[#111]/06 disabled:opacity-45"
+                >
+                  ✓
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={startNamingSession}
+                className="shrink-0 rounded-full border border-dashed border-[#111]/28 px-3 py-1 text-xs font-medium text-[var(--muted)] transition hover:border-[#111]/55 hover:text-[var(--ink)] disabled:opacity-45"
+              >
+                + Nova sessão
+              </button>
+            )}
           </div>
         ) : null}
       </section>
@@ -1033,6 +1161,25 @@ function AskPageContent() {
                           </span>
                         ) : null}
                       </header>
+                      {order.agentUsage ? (
+                        <p className="mb-3 text-xs leading-relaxed text-[var(--muted)]">
+                          Modelo{" "}
+                          <strong className="font-medium text-[var(--ink)]">
+                            {order.agentUsage.modelId ?? "—"}
+                          </strong>
+                          {" · "}
+                          {order.agentUsage.usage?.totalTokens != null
+                            ? `${order.agentUsage.usage.totalTokens.toLocaleString("pt-BR")} tokens`
+                            : "tokens —"}
+                          {" · "}
+                          {order.agentUsage.costUsd != null
+                            ? order.agentUsage.costUsd > 0 &&
+                              order.agentUsage.costUsd < 0.01
+                              ? "< $0.01"
+                              : `$${order.agentUsage.costUsd.toFixed(4)}`
+                            : "custo —"}
+                        </p>
+                      ) : null}
                       <AgentMarkdown content={order.agentSummary} />
                     </article>
                   ) : order.status === "running" ? (

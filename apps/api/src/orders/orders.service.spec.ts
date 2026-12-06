@@ -104,9 +104,11 @@ function makeDeps() {
     },
     sessionService: {
       getActiveProjectSlug: vi.fn(async () => null),
+      getModelSelection: vi.fn(async () => null),
       touchProject: vi.fn(async (slug: string, workSessionId?: string) => ({
         activeProjectSlug: slug,
         activeWorkSessionId: workSessionId ?? 'ws-1',
+        modelSelection: null,
         active: true,
         ttlMinutes: 45,
         updatedAt: new Date().toISOString(),

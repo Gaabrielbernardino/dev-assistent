@@ -78,6 +78,7 @@ export class OrdersService {
         agentSummary: null,
         followUps: [],
         agentProgress: null,
+        agentUsage: null,
         executionStartedAt: null,
         agentRunId: null,
         agentId: null,
@@ -168,6 +169,7 @@ export class OrdersService {
       agentSummary: null,
       followUps: [],
       agentProgress: null,
+      agentUsage: null,
       executionStartedAt: null,
       agentRunId: null,
       agentId: null,
@@ -271,6 +273,18 @@ export class OrdersService {
         `Falha ao cancelar run Cursor do pedido ${id}`,
         error as Error,
       );
+    }
+
+    // Sessão Cursor inchada após cancel/travamento → próximo pedido começa limpo.
+    if (cancelled.workSessionId) {
+      try {
+        await this.workSessionsService.setCursorAgentId(
+          cancelled.workSessionId,
+          null,
+        );
+      } catch {
+        // best-effort
+      }
     }
 
     return cancelled;
@@ -405,20 +419,27 @@ export class OrdersService {
     }
 
     const workSession = await this.workSessionsService.getById(workSessionId);
-    const priorSummaries = await this.recentSummariesForSession(
+    const resumeAgentId = await this.resolveResumeAgentId(
       workSessionId,
-      orderId,
+      workSession.cursorAgentId,
     );
+    if (workSession.cursorAgentId && !resumeAgentId) {
+      await this.workSessionsService.setCursorAgentId(workSessionId, null);
+    }
+
+    const priorSummaries = resumeAgentId
+      ? []
+      : await this.recentSummariesForSession(workSessionId, orderId);
 
     const undoBaseline = await captureUndoBaseline(project.localPath);
-    const continuing = Boolean(workSession.cursorAgentId);
+    const continuing = Boolean(resumeAgentId);
     const startedAt = new Date().toISOString();
     const running = await this.patchOrder(orderId, {
       status: 'running',
       message: continuing
         ? 'Continuando no Cursor (mesma sessão)…'
         : 'Executando no Cursor…',
-      agentId: workSession.cursorAgentId,
+      agentId: resumeAgentId,
       workSessionId,
       undoBaseline,
       executionStartedAt: startedAt,
@@ -431,7 +452,10 @@ export class OrdersService {
         lastEventAt: startedAt,
         eventCount: 0,
       },
+      agentUsage: null,
     });
+
+    const modelSelection = await this.sessionService.getModelSelection();
 
     void this.executeInBackground(orderId, {
       utterance: normalized.utterance,
@@ -439,12 +463,44 @@ export class OrdersService {
       projectName: project.name,
       projectSlug: project.slug,
       localPath: project.localPath,
-      agentId: workSession.cursorAgentId,
+      agentId: resumeAgentId,
       workSessionId,
       priorSummaries,
+      modelSelection,
     });
 
     return running;
+  }
+
+  /**
+   * Evita retomar agente inchado: após cancel/fail recente ou muitos runs
+   * no mesmo agentId, força Agent.create (contexto limpo).
+   */
+  private async resolveResumeAgentId(
+    workSessionId: string,
+    cursorAgentId: string | null,
+  ): Promise<string | null> {
+    const agentId = cursorAgentId?.trim() || null;
+    if (!agentId) return null;
+
+    const related = (await this.store.readAll())
+      .filter((item) => item.workSessionId === workSessionId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    const latest = related.find((item) => item.status !== 'running');
+    if (
+      latest &&
+      (latest.status === 'cancelled' || latest.status === 'failed')
+    ) {
+      return null;
+    }
+
+    const sameAgent = related.filter((item) => item.agentId === agentId);
+    if (sameAgent.length >= 4) {
+      return null;
+    }
+
+    return agentId;
   }
 
   private async reportProgress(
@@ -523,6 +579,7 @@ export class OrdersService {
       agentId: string | null;
       workSessionId: string;
       priorSummaries: string[];
+      modelSelection?: { id: string; params?: { id: string; value: string }[] } | null;
     },
   ): Promise<void> {
     try {
@@ -530,7 +587,12 @@ export class OrdersService {
         ...input,
         onProgress: (progress) => this.reportProgress(orderId, progress),
       });
-      if (result.agentId) {
+      if (result.cancelled) {
+        await this.workSessionsService.setCursorAgentId(
+          input.workSessionId,
+          null,
+        );
+      } else if (result.agentId) {
         await this.workSessionsService.setCursorAgentId(
           input.workSessionId,
           result.agentId,
@@ -563,9 +625,11 @@ export class OrdersService {
       followUps?: { label: string; utterance: string }[];
       runId?: string;
       agentId?: string;
+      runUsage?: Order['agentUsage'];
     },
   ): Promise<void> {
     const followUps = Array.isArray(result.followUps) ? result.followUps : [];
+    const agentUsage = result.runUsage ?? null;
     await this.store.update((orders) => {
       const index = orders.findIndex((item) => item.id === orderId);
       if (index < 0) return orders;
@@ -579,6 +643,7 @@ export class OrdersService {
           followUps:
             followUps.length > 0 ? followUps : current.followUps,
           agentProgress: null,
+          agentUsage: agentUsage ?? current.agentUsage,
           agentRunId: result.runId ?? current.agentRunId,
           agentId: result.agentId ?? current.agentId,
           updatedAt: new Date().toISOString(),
@@ -596,6 +661,7 @@ export class OrdersService {
           agentSummary: result.summary,
           followUps: [],
           agentProgress: null,
+          agentUsage,
           agentRunId: result.runId ?? null,
           agentId: result.agentId ?? current.agentId,
           updatedAt: new Date().toISOString(),
@@ -614,6 +680,7 @@ export class OrdersService {
         agentSummary: result.summary,
         followUps: result.ok ? followUps : [],
         agentProgress: null,
+        agentUsage,
         agentRunId: result.runId ?? null,
         agentId: result.agentId ?? current.agentId,
         updatedAt: new Date().toISOString(),
@@ -651,6 +718,7 @@ export class OrdersService {
       agentSummary: order.agentSummary ?? null,
       followUps: Array.isArray(order.followUps) ? order.followUps : [],
       agentProgress: order.agentProgress ?? null,
+      agentUsage: order.agentUsage ?? null,
       executionStartedAt: order.executionStartedAt ?? null,
       agentRunId: order.agentRunId ?? null,
       agentId: order.agentId ?? null,

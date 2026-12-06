@@ -2,7 +2,11 @@ import { Injectable } from '@nestjs/common';
 import { getCurrentBranch } from '../agent/git-undo.js';
 import { ProjectsService } from '../projects/projects.service.js';
 import { SessionStore } from './session.store.js';
-import type { DeskSession, DeskSessionView } from './session.types.js';
+import type {
+  DeskSession,
+  DeskSessionView,
+  ModelSelection,
+} from './session.types.js';
 
 @Injectable()
 export class SessionService {
@@ -31,6 +35,11 @@ export class SessionService {
     return view.active ? view.activeWorkSessionId : null;
   }
 
+  async getModelSelection(): Promise<ModelSelection | null> {
+    const session = await this.store.read();
+    return session.modelSelection;
+  }
+
   async touchProject(
     slug: string,
     workSessionId?: string | null,
@@ -46,16 +55,32 @@ export class SessionService {
     const session: DeskSession = {
       activeProjectSlug: slug,
       activeWorkSessionId: keepWorkSession,
+      modelSelection: current.modelSelection,
       updatedAt: new Date().toISOString(),
     };
     await this.store.write(session);
     return this.toView(session);
   }
 
+  async setModelSelection(
+    selection: ModelSelection | null,
+  ): Promise<DeskSessionView> {
+    const current = await this.store.read();
+    const session: DeskSession = {
+      ...current,
+      modelSelection: selection,
+      updatedAt: current.updatedAt ?? new Date().toISOString(),
+    };
+    await this.store.write(session);
+    return this.toView(session);
+  }
+
   async clear(): Promise<DeskSessionView> {
+    const current = await this.store.read();
     const session: DeskSession = {
       activeProjectSlug: null,
       activeWorkSessionId: null,
+      modelSelection: current.modelSelection,
       updatedAt: null,
     };
     await this.store.write(session);
@@ -81,6 +106,7 @@ export class SessionService {
       return {
         activeProjectSlug: null,
         activeWorkSessionId: null,
+        modelSelection: session.modelSelection ?? null,
         updatedAt: session.updatedAt,
         expiresAt: null,
         ttlMinutes,
@@ -100,6 +126,7 @@ export class SessionService {
     return {
       activeProjectSlug,
       activeWorkSessionId: active ? (session.activeWorkSessionId ?? null) : null,
+      modelSelection: session.modelSelection ?? null,
       updatedAt: session.updatedAt,
       expiresAt: Number.isFinite(expiresMs)
         ? new Date(expiresMs).toISOString()

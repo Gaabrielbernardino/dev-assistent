@@ -46,6 +46,7 @@ INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
         re.compile(
             r"\b(implementa|implemente|implementar|estende|estender|extende|extender|"
             r"cria|crie|criar|adicione|adicionar|"
+            r"exiba|exibir|mostra|mostrar|inclua|incluir|"
             r"remova|remover|remove|apaga|apagar|limpa|limpar|tire|tirar|"
             r"altere|alterar|mude|mudar|atualize|atualizar)\b",
             re.I,

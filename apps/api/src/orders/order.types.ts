@@ -25,6 +25,27 @@ export type OrderAgentProgress = {
   eventCount: number;
 };
 
+/** Uso reportado pelo Cursor SDK na conclusão do run. */
+export type OrderAgentUsage = {
+  modelId: string | null;
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    totalTokens: number;
+    reasoningTokens?: number;
+  } | null;
+  costUsd: number | null;
+  tasks: Array<{
+    label: string;
+    status: string | null;
+    modelId: string | null;
+    usage: OrderAgentUsage['usage'];
+    costUsd: number | null;
+  }>;
+};
+
 export type Order = {
   id: string;
   utterance: string;
@@ -41,6 +62,8 @@ export type Order = {
   followUps: OrderFollowUp[];
   /** Progresso live enquanto status=running (stream do Cursor). */
   agentProgress: OrderAgentProgress | null;
+  /** Modelo/tokens/custo do run concluído. */
+  agentUsage: OrderAgentUsage | null;
   /** Início real da execução no Cursor (timer estável). */
   executionStartedAt: string | null;
   agentRunId: string | null;

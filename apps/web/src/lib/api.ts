@@ -96,12 +96,33 @@ export type OrderFollowUp = {
   recommended?: boolean;
 };
 
+export type OrderAgentUsage = {
+  modelId: string | null;
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    totalTokens: number;
+    reasoningTokens?: number;
+  } | null;
+  costUsd: number | null;
+  tasks?: Array<{
+    label: string;
+    status: string | null;
+    modelId: string | null;
+    usage: OrderAgentUsage["usage"];
+    costUsd: number | null;
+  }>;
+};
+
 export type OrderAgentProgress = {
   phase: string;
   detail: string | null;
   toolName: string | null;
   lastEventAt: string;
   eventCount: number;
+  runUsage?: OrderAgentUsage | null;
 };
 
 export type Order = {
@@ -118,6 +139,7 @@ export type Order = {
   agentSummary: string | null;
   followUps?: OrderFollowUp[];
   agentProgress?: OrderAgentProgress | null;
+  agentUsage?: OrderAgentUsage | null;
   executionStartedAt?: string | null;
   agentRunId: string | null;
   agentId: string | null;
@@ -219,9 +241,28 @@ export function listOrders(filters?: {
   return request<Order[]>(`/orders${q ? `?${q}` : ""}`);
 }
 
+export type ModelParam = { id: string; value: string };
+
+export type ModelSelection = {
+  id: string;
+  params?: ModelParam[];
+};
+
+export type CursorModelInfo = {
+  id: string;
+  displayName: string;
+  description?: string;
+  parameters?: Array<{
+    id: string;
+    displayName?: string;
+    values: Array<{ value: string; displayName?: string }>;
+  }>;
+};
+
 export type DeskSession = {
   activeProjectSlug: string | null;
   activeWorkSessionId: string | null;
+  modelSelection?: ModelSelection | null;
   activeBranch: string | null;
   updatedAt: string | null;
   expiresAt: string | null;
@@ -235,4 +276,17 @@ export function getSession() {
 
 export function clearSession() {
   return request<DeskSession>("/session", { method: "DELETE" });
+}
+
+export function listCursorModels() {
+  return request<{ models: CursorModelInfo[]; source: "live" | "fallback" }>(
+    "/cursor/models",
+  );
+}
+
+export function setSessionModel(selection: ModelSelection) {
+  return request<DeskSession>("/session/model", {
+    method: "PUT",
+    body: JSON.stringify(selection),
+  });
 }
