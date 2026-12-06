@@ -2,7 +2,15 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  FormEvent,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   activateWorkSession,
   cancelOrder,
@@ -35,9 +43,24 @@ import {
   intentLabel,
   shortTime,
 } from "./ask-labels";
-import { OrderOutcomeHint, StatusPill } from "./order-status-ui";
+import {
+  askContextHref,
+  askContextQueryMatches,
+  orderContextFromAsk,
+  readAskContextQuery,
+} from "./ask-context-url";
+import {
+  AgentRunningPanel,
+  OrderOutcomeHint,
+  StatusPill,
+} from "./order-status-ui";
 
-export default function AskPage() {
+function AskPageContent() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const contextQueryKey = searchParams.toString();
+  const skipUrlSyncRef = useRef(false);
   const speech = useSpeechRecognition("pt-BR");
   const [order, setOrder] = useState<Order | null>(null);
   const [history, setHistory] = useState<Order[]>([]);
@@ -52,8 +75,11 @@ export default function AskPage() {
   const queueScrollRef = useRef<HTMLDivElement | null>(null);
 
   async function refreshHistory() {
+    const scope = orderContextFromAsk(searchParams, session);
     try {
-      const items = await listOrders();
+      const items = await listOrders(
+        Object.keys(scope).length > 0 ? scope : undefined,
+      );
       setHistory(items.slice(0, 80));
     } catch {
       // histórico é auxiliar
@@ -81,12 +107,124 @@ export default function AskPage() {
   }
 
   useEffect(() => {
-    void refreshHistory();
     void refreshSession();
     void listProjects()
       .then(setProjects)
       .catch(() => setProjects([]));
   }, []);
+
+  useEffect(() => {
+    void refreshHistory();
+  }, [
+    contextQueryKey,
+    session?.activeProjectSlug,
+    session?.activeWorkSessionId,
+  ]);
+
+  useEffect(() => {
+    const { projeto, sessao } = readAskContextQuery(searchParams);
+    if (!projeto && !sessao) return;
+
+    let cancelled = false;
+    (async () => {
+      skipUrlSyncRef.current = true;
+      try {
+        const desk = await getSession();
+        if (sessao) {
+          if (
+            desk.activeWorkSessionId === sessao &&
+            desk.active &&
+            (!projeto || desk.activeProjectSlug === projeto)
+          ) {
+            if (!cancelled) setSession(desk);
+            return;
+          }
+          const ws = await activateWorkSession(sessao);
+          if (projeto && ws.projectSlug !== projeto && !cancelled) {
+            setError("A sessão da URL não pertence a esse projeto.");
+          }
+        } else if (projeto) {
+          if (
+            desk.active &&
+            desk.activeProjectSlug === projeto &&
+            desk.activeWorkSessionId
+          ) {
+            if (!cancelled) setSession(desk);
+            return;
+          }
+          const list = await listWorkSessions(projeto);
+          if (list.length > 0) {
+            await activateWorkSession(list[list.length - 1]!.id);
+          } else {
+            await createWorkSession({ projectSlug: projeto });
+          }
+        }
+        if (!cancelled) {
+          const next = await getSession();
+          setSession(next);
+          void refreshWorkSessions(next.activeProjectSlug ?? projeto);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error ? err.message : "Contexto da URL inválido",
+          );
+        }
+      } finally {
+        skipUrlSyncRef.current = false;
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [contextQueryKey, searchParams]);
+
+  useEffect(() => {
+    if (skipUrlSyncRef.current) return;
+
+    const { projeto: qProjeto, sessao: qSessao } =
+      readAskContextQuery(searchParams);
+    const hasQuery = Boolean(qProjeto || qSessao);
+
+    if (
+      !session?.active ||
+      !session.activeProjectSlug ||
+      !session.activeWorkSessionId
+    ) {
+      if (hasQuery) {
+        router.replace(pathname, { scroll: false });
+      }
+      return;
+    }
+
+    if (
+      askContextQueryMatches(
+        searchParams,
+        session.activeProjectSlug,
+        session.activeWorkSessionId,
+      )
+    ) {
+      return;
+    }
+
+    router.replace(
+      askContextHref(
+        pathname,
+        session.activeProjectSlug,
+        session.activeWorkSessionId,
+      ),
+      { scroll: false },
+    );
+  }, [
+    session?.active,
+    session?.activeProjectSlug,
+    session?.activeWorkSessionId,
+    pathname,
+    router,
+    searchParams,
+    contextQueryKey,
+  ]);
 
   useEffect(() => {
     if (!order || order.status !== "needs_confirmation") {
@@ -142,10 +280,12 @@ export default function AskPage() {
     setError(null);
     setLastSource(source);
     try {
+      const scope = orderContextFromAsk(searchParams, session);
       const created = await createOrder({
         utterance: text,
         source,
-        workSessionId: session?.activeWorkSessionId ?? null,
+        projectSlug: scope.projectSlug ?? null,
+        workSessionId: scope.workSessionId ?? null,
       });
       setOrder(created);
       if (created.projectSlug) {
@@ -448,7 +588,10 @@ export default function AskPage() {
                     type="button"
                     onClick={() => {
                       void clearSession()
-                        .then(setSession)
+                        .then((next) => {
+                          setSession(next);
+                          router.replace(pathname, { scroll: false });
+                        })
                         .catch(() => undefined);
                     }}
                     className="underline-offset-2 hover:underline"
@@ -783,7 +926,9 @@ export default function AskPage() {
 
               <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
                 <div className="mx-auto flex max-w-3xl flex-col gap-4">
-                  {order.message && order.status !== "rejected" ? (
+                  {order.message &&
+                  order.status !== "rejected" &&
+                  order.status !== "running" ? (
                     <p className="rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 text-sm leading-relaxed text-[var(--muted)]">
                       {order.message}
                     </p>
@@ -891,8 +1036,41 @@ export default function AskPage() {
                       <AgentMarkdown content={order.agentSummary} />
                     </article>
                   ) : order.status === "running" ? (
-                    <div className="flex min-h-[12rem] items-center justify-center rounded-2xl border border-dashed border-[var(--line)] px-4 py-10 text-sm text-[var(--muted)]">
-                      O Cursor está trabalhando neste pedido…
+                    <AgentRunningPanel order={order} />
+                  ) : null}
+
+                  {order.status === "done" &&
+                  (order.followUps?.length ?? 0) > 0 ? (
+                    <div className="space-y-2">
+                      <p className="text-xs font-medium uppercase tracking-[0.12em] text-[var(--muted)]">
+                        Próximos passos
+                      </p>
+                      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                        {order.followUps!.map((step) => (
+                          <button
+                            key={`${step.label}:${step.utterance}`}
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void submitUtterance(step.utterance, "text")
+                            }
+                            className={`rounded-xl border px-4 py-2.5 text-left text-sm font-medium transition disabled:opacity-50 ${
+                              step.recommended
+                                ? "border-[var(--ink)]/40 bg-[var(--ink)] text-white hover:bg-[var(--ink)]/90"
+                                : "border-[var(--line)] bg-white text-[var(--ink)] hover:border-[var(--ink)]/35 hover:bg-[var(--paper)]"
+                            }`}
+                          >
+                            <span className="flex flex-wrap items-center gap-2">
+                              <span>{step.label}</span>
+                              {step.recommended ? (
+                                <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-white/75">
+                                  Recomendado
+                                </span>
+                              ) : null}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   ) : null}
 
@@ -912,5 +1090,21 @@ export default function AskPage() {
         </section>
       </div>
     </main>
+  );
+}
+
+function AskPageLoading() {
+  return (
+    <main className="flex h-dvh items-center justify-center bg-[var(--paper)] text-sm text-[var(--muted)]">
+      Carregando mesa…
+    </main>
+  );
+}
+
+export default function AskPage() {
+  return (
+    <Suspense fallback={<AskPageLoading />}>
+      <AskPageContent />
+    </Suspense>
   );
 }

@@ -29,32 +29,49 @@ vi.mock('../agent/git-undo.js', () => ({
   })),
 }));
 
-vi.mock('../orchestrator/orchestrator.client.js', () => ({
-  interpretUtterance: vi.fn(async (body: { utterance: string }) => {
-    if (/commit|push/i.test(body.utterance)) {
+const { interpretUtteranceMock } = vi.hoisted(() => ({
+  interpretUtteranceMock: vi.fn(
+    async (body: { utterance: string; activeProjectSlug?: string | null }) => {
+      if (/commit|push/i.test(body.utterance)) {
+        return {
+          projectSlug: 'dev-assistent',
+          intent: 'commit',
+          confidence: 0.9,
+          highImpact: true,
+          status: 'needs_confirmation',
+          confirmationPrompt: 'Confirma commit?',
+          message: null,
+          source: (body as { source?: string }).source ?? 'text',
+        };
+      }
       return {
-        projectSlug: 'dev-assistent',
-        intent: 'commit',
+        projectSlug: body.activeProjectSlug ?? 'dev-assistent',
+        intent: 'review',
         confidence: 0.9,
-        highImpact: true,
-        status: 'needs_confirmation',
-        confirmationPrompt: 'Confirma commit?',
-        message: null,
-        source: body.source ?? 'text',
+        highImpact: false,
+        status: 'accepted_stub',
+        confirmationPrompt: null,
+        message: 'ok',
+        source: (body as { source?: string }).source ?? 'text',
       };
-    }
-    return {
-      projectSlug: 'dev-assistent',
-      intent: 'review',
-      confidence: 0.9,
-      highImpact: false,
-      status: 'accepted_stub',
-      confirmationPrompt: null,
-      message: 'ok',
-      source: body.source ?? 'text',
-    };
-  }),
+    },
+  ),
 }));
+
+vi.mock('../orchestrator/orchestrator.client.js', () => ({
+  interpretUtterance: interpretUtteranceMock,
+}));
+
+function makeSession(slug: string, workSessionId: string) {
+  return {
+    id: workSessionId,
+    projectSlug: slug,
+    title: 'Sessão 1',
+    cursorAgentId: null as string | null,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+}
 
 function makeDeps() {
   const project = {
@@ -66,17 +83,30 @@ function makeDeps() {
     cursorAgentId: null,
     createdAt: new Date().toISOString(),
   };
+  const outro = {
+    ...project,
+    id: '2',
+    name: 'outro-projeto',
+    slug: 'outro-projeto',
+    speakableAlias: 'outro projeto',
+  };
+  const sessionsById: Record<string, ReturnType<typeof makeSession>> = {
+    'ws-1': makeSession('dev-assistent', 'ws-1'),
+    'ws-outro': makeSession('outro-projeto', 'ws-outro'),
+  };
   return {
     projectsService: {
-      list: vi.fn(async () => [project]),
-      getBySlug: vi.fn(async () => project),
+      list: vi.fn(async () => [project, outro]),
+      getBySlug: vi.fn(async (slug: string) =>
+        slug === 'outro-projeto' ? outro : project,
+      ),
       setCursorAgentId: vi.fn(async () => project),
     },
     sessionService: {
       getActiveProjectSlug: vi.fn(async () => null),
-      touchProject: vi.fn(async () => ({
-        activeProjectSlug: 'dev-assistent',
-        activeWorkSessionId: 'ws-1',
+      touchProject: vi.fn(async (slug: string, workSessionId?: string) => ({
+        activeProjectSlug: slug,
+        activeWorkSessionId: workSessionId ?? 'ws-1',
         active: true,
         ttlMinutes: 45,
         updatedAt: new Date().toISOString(),
@@ -84,29 +114,28 @@ function makeDeps() {
       })),
     },
     workSessionsService: {
-      ensureActiveForProject: vi.fn(async () => ({
-        id: 'ws-1',
-        projectSlug: 'dev-assistent',
-        title: 'Sessão 1',
-        cursorAgentId: null,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      })),
-      getById: vi.fn(async () => ({
-        id: 'ws-1',
-        projectSlug: 'dev-assistent',
-        title: 'Sessão 1',
-        cursorAgentId: null,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      })),
-      setCursorAgentId: vi.fn(async () => ({
-        id: 'ws-1',
-        projectSlug: 'dev-assistent',
-        title: 'Sessão 1',
-        cursorAgentId: 'agent-1',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+      ensureActiveForProject: vi.fn(async (slug: string) =>
+        makeSession(slug, slug === 'outro-projeto' ? 'ws-outro' : 'ws-1'),
+      ),
+      list: vi.fn(async (slug?: string) =>
+        Object.values(sessionsById).filter((item) =>
+          slug ? item.projectSlug === slug : true,
+        ),
+      ),
+      create: vi.fn(async (dto: { projectSlug: string }) => {
+        const id = `ws-new-${dto.projectSlug}`;
+        const created = makeSession(dto.projectSlug, id);
+        sessionsById[id] = created;
+        return created;
+      }),
+      getById: vi.fn(async (id: string) => {
+        const found = sessionsById[id];
+        if (!found) throw new Error(`session ${id} not found`);
+        return found;
+      }),
+      setCursorAgentId: vi.fn(async (id: string, agentId: string) => ({
+        ...sessionsById[id],
+        cursorAgentId: agentId,
       })),
     },
   };
@@ -136,6 +165,67 @@ describe('OrdersService', () => {
 
     const confirmed = await service.confirm(created.id);
     expect(confirmed.status).toBe('accepted_stub');
+  });
+
+  it('uses explicit projectSlug for interpret when session global is empty', async () => {
+    const { projectsService, sessionService, workSessionsService } =
+      makeDeps();
+    const service = new OrdersService(
+      projectsService as never,
+      sessionService as never,
+      workSessionsService as never,
+    );
+
+    const created = await service.create({
+      utterance: 'revise o layout da ask',
+      projectSlug: 'outro-projeto',
+      workSessionId: 'ws-outro',
+    });
+
+    expect(interpretUtteranceMock).toHaveBeenCalledWith(
+      expect.objectContaining({ activeProjectSlug: 'outro-projeto' }),
+    );
+    expect(sessionService.getActiveProjectSlug).not.toHaveBeenCalled();
+    expect(created.projectSlug).toBe('outro-projeto');
+    expect(created.workSessionId).toBe('ws-outro');
+  });
+
+  it('drops mismatched workSessionId and resolves another for the project', async () => {
+    const { projectsService, sessionService, workSessionsService } =
+      makeDeps();
+    const service = new OrdersService(
+      projectsService as never,
+      sessionService as never,
+      workSessionsService as never,
+    );
+
+    const created = await service.create({
+      utterance: 'revise o layout',
+      projectSlug: 'outro-projeto',
+      workSessionId: 'ws-1', // pertence a outro projeto
+    });
+
+    expect(created.projectSlug).toBe('outro-projeto');
+    expect(created.workSessionId).toBe('ws-outro');
+    expect(workSessionsService.list).toHaveBeenCalledWith('outro-projeto');
+  });
+
+  it('filters list by workSessionId', async () => {
+    const { projectsService, sessionService, workSessionsService } =
+      makeDeps();
+    const service = new OrdersService(
+      projectsService as never,
+      sessionService as never,
+      workSessionsService as never,
+    );
+
+    const a = await service.create({
+      utterance: 'revise o projeto dev-assistent',
+      workSessionId: 'ws-1',
+    });
+    const listed = await service.list({ workSessionId: 'ws-1' });
+    expect(listed.some((item) => item.id === a.id)).toBe(true);
+    expect(listed.every((item) => item.workSessionId === 'ws-1')).toBe(true);
   });
 
   it('B2: confirm on accepted_stub returns conflict', async () => {

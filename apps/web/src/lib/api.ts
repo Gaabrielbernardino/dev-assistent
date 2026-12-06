@@ -90,6 +90,20 @@ export type OrderStatus =
   | "error"
   | "rejected";
 
+export type OrderFollowUp = {
+  label: string;
+  utterance: string;
+  recommended?: boolean;
+};
+
+export type OrderAgentProgress = {
+  phase: string;
+  detail: string | null;
+  toolName: string | null;
+  lastEventAt: string;
+  eventCount: number;
+};
+
 export type Order = {
   id: string;
   utterance: string;
@@ -102,6 +116,9 @@ export type Order = {
   confirmationPrompt: string | null;
   message: string | null;
   agentSummary: string | null;
+  followUps?: OrderFollowUp[];
+  agentProgress?: OrderAgentProgress | null;
+  executionStartedAt?: string | null;
   agentRunId: string | null;
   agentId: string | null;
   workSessionId: string | null;
@@ -122,6 +139,7 @@ export type WorkSession = {
 export function createOrder(input: {
   utterance: string;
   source?: "voice" | "text" | "device";
+  projectSlug?: string | null;
   workSessionId?: string | null;
 }) {
   return request<Order>("/orders", {
@@ -186,8 +204,19 @@ export function undoOrder(id: string) {
   return request<Order>(`/orders/${id}/undo`, { method: "POST" });
 }
 
-export function listOrders() {
-  return request<Order[]>("/orders");
+export function listOrders(filters?: {
+  projectSlug?: string;
+  workSessionId?: string;
+}) {
+  const params = new URLSearchParams();
+  if (filters?.projectSlug) {
+    params.set("projectSlug", filters.projectSlug);
+  }
+  if (filters?.workSessionId) {
+    params.set("workSessionId", filters.workSessionId);
+  }
+  const q = params.toString();
+  return request<Order[]>(`/orders${q ? `?${q}` : ""}`);
 }
 
 export type DeskSession = {

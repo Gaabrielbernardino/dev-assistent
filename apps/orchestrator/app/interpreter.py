@@ -44,7 +44,8 @@ INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
     (
         "implement",
         re.compile(
-            r"\b(implementa|implemente|implementar|cria|crie|criar|adicione|adicionar|"
+            r"\b(implementa|implemente|implementar|estende|estender|extende|extender|"
+            r"cria|crie|criar|adicione|adicionar|"
             r"remova|remover|remove|apaga|apagar|limpa|limpar|tire|tirar|"
             r"altere|alterar|mude|mudar|atualize|atualizar)\b",
             re.I,
@@ -89,6 +90,50 @@ def _detect_intent(utterance: str) -> tuple[Intent, float]:
     ):
         return "implement", 0.75
     return "unknown", 0.2
+
+
+# Palavras após "projeto" que NÃO são nome de projeto (menção genérica).
+_PROJECT_NAME_STOPWORDS = {
+    "e",
+    "a",
+    "o",
+    "os",
+    "as",
+    "de",
+    "do",
+    "da",
+    "dos",
+    "das",
+    "em",
+    "no",
+    "na",
+    "nos",
+    "nas",
+    "um",
+    "uma",
+    "qual",
+    "quais",
+    "que",
+    "para",
+    "com",
+    "sem",
+    "por",
+    "ativo",
+    "atual",
+    "sessao",
+    "sessoes",
+}
+
+
+def _explicit_project_name_token(normalized: str) -> str | None:
+    """Retorna o token após 'projeto' se parecer um nome real; senão None."""
+    match = re.search(r"\bprojeto\s+([a-z0-9][a-z0-9\-_]{0,40})", normalized)
+    if not match:
+        return None
+    token = match.group(1).strip("-_")
+    if not token or token in _PROJECT_NAME_STOPWORDS:
+        return None
+    return token
 
 
 def _match_project(
@@ -140,12 +185,8 @@ def _match_project(
     if len(partial) > 1:
         return None, 0.4, partial
 
-    # "projeto X" mention of unknown name
-    mentioned = re.search(
-        r"projeto\s+([a-z0-9][a-z0-9\-_ ]{1,40})",
-        normalized,
-    )
-    if mentioned:
+    # "projeto X" com nome explícito que não bateu em nenhum cadastrado
+    if _explicit_project_name_token(normalized):
         return None, 0.3, []
 
     return None, 0.2, projects if len(projects) > 1 else []
@@ -181,11 +222,12 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
     )
     high_impact = _is_high_impact(intent, utterance)
 
-    # Nomeou um projeto que não existe → erro (não usa sticky).
+    # Nomeou um projeto explícito que não existe → erro (não usa sticky).
+    # Evita falso positivo em "projeto e sessão", "qual projeto", etc.
     named_unknown = (
         project is None
         and not candidates
-        and bool(re.search(r"projeto\s+\S+", utterance, re.I))
+        and _explicit_project_name_token(_normalize(utterance)) is not None
     )
     if named_unknown:
         return InterpretResponse(

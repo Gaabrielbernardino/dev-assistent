@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   Logger,
@@ -17,7 +18,7 @@ import { interpretUtterance } from '../orchestrator/orchestrator.client.js';
 import { ProjectsService } from '../projects/projects.service.js';
 import { SessionService } from '../session/session.service.js';
 import { WorkSessionsService } from '../work-sessions/work-sessions.service.js';
-import type { CreateOrderDto, Order } from './order.types.js';
+import type { CreateOrderDto, ListOrdersQuery, Order } from './order.types.js';
 import { OrdersStore } from './orders.store.js';
 
 @Injectable()
@@ -31,11 +32,21 @@ export class OrdersService {
     private readonly workSessionsService: WorkSessionsService,
   ) {}
 
-  async list(): Promise<Order[]> {
-    const orders = await this.store.readAll();
-    return orders
-      .map((order) => this.normalize(order))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  async list(query: ListOrdersQuery = {}): Promise<Order[]> {
+    const projectSlug = query.projectSlug?.trim();
+    const workSessionId = query.workSessionId?.trim();
+
+    let orders = (await this.store.readAll()).map((order) =>
+      this.normalize(order),
+    );
+
+    if (workSessionId) {
+      orders = orders.filter((item) => item.workSessionId === workSessionId);
+    } else if (projectSlug) {
+      orders = orders.filter((item) => item.projectSlug === projectSlug);
+    }
+
+    return orders.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   async getById(id: string): Promise<Order> {
@@ -65,6 +76,9 @@ export class OrdersService {
         confirmationPrompt: null,
         message: 'Pedido vazio',
         agentSummary: null,
+        followUps: [],
+        agentProgress: null,
+        executionStartedAt: null,
         agentRunId: null,
         agentId: null,
         workSessionId: null,
@@ -80,11 +94,32 @@ export class OrdersService {
     }
 
     const projects = await this.projectsService.list();
-    const activeProjectSlug = await this.sessionService.getActiveProjectSlug();
+    const explicitProjectSlug = dto.projectSlug?.trim() || null;
+    let explicitWorkSessionId = dto.workSessionId?.trim() || null;
+
+    let contextProjectSlug = explicitProjectSlug;
+    if (!contextProjectSlug && explicitWorkSessionId) {
+      try {
+        const ws = await this.workSessionsService.getById(
+          explicitWorkSessionId,
+        );
+        contextProjectSlug = ws.projectSlug;
+      } catch {
+        explicitWorkSessionId = null;
+      }
+    }
+    if (!contextProjectSlug) {
+      contextProjectSlug = await this.sessionService.getActiveProjectSlug();
+    }
+
+    const hasExplicitContext = Boolean(
+      explicitProjectSlug || explicitWorkSessionId,
+    );
+
     const interpreted = await interpretUtterance({
       utterance,
       source,
-      activeProjectSlug,
+      activeProjectSlug: contextProjectSlug,
       projects: projects.map((project) => ({
         slug: project.slug,
         name: project.name,
@@ -92,7 +127,7 @@ export class OrdersService {
       })),
     });
 
-    let workSessionId: string | null = dto.workSessionId?.trim() || null;
+    let workSessionId: string | null = explicitWorkSessionId;
     if (interpreted.projectSlug) {
       if (workSessionId) {
         const ws = await this.workSessionsService.getById(workSessionId);
@@ -101,10 +136,17 @@ export class OrdersService {
         }
       }
       if (!workSessionId) {
-        const ws = await this.workSessionsService.ensureActiveForProject(
-          interpreted.projectSlug,
-        );
-        workSessionId = ws.id;
+        if (hasExplicitContext) {
+          workSessionId = await this.resolveWorkSessionForProject(
+            interpreted.projectSlug,
+            null,
+          );
+        } else {
+          const ws = await this.workSessionsService.ensureActiveForProject(
+            interpreted.projectSlug,
+          );
+          workSessionId = ws.id;
+        }
       }
       await this.sessionService.touchProject(
         interpreted.projectSlug,
@@ -124,6 +166,9 @@ export class OrdersService {
       confirmationPrompt: interpreted.confirmationPrompt ?? null,
       message: interpreted.message ?? null,
       agentSummary: null,
+      followUps: [],
+      agentProgress: null,
+      executionStartedAt: null,
       agentRunId: null,
       agentId: null,
       workSessionId,
@@ -177,12 +222,10 @@ export class OrdersService {
         throw new ConflictException(`Projeto não encontrado: ${projectSlug}`);
       }
 
-      let workSessionId = current.workSessionId;
-      if (!workSessionId || current.projectSlug !== projectSlug) {
-        const ws =
-          await this.workSessionsService.ensureActiveForProject(projectSlug);
-        workSessionId = ws.id;
-      }
+      const workSessionId = await this.resolveWorkSessionForProject(
+        projectSlug,
+        current.projectSlug === projectSlug ? current.workSessionId : null,
+      );
 
       orders[index] = {
         ...current,
@@ -218,6 +261,7 @@ export class OrdersService {
       status: 'cancelled',
       message: 'Execução interrompida pelo usuário.',
       agentSummary: 'Parado pelo usuário.',
+      agentProgress: null,
     });
 
     try {
@@ -353,10 +397,10 @@ export class OrdersService {
 
     let workSessionId = normalized.workSessionId;
     if (!workSessionId) {
-      const ws = await this.workSessionsService.ensureActiveForProject(
+      workSessionId = await this.resolveWorkSessionForProject(
         normalized.projectSlug,
+        null,
       );
-      workSessionId = ws.id;
       await this.patchOrder(orderId, { workSessionId });
     }
 
@@ -368,6 +412,7 @@ export class OrdersService {
 
     const undoBaseline = await captureUndoBaseline(project.localPath);
     const continuing = Boolean(workSession.cursorAgentId);
+    const startedAt = new Date().toISOString();
     const running = await this.patchOrder(orderId, {
       status: 'running',
       message: continuing
@@ -376,6 +421,16 @@ export class OrdersService {
       agentId: workSession.cursorAgentId,
       workSessionId,
       undoBaseline,
+      executionStartedAt: startedAt,
+      agentProgress: {
+        phase: continuing
+          ? 'Retomando sessão Cursor…'
+          : 'Iniciando agente Cursor…',
+        detail: null,
+        toolName: null,
+        lastEventAt: startedAt,
+        eventCount: 0,
+      },
     });
 
     void this.executeInBackground(orderId, {
@@ -390,6 +445,30 @@ export class OrdersService {
     });
 
     return running;
+  }
+
+  private async reportProgress(
+    orderId: string,
+    progress: Order['agentProgress'],
+  ): Promise<void> {
+    if (!progress) return;
+    try {
+      await this.store.update((orders) => {
+        const index = orders.findIndex((item) => item.id === orderId);
+        if (index < 0) return orders;
+        const current = this.normalize(orders[index]);
+        if (current.status !== 'running') return orders;
+        orders[index] = {
+          ...current,
+          agentProgress: progress,
+          // Mantém executionStartedAt; updatedAt marca último sinal.
+          updatedAt: new Date().toISOString(),
+        };
+        return orders;
+      });
+    } catch {
+      // Progresso é best-effort; não derruba a execução.
+    }
   }
 
   private async recentSummariesForSession(
@@ -447,7 +526,10 @@ export class OrdersService {
     },
   ): Promise<void> {
     try {
-      const result = await runCursorAgent(orderId, input);
+      const result = await runCursorAgent(orderId, {
+        ...input,
+        onProgress: (progress) => this.reportProgress(orderId, progress),
+      });
       if (result.agentId) {
         await this.workSessionsService.setCursorAgentId(
           input.workSessionId,
@@ -478,10 +560,12 @@ export class OrdersService {
       ok: boolean;
       cancelled?: boolean;
       summary: string;
+      followUps?: { label: string; utterance: string }[];
       runId?: string;
       agentId?: string;
     },
   ): Promise<void> {
+    const followUps = Array.isArray(result.followUps) ? result.followUps : [];
     await this.store.update((orders) => {
       const index = orders.findIndex((item) => item.id === orderId);
       if (index < 0) return orders;
@@ -492,6 +576,9 @@ export class OrdersService {
         orders[index] = {
           ...current,
           agentSummary: result.summary || current.agentSummary,
+          followUps:
+            followUps.length > 0 ? followUps : current.followUps,
+          agentProgress: null,
           agentRunId: result.runId ?? current.agentRunId,
           agentId: result.agentId ?? current.agentId,
           updatedAt: new Date().toISOString(),
@@ -507,6 +594,8 @@ export class OrdersService {
           status: 'cancelled',
           message: 'Execução interrompida pelo usuário.',
           agentSummary: result.summary,
+          followUps: [],
+          agentProgress: null,
           agentRunId: result.runId ?? null,
           agentId: result.agentId ?? current.agentId,
           updatedAt: new Date().toISOString(),
@@ -523,6 +612,8 @@ export class OrdersService {
             : 'Pedido executado no Cursor.'
           : 'Falha ao executar no Cursor.',
         agentSummary: result.summary,
+        followUps: result.ok ? followUps : [],
+        agentProgress: null,
         agentRunId: result.runId ?? null,
         agentId: result.agentId ?? current.agentId,
         updatedAt: new Date().toISOString(),
@@ -531,10 +622,36 @@ export class OrdersService {
     });
   }
 
+  private async resolveWorkSessionForProject(
+    projectSlug: string,
+    workSessionId: string | null,
+  ): Promise<string> {
+    if (workSessionId) {
+      const ws = await this.workSessionsService.getById(workSessionId);
+      if (ws.projectSlug !== projectSlug) {
+        throw new BadRequestException(
+          'workSessionId não pertence ao projeto informado',
+        );
+      }
+      return ws.id;
+    }
+
+    const listed = await this.workSessionsService.list(projectSlug);
+    if (listed.length > 0) {
+      return listed[listed.length - 1]!.id;
+    }
+
+    const created = await this.workSessionsService.create({ projectSlug });
+    return created.id;
+  }
+
   private normalize(order: Order): Order {
     return {
       ...order,
       agentSummary: order.agentSummary ?? null,
+      followUps: Array.isArray(order.followUps) ? order.followUps : [],
+      agentProgress: order.agentProgress ?? null,
+      executionStartedAt: order.executionStartedAt ?? null,
       agentRunId: order.agentRunId ?? null,
       agentId: order.agentId ?? null,
       workSessionId: order.workSessionId ?? null,

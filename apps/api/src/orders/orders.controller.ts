@@ -4,6 +4,7 @@ import {
   Get,
   Param,
   Post,
+  Query,
 } from '@nestjs/common';
 import type { CreateOrderDto, Order } from './order.types.js';
 import { OrdersService } from './orders.service.js';
@@ -13,8 +14,14 @@ export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
 
   @Get()
-  list(): Promise<Order[]> {
-    return this.ordersService.list();
+  list(
+    @Query('projectSlug') projectSlug?: string,
+    @Query('workSessionId') workSessionId?: string,
+  ): Promise<Order[]> {
+    return this.ordersService.list({
+      projectSlug: projectSlug?.trim() || undefined,
+      workSessionId: workSessionId?.trim() || undefined,
+    });
   }
 
   @Get(':id')

@@ -29,6 +29,9 @@
 - 2026-12-06: Confirmação em dúvida/baixo entendimento e em alto impacto.
 - 2026-12-06: Etapas 0–4 aprovadas; início da implementação na fatia 1.
 - 2026-12-06: Sessões paralelas por projeto (abas); cada sessão tem seu `cursorAgentId`; Desfazer só o último `done` daquela sessão.
+- 2026-12-06: Próximos passos do agente (`followUps` estruturados) viram botões na Ask e abrem novo pedido na mesma sessão; alto impacto segue o gate de confirmação.
+- 2026-12-06: Execução Cursor faz stream de progresso (`agentProgress`) + alertas de demora/silêncio na Ask; timer usa `executionStartedAt`.
+- 2026-12-06: Contexto explícito por aba — URL `?projeto=&sessao=` + `POST/GET /orders` com `projectSlug`/`workSessionId`; sessão global só como fallback/último foco.
 
 ## Riscos e etapas puladas (com confirmação do usuário)
 - STT/mic: fallback texto (T8).

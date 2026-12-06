@@ -133,3 +133,37 @@ def test_delete_file_still_high_impact():
     assert result.intent == "delete"
     assert result.highImpact is True
     assert result.status == "needs_confirmation"
+
+
+def test_generic_projeto_e_sessao_uses_sticky():
+    result = interpret(
+        InterpretRequest(
+            utterance=(
+                "Precisamos informar na query de qual projeto e sessão se trata "
+                "para não perder a rota"
+            ),
+            projects=[DEV, OTHER],
+            activeProjectSlug="dev-assistent",
+            source="voice",
+        )
+    )
+    assert result.status != "error"
+    assert result.projectSlug == "dev-assistent"
+    assert result.message != "Projeto não encontrado"
+
+
+def test_estende_is_implement_with_sticky():
+    result = interpret(
+        InterpretRequest(
+            utterance=(
+                "Estende POST /orders e GET /orders para projeto e workSessionId "
+                "explícitos, sem depender só da sessão global"
+            ),
+            projects=[DEV, OTHER],
+            activeProjectSlug="dev-assistent",
+            source="text",
+        )
+    )
+    assert result.intent == "implement"
+    assert result.projectSlug == "dev-assistent"
+    assert result.status == "accepted_stub"

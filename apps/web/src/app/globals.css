@@ -92,6 +92,27 @@
   }
 }
 
+@keyframes run-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes run-bar {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(280%);
+  }
+}
+
 .rise {
   animation: rise 0.85s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -123,6 +144,14 @@
   animation: eye-pulse 2.4s ease-in-out infinite;
 }
 
+.run-pulse {
+  animation: run-pulse 1.6s ease-in-out infinite;
+}
+
+.run-bar {
+  animation: run-bar 1.7s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rise,
   .rise-2,
@@ -131,7 +160,9 @@
   .orbit-b,
   .orbit-c,
   .companion-bob,
-  .eye-glow {
+  .eye-glow,
+  .run-pulse,
+  .run-bar {
     animation: none;
   }
 }

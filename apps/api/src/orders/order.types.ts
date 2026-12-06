@@ -11,6 +11,20 @@ export type OrderStatus =
 
 export type OrderSource = 'voice' | 'text' | 'device';
 
+export type OrderFollowUp = {
+  label: string;
+  utterance: string;
+  recommended?: boolean;
+};
+
+export type OrderAgentProgress = {
+  phase: string;
+  detail: string | null;
+  toolName: string | null;
+  lastEventAt: string;
+  eventCount: number;
+};
+
 export type Order = {
   id: string;
   utterance: string;
@@ -23,6 +37,12 @@ export type Order = {
   confirmationPrompt: string | null;
   message: string | null;
   agentSummary: string | null;
+  /** Próximos passos sugeridos pelo agente (botões na Ask). */
+  followUps: OrderFollowUp[];
+  /** Progresso live enquanto status=running (stream do Cursor). */
+  agentProgress: OrderAgentProgress | null;
+  /** Início real da execução no Cursor (timer estável). */
+  executionStartedAt: string | null;
   agentRunId: string | null;
   /** Sessão Cursor (conversa) usada neste pedido. */
   agentId: string | null;
@@ -37,7 +57,14 @@ export type Order = {
 export type CreateOrderDto = {
   utterance: string;
   source?: OrderSource;
+  /** Contexto da mesa (ex.: query da Ask); precede a sessão global na interpretação. */
+  projectSlug?: string | null;
   workSessionId?: string | null;
+};
+
+export type ListOrdersQuery = {
+  projectSlug?: string;
+  workSessionId?: string;
 };
 
 export type ConfirmOrderDto = {

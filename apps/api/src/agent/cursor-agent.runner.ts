@@ -1,6 +1,15 @@
 import { access } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import path from 'node:path';
+import {
+  progressFromStreamEvent,
+  type AgentProgress,
+} from './agent-progress.js';
+import {
+  extractFollowUps,
+  FOLLOWUPS_PROMPT_HINT,
+  type AgentFollowUp,
+} from './follow-ups.js';
 
 export type CursorRunInput = {
   utterance: string;
@@ -11,12 +20,15 @@ export type CursorRunInput = {
   agentId?: string | null;
   /** Resumos recentes se a sessão não puder ser retomada. */
   priorSummaries?: string[];
+  /** Atualiza o pedido com o progresso live do stream. */
+  onProgress?: (progress: AgentProgress) => void | Promise<void>;
 };
 
 export type CursorRunResult = {
   ok: boolean;
   cancelled?: boolean;
   summary: string;
+  followUps?: AgentFollowUp[];
   runId?: string;
   agentId?: string;
 };
@@ -42,6 +54,7 @@ function buildPrompt(
       intentHint,
       'Execute o pedido do usuário. Não peça confirmação de novo salvo risco grave não previsto.',
       'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',
+      FOLLOWUPS_PROMPT_HINT,
       '',
       `Pedido do usuário: ${input.utterance}`,
     ].join('\n');
@@ -62,6 +75,7 @@ function buildPrompt(
     'Execute o pedido do usuário neste repositório local.',
     'Respeite confirmações já dadas pelo usuário no controlador; não peça confirmação de novo salvo risco grave não previsto.',
     'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',
+    FOLLOWUPS_PROMPT_HINT,
     ...prior,
     `Pedido do usuário: ${input.utterance}`,
   ].join('\n');
@@ -129,6 +143,52 @@ export async function runCursorAgent(
         },
       });
 
+      let latestProgress: AgentProgress | null = null;
+      let lastFlushAt = 0;
+      let flushChain: Promise<void> = Promise.resolve();
+
+      const enqueueProgress = (next: AgentProgress, force = false) => {
+        latestProgress = next;
+        const now = Date.now();
+        if (!force && now - lastFlushAt < 900) return;
+        lastFlushAt = now;
+        const snapshot = next;
+        flushChain = flushChain
+          .then(async () => {
+            if (!input.onProgress) return;
+            await input.onProgress(snapshot);
+          })
+          .catch(() => undefined);
+      };
+
+      if (typeof run.stream === 'function') {
+        try {
+          for await (const event of run.stream()) {
+            const mapped = progressFromStreamEvent(
+              event as Parameters<typeof progressFromStreamEvent>[0],
+              latestProgress,
+            );
+            if (!mapped) continue;
+            const force =
+              event?.type === 'tool_call' ||
+              event?.type === 'task' ||
+              event?.type === 'status';
+            enqueueProgress(mapped, force);
+          }
+        } catch {
+          // Stream pode falhar sem impedir wait(); progresso só fica incompleto.
+        }
+      }
+
+      await flushChain;
+      if (latestProgress && input.onProgress) {
+        try {
+          await input.onProgress(latestProgress);
+        } catch {
+          // ignore
+        }
+      }
+
       const result = await run.wait();
       const agentId = agent.agentId;
 
@@ -155,10 +215,12 @@ export async function runCursorAgent(
         typeof result.result === 'string' && result.result.trim()
           ? result.result.trim()
           : `Agente Cursor finalizou com status ${result.status}.`;
+      const { summary, followUps } = extractFollowUps(text);
 
       return {
         ok: true,
-        summary: text.slice(0, 4000),
+        summary: summary.slice(0, 4000),
+        followUps,
         runId: result.id,
         agentId,
       };
