@@ -13,6 +13,15 @@ type LogLine = {
   text: string;
 };
 
+type WorktreeTone = "staged" | "modified" | "untracked" | "conflict";
+
+type WorktreeFile = {
+  path: string;
+  xy: string;
+  mark: string;
+  tone: WorktreeTone;
+};
+
 function classifyStderrKind(
   text: string,
   ok: boolean,
@@ -24,6 +33,63 @@ function classifyStderrKind(
   if (ok) return "warn";
   return "err";
 }
+
+function statusTone(xy: string): WorktreeTone {
+  if (/U|AA|DD/.test(xy)) return "conflict";
+  if (xy === "??" || xy === "!!") return "untracked";
+  if (xy[0] !== " " && xy[0] !== "?") return "staged";
+  return "modified";
+}
+
+function statusMark(xy: string): string {
+  if (xy === "??") return "?";
+  if (/U/.test(xy)) return "U";
+  const staged = xy[0] !== " " && xy[0] !== "?" ? xy[0] : "";
+  const work = xy[1] !== " " && xy[1] !== "?" ? xy[1] : "";
+  return staged || work || xy.trim() || "·";
+}
+
+function parseStatusPorcelain(stdout: string): {
+  branch: string | null;
+  files: WorktreeFile[];
+} {
+  let branch: string | null = null;
+  const files: WorktreeFile[] = [];
+
+  for (const raw of stdout.split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    if (!line) continue;
+    if (line.startsWith("## ")) {
+      const head = line.slice(3);
+      branch = head.split("...")[0]?.split(" ")[0]?.trim() || null;
+      continue;
+    }
+    if (line.length < 4) continue;
+    const xy = line.slice(0, 2);
+    let path = line.slice(3).trim();
+    if (path.includes(" -> ")) {
+      path = path.split(" -> ").pop()?.trim() || path;
+    }
+    if (path.startsWith('"') && path.endsWith('"')) {
+      path = path.slice(1, -1).replace(/\\(["\\])/g, "$1");
+    }
+    files.push({
+      path,
+      xy,
+      mark: statusMark(xy),
+      tone: statusTone(xy),
+    });
+  }
+
+  return { branch, files };
+}
+
+const TONE_CLASS: Record<WorktreeTone, string> = {
+  staged: "text-[#9be7c4]",
+  modified: "text-[#fbbf24]",
+  untracked: "text-[#7dd3fc]",
+  conflict: "text-[#fca5a5]",
+};
 
 const QUICK_ACTIONS: Array<{ id: GitActionId; label: string }> = [
   { id: "status", label: "status" },
@@ -91,11 +157,35 @@ export function GitTerminalPanel({
   const [commitMessage, setCommitMessage] = useState("");
   const [running, setRunning] = useState(false);
   const [lines, setLines] = useState<LogLine[]>([]);
+  const [worktreeBranch, setWorktreeBranch] = useState<string | null>(null);
+  const [worktreeFiles, setWorktreeFiles] = useState<WorktreeFile[]>([]);
+  const [worktreeLoading, setWorktreeLoading] = useState(false);
   const rootRef = useRef<HTMLSpanElement | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const commitInputRef = useRef<HTMLInputElement | null>(null);
   const panelId = useId();
+
+  async function refreshWorktree() {
+    if (!enabled) return;
+    setWorktreeLoading(true);
+    try {
+      const result = await runSessionGit({
+        argv: ["status", "--porcelain=v1", "-b"],
+      });
+      if (!result.ok && !result.stdout) {
+        setWorktreeFiles([]);
+        return;
+      }
+      const parsed = parseStatusPorcelain(result.stdout);
+      setWorktreeBranch(parsed.branch);
+      setWorktreeFiles(parsed.files);
+    } catch {
+      // mantém snapshot anterior
+    } finally {
+      setWorktreeLoading(false);
+    }
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -136,6 +226,12 @@ export function GitTerminalPanel({
     const timer = window.setTimeout(() => commitInputRef.current?.focus(), 40);
     return () => window.clearTimeout(timer);
   }, [commitOpen]);
+
+  useEffect(() => {
+    if (!open || !enabled) return;
+    void refreshWorktree();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refresh on open
+  }, [open, enabled, projectLabel]);
 
   useEffect(() => {
     const el = logRef.current;
@@ -190,6 +286,7 @@ export function GitTerminalPanel({
     setRunning(true);
     try {
       appendResult(await runSessionGit(body));
+      await refreshWorktree();
     } catch (err) {
       setLines((prev) => [
         ...prev,
@@ -259,7 +356,7 @@ export function GitTerminalPanel({
           id={panelId}
           role="dialog"
           aria-label="Terminal git"
-          className="absolute left-0 top-[calc(100%+0.4rem)] z-40 flex w-[min(36rem,calc(100vw-1.5rem))] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[#1a1b1a] shadow-[0_20px_48px_-28px_rgba(17,17,17,0.7)]"
+          className="absolute left-0 top-[calc(100%+0.4rem)] z-40 flex w-[min(44rem,calc(100vw-1.5rem))] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[#1a1b1a] shadow-[0_20px_48px_-28px_rgba(17,17,17,0.7)]"
         >
           <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
             <div className="min-w-0">
@@ -268,15 +365,28 @@ export function GitTerminalPanel({
               </p>
               <p className="truncate font-[family-name:var(--font-mono)] text-[11px] text-[#9be7c4]">
                 {projectLabel || "projeto ativo"}
+                {worktreeBranch ? (
+                  <span className="text-white/35"> · {worktreeBranch}</span>
+                ) : null}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setLines([])}
-              className="rounded-md px-2 py-1 text-[11px] text-white/50 transition hover:bg-white/10 hover:text-white/80"
-            >
-              Limpar
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={worktreeLoading || running}
+                onClick={() => void refreshWorktree()}
+                className="rounded-md px-2 py-1 text-[11px] text-white/50 transition hover:bg-white/10 hover:text-white/80 disabled:opacity-45"
+              >
+                {worktreeLoading ? "…" : "Refresh"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLines([])}
+                className="rounded-md px-2 py-1 text-[11px] text-white/50 transition hover:bg-white/10 hover:text-white/80"
+              >
+                Limpar
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap gap-1.5 border-b border-white/10 px-2.5 py-2">
@@ -348,35 +458,75 @@ export function GitTerminalPanel({
             </form>
           ) : null}
 
-          <div
-            ref={logRef}
-            className="git-terminal-scroll max-h-64 min-h-[10rem] overflow-y-auto px-3 py-2 font-[family-name:var(--font-mono)] text-[11px] leading-relaxed"
-          >
-            {lines.length === 0 ? (
-              <p className="text-white/35">
-                Ações rápidas ou digite um comando git (ex.: status, add -A,
-                commit -m &quot;msg&quot;, push).
+          <div className="grid min-h-[10rem] max-h-64 grid-cols-[13.5rem_minmax(0,1fr)] border-b border-white/10">
+            <aside className="git-terminal-scroll flex min-h-0 flex-col overflow-y-auto border-r border-white/10 bg-black/20 px-2.5 py-2">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-white/40">
+                  Worktree
+                </p>
+                <span className="font-[family-name:var(--font-mono)] text-[10px] text-white/30">
+                  {worktreeFiles.length}
+                </span>
+              </div>
+              {worktreeFiles.length === 0 ? (
+                <p className="text-[11px] text-white/30">
+                  {worktreeLoading ? "lendo…" : "limpo"}
+                </p>
+              ) : (
+                <ul className="space-y-1">
+                  {worktreeFiles.map((file) => (
+                    <li
+                      key={`${file.xy}:${file.path}`}
+                      className="flex min-w-0 items-start gap-1.5 font-[family-name:var(--font-mono)] text-[11px] leading-snug"
+                      title={`${file.xy} ${file.path}`}
+                    >
+                      <span
+                        className={`w-3 shrink-0 font-semibold ${TONE_CLASS[file.tone]}`}
+                      >
+                        {file.mark}
+                      </span>
+                      <span className="min-w-0 truncate text-[#e7e5e0]/85">
+                        {file.path}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="mt-auto pt-2 text-[9px] leading-tight text-white/25">
+                M staged · amarelo unstaged · ? untracked
               </p>
-            ) : (
-              lines.map((line) => (
-                <pre
-                  key={line.id}
-                  className={`mb-2 whitespace-pre-wrap break-words last:mb-0 ${
-                    line.kind === "cmd"
-                      ? "text-[#7dd3fc]"
-                      : line.kind === "warn"
-                        ? "text-[#fbbf24]"
-                        : line.kind === "err"
-                          ? "text-[#fca5a5]"
-                          : line.kind === "meta"
-                            ? "text-white/40"
-                            : "text-[#e7e5e0]"
-                  }`}
-                >
-                  {line.text}
-                </pre>
-              ))
-            )}
+            </aside>
+
+            <div
+              ref={logRef}
+              className="git-terminal-scroll min-h-0 overflow-y-auto px-3 py-2 font-[family-name:var(--font-mono)] text-[11px] leading-relaxed"
+            >
+              {lines.length === 0 ? (
+                <p className="text-white/35">
+                  Ações rápidas ou digite um comando git (ex.: status, add -A,
+                  commit -m &quot;msg&quot;, push).
+                </p>
+              ) : (
+                lines.map((line) => (
+                  <pre
+                    key={line.id}
+                    className={`mb-2 whitespace-pre-wrap break-words last:mb-0 ${
+                      line.kind === "cmd"
+                        ? "text-[#7dd3fc]"
+                        : line.kind === "warn"
+                          ? "text-[#fbbf24]"
+                          : line.kind === "err"
+                            ? "text-[#fca5a5]"
+                            : line.kind === "meta"
+                              ? "text-white/40"
+                              : "text-[#e7e5e0]"
+                    }`}
+                  >
+                    {line.text}
+                  </pre>
+                ))
+              )}
+            </div>
           </div>
 
           <form
