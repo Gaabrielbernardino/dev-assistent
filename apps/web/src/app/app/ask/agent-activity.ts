@@ -57,6 +57,39 @@ export function classifyActivity(
   return "thinking";
 }
 
+// Tokens que parecem caminho/arquivo (src/a.ts, C:\x\y, foo.tsx).
+const PATH_TOKEN = /(?:[A-Za-z]:)?[\w.@~-]*[\\/][^\s·,;]*|\b[\w-]+\.[a-z0-9]{1,5}\b/gi;
+const HEADER_MAX = 64;
+
+/**
+ * Status curto e seguro para o cabeçalho: só a fase do agente, sem `detail`,
+ * sem JSON bruto e sem caminhos de arquivo (que quebram a linha da UI).
+ */
+export function headerStatus(
+  progress: Pick<OrderAgentProgress, "phase" | "detail" | "toolName"> | null | undefined,
+  fallback = "Agente em execução…",
+): string {
+  if (!progress?.phase) return fallback;
+  const kind = classifyActivity(progress);
+  let phase = progress.phase.trim();
+  // Fase de stderr vem como "Label: <linha crua>" — fica só o label.
+  if (phase.includes("{") || phase.includes("\"")) {
+    phase = phase.split(/[:{]/)[0]?.trim() ?? "";
+  }
+  phase = phase
+    .replace(PATH_TOKEN, "")
+    .replace(/\s*[:·—-]\s*$/, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  if (!phase) phase = fallback;
+  if (phase.length > HEADER_MAX) phase = `${phase.slice(0, HEADER_MAX - 1).trimEnd()}…`;
+
+  const label = ACTIVITY_LABEL[kind];
+  return phase.toLowerCase().includes(label.toLowerCase())
+    ? phase
+    : `${phase} · ${label}`;
+}
+
 export type ActivityEntry = {
   id: string;
   kind: ActivityKind;

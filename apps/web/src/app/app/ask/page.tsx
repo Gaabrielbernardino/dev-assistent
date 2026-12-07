@@ -1,6 +1,7 @@
 "use client";
 
 import { AnimatedMascot, type MascotMood } from "./animated-mascot";
+import { headerStatus } from "./agent-activity";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Suspense,
@@ -823,14 +824,8 @@ function AskPageContent() {
       return "Agente pronto — ouvindo o próximo pedido.";
     }
     if (order?.status === "running") {
-      const phase = order.agentProgress?.phase?.trim();
-      const detail = order.agentProgress?.detail?.trim();
-      if (phase && detail && detail !== phase) {
-        return `${phase} · ${detail}`;
-      }
-      if (phase) return phase;
-      if (detail) return detail;
-      return "Agente em execução no Cursor…";
+      // Só a fase/status do agente — nunca `detail` (arquivos, JSON bruto).
+      return headerStatus(order.agentProgress);
     }
     if (order?.status === "needs_confirmation") {
       return (
@@ -925,8 +920,9 @@ function AskPageContent() {
           </div>
           <div className="min-w-0 flex-1">
             <p
-              className="min-w-0 break-words text-sm font-medium leading-snug text-[var(--ink)]"
+              className="min-w-0 line-clamp-2 break-words text-sm font-medium leading-snug text-[var(--ink)]"
               aria-live="polite"
+              title={stageHint}
             >
               {stageHint}
             </p>
