@@ -1,4 +1,6 @@
 import type { AgentBackend, AgentRunInput } from '../backend.js';
+import { cliModelFlags } from '../provider-models.js';
+import { extractAgySummary, extractAgyUsage } from './agy-result.js';
 import { resolveBackendExecutable } from './cli-status.js';
 import {
   cancelCliBackend,
@@ -21,6 +23,9 @@ async function config(): Promise<CliBackendConfig> {
   // — e sem skip de permissões fica travado esperando TTY.
   const mode =
     process.env.ANTIGRAVITY_MODE?.trim() || 'accept-edits';
+  // json traz response + usage (tokens); text não expõe usage.
+  const outputFormat =
+    process.env.ANTIGRAVITY_OUTPUT_FORMAT?.trim() || 'json';
   const resolved =
     (await resolveBackendExecutable('antigravity')) ||
     resolveBin(['ANTIGRAVITY_BIN', 'AGY_BIN'], 'agy');
@@ -28,15 +33,24 @@ async function config(): Promise<CliBackendConfig> {
   return {
     id: 'antigravity',
     label: 'Antigravity',
-    buildCommand(prompt, _input: AgentRunInput) {
+    extractSummary: extractAgySummary,
+    extractUsage: extractAgyUsage,
+    buildCommand(prompt, input: AgentRunInput) {
+      const { model, effort } = cliModelFlags(input.modelSelection);
       const args = [
         '-p',
         prompt,
         '--mode',
         mode,
         '--output-format',
-        process.env.ANTIGRAVITY_OUTPUT_FORMAT?.trim() || 'text',
+        outputFormat,
       ];
+      if (model) {
+        args.push('--model', model);
+      }
+      if (effort) {
+        args.push('--effort', effort);
+      }
       if (skipPermissionsEnabled()) {
         args.push('--dangerously-skip-permissions');
       }
@@ -51,7 +65,7 @@ async function config(): Promise<CliBackendConfig> {
 export const antigravityBackend: AgentBackend = {
   id: 'antigravity',
   label: 'Antigravity',
-  supportsModels: false,
+  supportsModels: true,
 
   async run(orderId, input) {
     return runCliBackend(orderId, input, await config());

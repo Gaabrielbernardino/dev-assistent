@@ -10,30 +10,73 @@ function optimizeLabel(value: string): string {
   return value;
 }
 
+function paramValueLabel(paramId: string, value: string): string {
+  if (paramId === "optimize_for") return optimizeLabel(value);
+  if (paramId === "effort") {
+    if (value === "low") return "Low";
+    if (value === "medium") return "Medium";
+    if (value === "high") return "High";
+    if (value === "xhigh") return "XHigh";
+    if (value === "max") return "Max";
+  }
+  return value;
+}
+
 function modelDisplayName(model: CursorModelInfo): string {
   if (model.id === "auto-smart" || model.id === "auto") return "Auto";
   return model.displayName || model.id;
 }
 
-function selectionSummary(
-  selection: ModelSelection | null,
+export function formatModelSelectionLabel(
+  selection: ModelSelection | null | undefined,
   models: CursorModelInfo[],
-): string {
-  const selectedId = selection?.id || models[0]?.id || "auto-smart";
+): string | null {
+  if (!selection?.id && models.length === 0) return null;
+  const selectedId = selection?.id || models[0]?.id;
+  if (!selectedId) return null;
   const model =
     models.find((item) => item.id === selectedId) ?? models[0] ?? null;
-  if (!model) return "—";
-  const name = modelDisplayName(model);
-  const optimize = selection?.params?.find(
-    (param) => param.id === "optimize_for",
-  )?.value;
-  if (
-    (model.id === "auto-smart" || model.id === "auto") &&
-    optimize
-  ) {
-    return `${name} · ${optimizeLabel(optimize)}`;
+  if (!model) return selection?.id ?? null;
+  const parts = [modelDisplayName(model)];
+  for (const definition of model.parameters ?? []) {
+    const chosen =
+      selection?.params?.find((param) => param.id === definition.id)?.value ||
+      definition.values[0]?.value;
+    if (!chosen) continue;
+    parts.push(
+      definition.values.find((item) => item.value === chosen)?.displayName ||
+        paramValueLabel(definition.id, chosen),
+    );
   }
-  return name;
+  return parts.join(" · ");
+}
+
+function buildSelection(
+  models: CursorModelInfo[],
+  selection: ModelSelection | null,
+  id: string,
+  overrides?: Record<string, string>,
+): ModelSelection {
+  const model = models.find((item) => item.id === id);
+  const params: NonNullable<ModelSelection["params"]> = [];
+  for (const definition of model?.parameters ?? []) {
+    const fromOverride = overrides?.[definition.id];
+    const fromCurrent = selection?.params?.find(
+      (param) => param.id === definition.id,
+    )?.value;
+    const keep =
+      (fromOverride &&
+        definition.values.some((value) => value.value === fromOverride) &&
+        fromOverride) ||
+      (fromCurrent &&
+        definition.values.some((value) => value.value === fromCurrent) &&
+        fromCurrent) ||
+      definition.values[0]?.value;
+    if (keep) {
+      params.push({ id: definition.id, value: keep });
+    }
+  }
+  return params.length > 0 ? { id, params } : { id };
 }
 
 export function ModelPicker({
@@ -41,36 +84,42 @@ export function ModelPicker({
   selection,
   disabled,
   onChange,
+  label = "Modelos",
 }: {
   models: CursorModelInfo[];
   selection: ModelSelection | null;
   disabled?: boolean;
   onChange: (next: ModelSelection) => void;
+  label?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [draftModelId, setDraftModelId] = useState<string | null>(null);
   const rootRef = useRef<HTMLSpanElement | null>(null);
   const listId = useId();
 
   const selectedId = selection?.id || models[0]?.id || "auto-smart";
-  const selectedModel =
-    models.find((model) => model.id === selectedId) ?? models[0] ?? null;
-  const optimizeParam = selectedModel?.parameters?.find(
-    (parameter) => parameter.id === "optimize_for",
-  );
-  const optimizeValue =
-    selection?.params?.find((param) => param.id === "optimize_for")?.value ||
-    optimizeParam?.values[0]?.value ||
-    "balanced";
+  const focusModelId = draftModelId || selectedId;
+  const focusModel =
+    models.find((model) => model.id === focusModelId) ?? models[0] ?? null;
+  const sideParams = focusModel?.parameters ?? [];
+  const summary = formatModelSelectionLabel(selection, models) || "—";
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setDraftModelId(null);
+      return;
+    }
     function onPointerDown(event: MouseEvent) {
       if (!rootRef.current?.contains(event.target as Node)) {
         setOpen(false);
+        setDraftModelId(null);
       }
     }
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        setOpen(false);
+        setDraftModelId(null);
+      }
     }
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKey);
@@ -82,29 +131,31 @@ export function ModelPicker({
 
   if (models.length === 0) return null;
 
+  function previewModel(id: string) {
+    setDraftModelId(id);
+  }
+
   function pickModel(id: string) {
     const model = models.find((item) => item.id === id);
-    const optimize = model?.parameters?.find(
-      (parameter) => parameter.id === "optimize_for",
-    );
-    if (optimize?.values.length) {
-      const keep =
-        optimize.values.some((value) => value.value === optimizeValue)
-          ? optimizeValue
-          : optimize.values[0]?.value || "balanced";
-      onChange({
-        id,
-        params: [{ id: "optimize_for", value: keep }],
-      });
+    const next = buildSelection(models, selection, id);
+    if (model?.parameters?.length) {
+      setDraftModelId(id);
       return;
     }
-    onChange({ id });
+    onChange(next);
     setOpen(false);
+    setDraftModelId(null);
+  }
+
+  function pickParam(paramId: string, value: string) {
+    const modelId = draftModelId || selectedId;
+    onChange(buildSelection(models, selection, modelId, { [paramId]: value }));
+    setOpen(false);
+    setDraftModelId(null);
   }
 
   return (
     <span ref={rootRef} className="relative inline-flex items-center">
-      <span>Modelo: </span>
       <button
         type="button"
         disabled={disabled}
@@ -112,87 +163,108 @@ export function ModelPicker({
         aria-expanded={open}
         aria-controls={listId}
         onClick={() => setOpen((prev) => !prev)}
-        className="inline-flex items-center gap-1 font-medium text-[var(--ink)] underline-offset-2 transition hover:underline disabled:opacity-45"
+        title={summary}
+        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium text-[var(--ink)] transition disabled:opacity-45 ${
+          open
+            ? "border-[#111]/40 bg-white"
+            : "border-[#111]/18 bg-white/80 hover:border-[#111]/40"
+        }`}
       >
-        <strong className="font-medium">{selectionSummary(selection, models)}</strong>
-        <span aria-hidden className="text-[10px] text-[#111]/45">
-          ▾
-        </span>
+        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[#0b6f66]" />
+        Modelo: {summary}
       </button>
 
       {open ? (
         <div
           id={listId}
-          role="listbox"
-          aria-label="Modelos Cursor"
-          className="absolute left-0 top-[calc(100%+6px)] z-30 min-w-[14rem] overflow-hidden rounded-xl border border-[var(--line)] bg-white shadow-[0_18px_40px_-24px_rgba(17,17,17,0.55)]"
+          className="absolute left-0 top-[calc(100%+0.4rem)] z-30 flex overflow-hidden rounded-2xl border border-[var(--line)] bg-white shadow-[0_18px_40px_-24px_rgba(17,17,17,0.55)]"
         >
-          <ul className="max-h-56 overflow-y-auto py-1">
+          <ul
+            role="listbox"
+            aria-label={label}
+            className="max-h-72 min-w-[13.5rem] overflow-y-auto p-1"
+          >
             {models.map((model) => {
-              const active = model.id === selectedId;
+              const active = model.id === focusModelId;
               return (
-                <li key={model.id}>
+                <li
+                  key={model.id}
+                  onMouseEnter={() => previewModel(model.id)}
+                  onFocus={() => previewModel(model.id)}
+                >
                   <button
                     type="button"
                     role="option"
                     aria-selected={active}
                     disabled={disabled}
                     onClick={() => pickModel(model.id)}
-                    className={`flex w-full items-start px-3 py-2 text-left text-xs transition ${
+                    className={`group flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition duration-150 ${
                       active
-                        ? "bg-[#111]/06 text-[var(--ink)]"
-                        : "text-[var(--ink)] hover:bg-[#111]/04"
+                        ? "bg-[#0b6f66]/12 text-[var(--ink)] ring-1 ring-[#0b6f66]/25"
+                        : "text-[var(--ink)] hover:bg-[#0b6f66]/08 hover:ring-1 hover:ring-[#0b6f66]/18"
                     }`}
                   >
-                    <span className="min-w-0">
-                      <span className="block font-medium">
-                        {modelDisplayName(model)}
-                      </span>
-                      {model.description ? (
-                        <span className="mt-0.5 block text-[10px] leading-snug text-[var(--muted)]">
-                          {model.description}
-                        </span>
-                      ) : null}
+                    <span className="font-medium transition group-hover:translate-x-0.5">
+                      {modelDisplayName(model)}
                     </span>
+                    {model.parameters?.length ? (
+                      <span
+                        aria-hidden
+                        className={`text-[10px] transition duration-150 ${
+                          active
+                            ? "translate-x-0.5 text-[#0b6f66]"
+                            : "text-[#111]/30 group-hover:translate-x-0.5 group-hover:text-[#0b6f66]/80"
+                        }`}
+                      >
+                        ›
+                      </span>
+                    ) : null}
                   </button>
                 </li>
               );
             })}
           </ul>
 
-          {optimizeParam ? (
-            <div className="border-t border-[var(--line)] bg-[var(--paper)]/80 px-3 py-2">
-              <p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#111]/45">
-                {optimizeParam.displayName || "Otimizar para"}
+          {sideParams.length > 0 ? (
+            <div
+              role="listbox"
+              aria-label="Nível do modelo"
+              className="max-h-72 min-w-[8.5rem] border-l border-[var(--line)] bg-[var(--paper)]/90 p-1"
+            >
+              <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-[#111]/45">
+                {sideParams[0]?.displayName || "Nível"}
               </p>
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {optimizeParam.values.map((value) => {
-                  const active = value.value === optimizeValue;
+              {sideParams.map((parameter) => {
+                const current =
+                  (focusModelId === selection?.id
+                    ? selection?.params?.find(
+                        (param) => param.id === parameter.id,
+                      )?.value
+                    : null) ||
+                  parameter.values[0]?.value ||
+                  "";
+                return parameter.values.map((value) => {
+                  const active = value.value === current;
                   return (
                     <button
-                      key={value.value}
+                      key={`${parameter.id}-${value.value}`}
                       type="button"
+                      role="option"
+                      aria-selected={active}
                       disabled={disabled}
-                      onClick={() => {
-                        onChange({
-                          id: selectedId,
-                          params: [
-                            { id: "optimize_for", value: value.value },
-                          ],
-                        });
-                        setOpen(false);
-                      }}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-45 ${
+                      onClick={() => pickParam(parameter.id, value.value)}
+                      className={`flex w-full rounded-lg px-2.5 py-2 text-left text-xs font-medium transition duration-150 disabled:opacity-45 ${
                         active
-                          ? "bg-[var(--ink)] text-[#f3f2ee]"
-                          : "border border-[#111]/16 bg-white text-[var(--ink)] hover:border-[#111]/35"
+                          ? "bg-[var(--ink)] text-[#f3f2ee] shadow-sm"
+                          : "text-[var(--ink)] hover:bg-[#0b6f66]/12 hover:text-[#0b6f66] hover:ring-1 hover:ring-[#0b6f66]/20"
                       }`}
                     >
-                      {value.displayName || optimizeLabel(value.value)}
+                      {value.displayName ||
+                        paramValueLabel(parameter.id, value.value)}
                     </button>
                   );
-                })}
-              </div>
+                });
+              })}
             </div>
           ) : null}
         </div>

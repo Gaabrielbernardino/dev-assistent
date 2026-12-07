@@ -22,7 +22,7 @@ import {
   getOrder,
   getSession,
   listAgentBackends,
-  listCursorModels,
+  listAgentModels,
   listOrders,
   listProjects,
   listWorkSessions,
@@ -57,7 +57,7 @@ import {
   orderContextFromAsk,
   readAskContextQuery,
 } from "./ask-context-url";
-import { ModelPicker } from "./model-picker";
+import { formatModelSelectionLabel, ModelPicker } from "./model-picker";
 import { ProviderPicker } from "./provider-picker";
 import { AgentUsagePanel } from "./agent-usage-ui";
 import {
@@ -89,7 +89,7 @@ function AskPageContent() {
   const [confirmProjectSlug, setConfirmProjectSlug] = useState("");
   const [namingSession, setNamingSession] = useState(false);
   const [newSessionTitle, setNewSessionTitle] = useState("");
-  const [cursorModels, setCursorModels] = useState<CursorModelInfo[]>([]);
+  const [agentModels, setAgentModels] = useState<CursorModelInfo[]>([]);
   const [modelSelection, setModelSelection] = useState<ModelSelection | null>(
     null,
   );
@@ -150,9 +150,6 @@ function AskPageContent() {
     void listProjects()
       .then(setProjects)
       .catch(() => setProjects([]));
-    void listCursorModels()
-      .then((payload) => setCursorModels(payload.models))
-      .catch(() => setCursorModels([]));
     void refreshAgentBackends();
   }, []);
 
@@ -372,7 +369,7 @@ function AskPageContent() {
       setModelSelection(updated.modelSelection ?? next);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Falha ao salvar modelo Cursor",
+        err instanceof Error ? err.message : "Falha ao salvar modelo",
       );
     } finally {
       setBusy(false);
@@ -399,8 +396,49 @@ function AskPageContent() {
 
   const effectiveProvider =
     agentProvider ?? session?.agentProvider ?? defaultAgentProvider;
-  const showCursorModels =
-    effectiveProvider === "cursor" && cursorModels.length > 0;
+
+  useEffect(() => {
+    let cancelled = false;
+    void listAgentModels(effectiveProvider)
+      .then((payload) => {
+        if (cancelled) return;
+        setAgentModels(payload.models);
+        if (
+          modelSelection &&
+          payload.models.length > 0 &&
+          !payload.models.some((model) => model.id === modelSelection.id)
+        ) {
+          const first = payload.models[0];
+          if (!first) return;
+          const next: ModelSelection = first.parameters?.[0]?.values[0]
+            ? {
+                id: first.id,
+                params: [
+                  {
+                    id: first.parameters[0].id,
+                    value: first.parameters[0].values[0].value,
+                  },
+                ],
+              }
+            : { id: first.id };
+          void onModelChange(next);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAgentModels([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // modelSelection de propósito fora: só recarrega ao trocar de agente
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveProvider]);
+
+  const showModelPicker = agentModels.length > 0;
+  const modelFocusLabel = formatModelSelectionLabel(
+    modelSelection,
+    agentModels,
+  );
 
   function startNamingSession() {
     if (!sessionsProjectSlug) {
@@ -756,12 +794,13 @@ function AskPageContent() {
                       onRefresh={() => void refreshAgentBackends()}
                     />
                   ) : null}
-                  {showCursorModels ? (
+                  {showModelPicker ? (
                     <ModelPicker
-                      models={cursorModels}
+                      models={agentModels}
                       selection={modelSelection}
                       disabled={busy || order?.status === "running"}
                       onChange={(next) => void onModelChange(next)}
+                      label={`Modelos ${effectiveProvider}`}
                     />
                   ) : null}
                   <button
@@ -791,12 +830,13 @@ function AskPageContent() {
                       onRefresh={() => void refreshAgentBackends()}
                     />
                   ) : null}
-                  {showCursorModels ? (
+                  {showModelPicker ? (
                     <ModelPicker
-                      models={cursorModels}
+                      models={agentModels}
                       selection={modelSelection}
                       disabled={busy || order?.status === "running"}
                       onChange={(next) => void onModelChange(next)}
+                      label={`Modelos ${effectiveProvider}`}
                     />
                   ) : null}
                 </>
@@ -1108,6 +1148,17 @@ function AskPageContent() {
                       <span>{order.projectSlug ?? "sem projeto"}</span>
                       <span>·</span>
                       <span>{intentLabel(order.intent)}</span>
+                      {modelFocusLabel ? (
+                        <>
+                          <span>·</span>
+                          <span
+                            className="font-medium text-[var(--ink)]"
+                            title="Modelo e nível (effort) do agente ativo"
+                          >
+                            {modelFocusLabel}
+                          </span>
+                        </>
+                      ) : null}
                       <span>·</span>
                       <span>{sourceLabel(order.source)}</span>
                       <span>·</span>

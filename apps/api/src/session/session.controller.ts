@@ -7,7 +7,12 @@ import {
   Put,
 } from '@nestjs/common';
 import { isAgentBackendId } from '../agent/backend.js';
-import { listCursorModels, resolveModelSelection } from '../agent/cursor-models.js';
+import { resolveModelSelection } from '../agent/cursor-models.js';
+import {
+  listProviderModels,
+  sanitizePreferredSelection,
+} from '../agent/provider-models.js';
+import { resolveAgentBackendId } from '../agent/backends/registry.js';
 import { SessionService } from './session.service.js';
 import type { DeskSessionView, ModelSelection } from './session.types.js';
 
@@ -24,7 +29,6 @@ export class SessionController {
   async setModel(
     @Body() body: ModelSelection | { id?: string; params?: ModelSelection['params'] } = {},
   ): Promise<DeskSessionView> {
-    const apiKey = process.env.CURSOR_API_KEY?.trim() || null;
     const preferred =
       typeof body?.id === 'string' && body.id.trim()
         ? {
@@ -33,17 +37,29 @@ export class SessionController {
           }
         : null;
 
-    const resolved = await resolveModelSelection({
-      preferred,
-      apiKey,
-    });
+    const session = await this.sessionService.getView();
+    const provider = resolveAgentBackendId(session.agentProvider);
+    const { models } = await listProviderModels(provider);
 
-    // Valida contra catálogo quando possível.
-    const { models } = await listCursorModels(apiKey);
-    const exists = models.some((model) => model.id === resolved.id);
-    const selection = exists ? resolved : preferred;
+    if (provider === 'cursor') {
+      const apiKey = process.env.CURSOR_API_KEY?.trim() || null;
+      const resolved = await resolveModelSelection({
+        preferred,
+        apiKey,
+      });
+      const exists = models.some((model) => model.id === resolved.id);
+      return this.sessionService.setModelSelection(
+        exists ? resolved : preferred,
+      );
+    }
 
-    return this.sessionService.setModelSelection(selection);
+    const sanitized = sanitizePreferredSelection(preferred, models);
+    if (!sanitized) {
+      throw new BadRequestException(
+        'Modelo inválido para o agente ativo. Escolha um do catálogo.',
+      );
+    }
+    return this.sessionService.setModelSelection(sanitized);
   }
 
   @Put('provider')

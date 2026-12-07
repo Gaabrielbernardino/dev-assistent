@@ -1,4 +1,5 @@
 import type { AgentBackend, AgentRunInput } from '../backend.js';
+import { cliModelFlags } from '../provider-models.js';
 import { resolveBackendExecutable } from './cli-status.js';
 import {
   cancelCliBackend,
@@ -21,6 +22,7 @@ async function config(): Promise<CliBackendConfig> {
     id: 'claude-code',
     label: 'Claude Code',
     buildCommand(prompt, input: AgentRunInput) {
+      const { model, effort } = cliModelFlags(input.modelSelection);
       const args = [
         '-p',
         prompt,
@@ -29,8 +31,11 @@ async function config(): Promise<CliBackendConfig> {
         '--output-format',
         process.env.CLAUDE_CODE_OUTPUT_FORMAT?.trim() || 'text',
       ];
-      if (input.modelSelection?.id && input.modelSelection.id !== 'auto') {
-        args.push('--model', input.modelSelection.id);
+      if (model) {
+        args.push('--model', model);
+      }
+      if (effort) {
+        args.push('--effort', effort);
       }
       return {
         command: resolved,
@@ -43,7 +48,7 @@ async function config(): Promise<CliBackendConfig> {
 export const claudeCodeBackend: AgentBackend = {
   id: 'claude-code',
   label: 'Claude Code',
-  supportsModels: false,
+  supportsModels: true,
 
   async run(orderId, input) {
     return runCliBackend(orderId, input, await config());

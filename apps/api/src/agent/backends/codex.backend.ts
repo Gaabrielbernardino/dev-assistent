@@ -1,4 +1,5 @@
 import type { AgentBackend, AgentRunInput } from '../backend.js';
+import { cliModelFlags } from '../provider-models.js';
 import { resolveBackendExecutable } from './cli-status.js';
 import {
   cancelCliBackend,
@@ -21,10 +22,16 @@ async function config(): Promise<CliBackendConfig> {
     id: 'codex',
     label: 'Codex',
     buildCommand(prompt, input: AgentRunInput) {
+      const { model, effort } = cliModelFlags(input.modelSelection);
       const args = ['exec', '--sandbox', sandbox, '--json'];
       if (process.env.CODEX_TRUST === '1') args.push('--trust');
-      if (input.modelSelection?.id && input.modelSelection.id !== 'auto') {
-        args.push('--model', input.modelSelection.id);
+      if (model) {
+        args.push('--model', model);
+      }
+      if (effort) {
+        // Codex usa -c model_reasoning_effort=... em algumas versões;
+        // --config é o caminho mais portátil via flag genérica quando existir.
+        args.push('-c', `model_reasoning_effort=${effort}`);
       }
       args.push(prompt);
       return {
@@ -96,7 +103,7 @@ async function config(): Promise<CliBackendConfig> {
 export const codexBackend: AgentBackend = {
   id: 'codex',
   label: 'Codex',
-  supportsModels: false,
+  supportsModels: true,
 
   async run(orderId, input) {
     return runCliBackend(orderId, input, await config());

@@ -297,6 +297,15 @@ export function listCursorModels() {
   );
 }
 
+export function listAgentModels(provider?: AgentBackendId) {
+  const q = provider ? `?provider=${encodeURIComponent(provider)}` : "";
+  return request<{
+    provider: AgentBackendId;
+    models: CursorModelInfo[];
+    source: "live" | "fallback" | "none";
+  }>(`/agent/models${q}`);
+}
+
 export type AgentBackendInfo = {
   id: AgentBackendId;
   label: string;
@@ -315,6 +324,7 @@ export type AgentBackendStatus = AgentBackendInfo & {
   installed: boolean;
   resolvedBin: string | null;
   detail: string | null;
+  defaultBin?: string | null;
   requiresApiKey?: boolean;
   apiKeyEnv?: string;
   loginHint?: string;

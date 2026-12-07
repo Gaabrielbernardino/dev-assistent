@@ -10,7 +10,7 @@ Listar: `GET http://127.0.0.1:3001/agent/backends`
 |---|---|---|
 | `cursor` | `CURSOR_API_KEY` no `.env` | `@cursor/sdk` |
 | `stub` | nenhum | simulação local |
-| `antigravity` | instalar `agy`, rodar `agy` 1× e login | `agy -p … --mode=accept-edits` (+ skip permissões headless) |
+| `antigravity` | instalar `agy`, rodar `agy` 1× e login | `agy -p … --mode=accept-edits --output-format=json` (usage + follow-ups) |
 | `claude-code` | instalar Claude Code CLI e login | `claude -p … --permission-mode acceptEdits` |
 | `codex` | instalar Codex CLI e login | `codex exec --sandbox workspace-write --json …` |
 
@@ -41,6 +41,15 @@ Ou no projeto (JSON / PATCH): `"agentProvider": "claude-code"`.
 - Preferência salva em `PUT /session/provider`
 - Config: `PUT /agent/backends/:id/config`
 - Prioridade na execução: `project.agentProvider` → mesa → sessão de trabalho → `AGENT_PROVIDER`
+
+## Modelos por agente
+
+`GET /agent/models?provider=antigravity|cursor|claude-code|codex`
+
+- **Cursor:** catálogo live do SDK (Auto / Composer / …)
+- **Antigravity:** `agy models` → famílias + nível `effort` (Low / Medium / High / XHigh)
+- **Claude Code / Codex:** live se o CLI listar; senão fallback com níveis
+- A mesa mostra o picker do agente ativo; a seleção vai em `session.modelSelection` e vira `--model` / `--effort` no CLI
 
 ## Limitações atuais
 

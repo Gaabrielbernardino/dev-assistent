@@ -8,7 +8,6 @@ import {
   Query,
 } from '@nestjs/common';
 import { isAgentBackendId } from './backend.js';
-import { listCursorModels } from './cursor-models.js';
 import {
   listAgentBackendStatuses,
   resolveProviderApiKey,
@@ -18,6 +17,7 @@ import {
   getAgentBackend,
   resolveAgentBackendId,
 } from './backends/registry.js';
+import { listProviderModels } from './provider-models.js';
 
 @Controller('agent')
 export class AgentController {
@@ -65,16 +65,10 @@ export class AgentController {
   @Get('models')
   async listModels(@Query('provider') provider?: string) {
     const backend = getAgentBackend(provider ?? resolveAgentBackendId(null));
-    if (backend.id !== 'cursor') {
-      return {
-        provider: backend.id,
-        models: [],
-        source: 'none' as const,
-      };
+    if (backend.id === 'cursor') {
+      const key = await resolveProviderApiKey('cursor');
+      if (key) process.env.CURSOR_API_KEY = key;
     }
-
-    const apiKey = (await resolveProviderApiKey('cursor')) || null;
-    const { models, source } = await listCursorModels(apiKey);
-    return { provider: backend.id, models, source };
+    return listProviderModels(backend.id);
   }
 }

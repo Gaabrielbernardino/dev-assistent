@@ -6,6 +6,11 @@ import type { Readable } from 'node:stream';
 import type { AgentProgress } from '../agent-progress.js';
 import type { AgentRunInput, AgentRunResult } from '../backend.js';
 import {
+  extractFollowUps,
+  FOLLOWUPS_PROMPT_HINT,
+} from '../follow-ups.js';
+import type { RunTokenUsage } from '../run-usage.js';
+import {
   resolveStallAbortMs,
   shouldAbortForStall,
   STALL_CHECK_EVERY_MS,
@@ -29,6 +34,8 @@ export type CliBackendConfig = {
   ) => AgentProgress | null;
   /** Extrai o resumo final a partir do stdout/stderr bruto. */
   extractSummary?: (stdout: string, stderr: string) => string | null;
+  /** Tokens/usage quando o CLI expõe (ex.: agy --output-format json). */
+  extractUsage?: (stdout: string, stderr: string) => RunTokenUsage | null;
 };
 
 type CliChild = ChildProcessByStdio<null, Readable, Readable>;
@@ -83,6 +90,7 @@ export function buildAgentPrompt(input: AgentRunInput): string {
     'Ambiente headless: não abra editor interativo; em git commit use sempre -m "mensagem".',
     'Nunca apague, limpe nem altere a pasta apps/data/ (projetos, sessão, pedidos).',
     'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',
+    FOLLOWUPS_PROMPT_HINT,
     ...prior,
     '',
     `Pedido do usuário: ${input.utterance}`,
@@ -312,11 +320,19 @@ export async function runCliBackend(
   const stdout = stdoutChunks.join('').trim();
   const stderr = stderrChunks.join('').trim();
   const extracted = config.extractSummary?.(stdout, stderr)?.trim() || null;
-  const summary =
+  const rawSummary =
     extracted ||
     stdout ||
     stderr.slice(-2000) ||
     `${config.label} finalizou sem saída (código ${exitCode ?? 'null'}).`;
+  const { summary, followUps } = extractFollowUps(rawSummary);
+  const usage = config.extractUsage?.(stdout, stderr) ?? null;
+  const modelId = input.modelSelection?.id ?? config.id;
+  const effort = input.modelSelection?.params?.find(
+    (param) => param.id === 'effort',
+  )?.value;
+  const modelLabel =
+    modelId && effort ? `${modelId} · ${effort}` : modelId;
 
   if (exitCode !== 0) {
     return {
@@ -327,24 +343,41 @@ export async function runCliBackend(
       ].join('\n'),
       runId: `${config.id}-${orderId.slice(0, 8)}`,
       agentId: null,
+      runUsage: usage
+        ? {
+            modelId: modelLabel,
+            usage,
+            costUsd: null,
+            tasks: [
+              {
+                label: `Execução ${config.label}`,
+                status: 'failed',
+                modelId: modelLabel,
+                usage,
+                costUsd: null,
+              },
+            ],
+          }
+        : undefined,
     };
   }
 
   return {
     ok: true,
     summary: summary.slice(0, 4000),
+    followUps,
     runId: `${config.id}-${orderId.slice(0, 8)}`,
     agentId: null,
     runUsage: {
-      modelId: input.modelSelection?.id ?? config.id,
-      usage: null,
+      modelId: modelLabel,
+      usage,
       costUsd: null,
       tasks: [
         {
           label: `Execução ${config.label}`,
           status: 'finished',
-          modelId: input.modelSelection?.id ?? config.id,
-          usage: null,
+          modelId: modelLabel,
+          usage,
           costUsd: null,
         },
       ],

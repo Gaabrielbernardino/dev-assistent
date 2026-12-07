@@ -15,6 +15,7 @@ describe('cli-process helpers', () => {
     expect(prompt).toContain('melhorar auth');
     expect(prompt).toContain('Pedido: x');
     expect(prompt).toContain('git commit use sempre -m');
+    expect(prompt).toContain('```followups');
   });
 
   it('resolveBin usa env e fallback', () => {
