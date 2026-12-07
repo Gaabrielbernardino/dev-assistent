@@ -23,8 +23,12 @@ import { interpretUtterance } from '../orchestrator/orchestrator.client.js';
 import { ProjectsService } from '../projects/projects.service.js';
 import { SessionService } from '../session/session.service.js';
 import { WorkSessionsService } from '../work-sessions/work-sessions.service.js';
-import { saveOrderAttachments } from './order-attachments.js';
+import {
+  attachmentsToCreateDto,
+  saveOrderAttachments,
+} from './order-attachments.js';
 import type { CreateOrderDto, ListOrdersQuery, Order } from './order.types.js';
+import { RETRYABLE_ORDER_STATUSES } from './order.types.js';
 import { OrdersStore } from './orders.store.js';
 
 @Injectable()
@@ -209,6 +213,33 @@ export class OrdersService {
     }
 
     return order;
+  }
+
+  /**
+   * Reenvia o mesmo pedido (texto + anexos + contexto) como um novo Order.
+   * Só para falha/erro/cancelado/rejeitado — gates de confirmação rodam de novo.
+   */
+  async retry(id: string): Promise<Order> {
+    const current = await this.getById(id);
+    if (!RETRYABLE_ORDER_STATUSES.includes(current.status)) {
+      throw new BadRequestException(
+        'Só é possível tentar de novo pedidos que falharam, deram erro, foram cancelados ou rejeitados.',
+      );
+    }
+    const utterance = current.utterance?.trim() ?? '';
+    if (!utterance && current.attachments.length === 0) {
+      throw new BadRequestException('Pedido original está vazio.');
+    }
+
+    const attachments = await attachmentsToCreateDto(current.attachments);
+    return this.create({
+      utterance:
+        utterance || 'Analise os arquivos anexados a este pedido.',
+      source: current.source,
+      projectSlug: current.projectSlug,
+      workSessionId: current.workSessionId,
+      attachments,
+    });
   }
 
   async confirm(

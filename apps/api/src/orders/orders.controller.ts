@@ -52,6 +52,11 @@ export class OrdersController {
     return this.ordersService.cancel(id);
   }
 
+  @Post(':id/retry')
+  retry(@Param('id') id: string): Promise<Order> {
+    return this.ordersService.retry(id);
+  }
+
   @Post(':id/undo')
   undo(@Param('id') id: string): Promise<Order> {
     return this.ordersService.undo(id);

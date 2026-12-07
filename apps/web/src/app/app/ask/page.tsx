@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import { AnimatedMascot, type MascotMood } from "./animated-mascot";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -26,6 +26,7 @@ import {
   listProjects,
   listWorkSessions,
   rejectOrder,
+  retryOrder,
   setSessionModel,
   setSessionProvider,
   startAgentBackendLogin,
@@ -670,6 +671,33 @@ function AskPageContent() {
     }
   }
 
+  async function onRetry() {
+    if (!order) return;
+    const retryable =
+      order.status === "failed" ||
+      order.status === "error" ||
+      order.status === "cancelled" ||
+      order.status === "rejected";
+    if (!retryable) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await retryOrder(order.id);
+      setOrder(created);
+      if (created.projectSlug) {
+        void refreshWorkSessions(created.projectSlug);
+      }
+      void refreshHistory();
+      void refreshSession();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao tentar de novo",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const latestDoneOrderIdForSession = useMemo(() => {
     if (!order) return null;
     return (
@@ -710,6 +738,13 @@ function AskPageContent() {
     Boolean(order?.undoBaseline) &&
     order?.status === "done" &&
     order.id === latestDoneOrderIdForSession;
+
+  const canRetry =
+    Boolean(order) &&
+    (order!.status === "failed" ||
+      order!.status === "error" ||
+      order!.status === "cancelled" ||
+      order!.status === "rejected");
 
   const listening = speech.status === "listening";
   const showFallbackHint =
@@ -771,19 +806,14 @@ function AskPageContent() {
     return "Agente pronto.";
   }, [busy, listening, showFallbackHint, order]);
 
-  const composerContextBits = useMemo(() => {
-    const bits: string[] = [];
-    if (session?.activeProjectSlug) bits.push(session.activeProjectSlug);
-    const activeWs = workSessions.find(
-      (ws) => ws.id === session?.activeWorkSessionId,
-    );
-    if (activeWs?.title) bits.push(activeWs.title);
-    return bits;
-  }, [
-    session?.activeProjectSlug,
-    session?.activeWorkSessionId,
-    workSessions,
-  ]);
+  const mascotMood: MascotMood = (() => {
+    if (listening) return "listening";
+    if (busy || order?.status === "running") return "working";
+    if (order?.status === "needs_confirmation") return "attention";
+    if (order?.status === "failed" || order?.status === "error") return "error";
+    if (order?.status === "done") return "done";
+    return "idle";
+  })();
 
   const filteredQueue = useMemo(() => {
     return history.filter((item) => {
@@ -851,19 +881,8 @@ function AskPageContent() {
       {/* Status da sessão (sem composer) */}
       <section className="mx-auto w-full shrink-0 border-y border-[var(--line)] bg-white/45 px-4 py-2.5 sm:px-6 lg:px-8">
         <div className="flex items-center gap-3">
-          <div
-            className={`relative h-14 w-14 shrink-0 sm:h-16 sm:w-16 ${
-              listening ? "companion-bob" : ""
-            }`}
-          >
-            <Image
-              src="/brand/assistent.png"
-              alt=""
-              fill
-              priority
-              className="object-contain"
-              sizes="64px"
-            />
+          <div className="relative h-[88px] w-[88px] shrink-0">
+            <AnimatedMascot mood={mascotMood} className="h-full w-full" />
           </div>
           <div className="min-w-0 flex-1">
             <p
@@ -1092,7 +1111,7 @@ function AskPageContent() {
             <div className="flex-1 px-3 py-3 sm:px-4">
               {datedQueue.length === 0 ? (
                 <div className="flex min-h-[8rem] items-center justify-center rounded-2xl border border-dashed border-[var(--line)] px-4 py-8 text-center text-sm text-[var(--muted)]">
-                  Nenhum pedido ainda. Use o composer no final da mesa.
+                  Nenhum pedido ainda. Use o campo abaixo para criar o primeiro.
                 </div>
               ) : (
                 <div className="space-y-5">
@@ -1151,18 +1170,29 @@ function AskPageContent() {
               )}
             </div>
           </div>
+
+          <FloatingComposer
+            value={speech.transcript}
+            onChange={speech.setTranscript}
+            onSubmit={onComposerSubmit}
+            busy={busy || order?.status === "running"}
+            listening={listening}
+            canUseVoice={speech.canUseVoice}
+            onMicToggle={() => (listening ? speech.stop() : speech.start())}
+            showFallbackHint={showFallbackHint}
+          />
         </aside>
 
         <section
           aria-label="Mesa de trabalho"
-          className="relative flex min-h-0 min-w-0 flex-col bg-white/55"
+          className="flex min-h-0 min-w-0 flex-col bg-white/55"
         >
           {!order ? (
-            <div className="flex h-full flex-col items-center justify-center gap-3 px-6 pb-36 text-center">
+            <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
               <p className="text-lg font-semibold tracking-tight">Mesa vazia</p>
               <p className="max-w-sm text-sm leading-relaxed text-[var(--muted)]">
-                Digite, fale ou anexe um arquivo no composer abaixo. A mesa
-                mostra o trabalho em foco — confirmação, execução e resultado.
+                Crie um pedido no histórico. A mesa mostra o trabalho em foco —
+                confirmação, execução e resultado.
               </p>
             </div>
           ) : (
@@ -1263,6 +1293,28 @@ function AskPageContent() {
                         Parar
                       </button>
                     ) : null}
+                    {canRetry ? (
+                      <button
+                        type="button"
+                        onClick={() => void onRetry()}
+                        disabled={busy}
+                        className="inline-flex items-center gap-2 rounded-full bg-[var(--ink)] px-4 py-2 text-sm font-medium text-[#f3f2ee] transition hover:bg-[#2a2a2a] disabled:opacity-45"
+                        title="Reenvia este mesmo pedido (texto e anexos) sem digitar de novo"
+                      >
+                        <svg
+                          aria-hidden
+                          viewBox="0 0 16 16"
+                          className="h-3.5 w-3.5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                        >
+                          <path d="M3 8a5 5 0 0 1 8.9-3.1M13 3v3.2H9.8" />
+                          <path d="M13 8a5 5 0 0 1-8.9 3.1M3 13v-3.2h3.2" />
+                        </svg>
+                        Tentar de novo
+                      </button>
+                    ) : null}
                     {canUndo ? (
                       <button
                         type="button"
@@ -1289,7 +1341,7 @@ function AskPageContent() {
                 </div>
               </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 pb-36 sm:px-4 sm:py-3">
+              <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-4">
                 <div className="flex w-full max-w-none flex-col gap-3">
                   {order.message &&
                   order.status !== "rejected" &&
@@ -1457,17 +1509,6 @@ function AskPageContent() {
               </div>
             </>
           )}
-          <FloatingComposer
-            value={speech.transcript}
-            onChange={speech.setTranscript}
-            onSubmit={onComposerSubmit}
-            busy={busy || order?.status === "running"}
-            listening={listening}
-            canUseVoice={speech.canUseVoice}
-            onMicToggle={() => (listening ? speech.stop() : speech.start())}
-            showFallbackHint={showFallbackHint}
-            contextBits={composerContextBits}
-          />
         </section>
       </div>
     </main>

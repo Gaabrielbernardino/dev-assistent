@@ -73,7 +73,6 @@ type FloatingComposerProps = {
   canUseVoice?: boolean;
   onMicToggle?: () => void;
   showFallbackHint?: boolean;
-  contextBits?: string[];
 };
 
 export function FloatingComposer({
@@ -85,7 +84,6 @@ export function FloatingComposer({
   canUseVoice = false,
   onMicToggle,
   showFallbackHint = false,
-  contextBits = [],
 }: FloatingComposerProps) {
   const fileInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -182,7 +180,7 @@ export function FloatingComposer({
   const canSend = !busy && (value.trim().length > 0 || attachments.length > 0);
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center px-4 pb-5 pt-10">
+    <div className="shrink-0 border-t border-[var(--line)] bg-[#e6e5df]/95 px-3 py-3 backdrop-blur-sm sm:px-4">
       <form
         onSubmit={(e) => void handleSubmit(e)}
         onDragEnter={(e) => {
@@ -199,21 +197,21 @@ export function FloatingComposer({
           setDragging(false);
         }}
         onDrop={onDrop}
-        className="pointer-events-auto w-full max-w-[42rem] animate-[composer-rise_420ms_cubic-bezier(0.16,1,0.3,1)_both]"
+        className="w-full"
       >
         <div
-          className={`overflow-hidden rounded-2xl border bg-[#1e1e1e] text-[#ececec] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.55)] transition ${
+          className={`overflow-hidden rounded-xl border bg-white/90 text-[var(--ink)] shadow-[0_10px_28px_-18px_rgba(17,17,17,0.35)] transition ${
             dragging
-              ? "border-[#7dd3c7] ring-1 ring-[#7dd3c7]/40"
-              : "border-[#2c2c2c]"
+              ? "border-[var(--accent)] ring-1 ring-[var(--accent)]/35"
+              : "border-[var(--line)]"
           }`}
         >
           {attachments.length > 0 ? (
-            <ul className="flex flex-wrap gap-2 border-b border-[#2c2c2c] px-3 pt-3 pb-2">
+            <ul className="flex flex-wrap gap-2 border-b border-[var(--line)] px-3 pt-3 pb-2">
               {attachments.map((item) => (
                 <li
                   key={item.id}
-                  className="group relative flex max-w-[11rem] items-center gap-2 rounded-lg bg-[#2a2a2a] px-2 py-1.5"
+                  className="group relative flex max-w-[11rem] items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2 py-1.5"
                 >
                   {item.previewUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -225,23 +223,23 @@ export function FloatingComposer({
                   ) : (
                     <span
                       aria-hidden
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-[#3a3a3a] text-[10px] font-semibold uppercase tracking-wide text-[#b0b0b0]"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-[#111]/08 text-[10px] font-semibold uppercase tracking-wide text-[var(--muted)]"
                     >
                       {item.name.split(".").pop()?.slice(0, 3) || "file"}
                     </span>
                   )}
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[11px] font-medium leading-tight">
+                    <span className="block truncate text-[11px] font-medium leading-tight text-[var(--ink)]">
                       {item.name}
                     </span>
-                    <span className="block text-[10px] text-[#8a8a8a]">
+                    <span className="block text-[10px] text-[var(--muted)]">
                       {formatSize(item.size)}
                     </span>
                   </span>
                   <button
                     type="button"
                     onClick={() => removeAttachment(item.id)}
-                    className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#3a3a3a] text-xs text-[#ddd] opacity-0 transition group-hover:opacity-100 hover:bg-[#4a4a4a]"
+                    className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-[var(--line)] bg-white text-xs text-[var(--muted)] opacity-0 transition group-hover:opacity-100 hover:border-[#111]/35 hover:text-[var(--ink)]"
                     aria-label={`Remover ${item.name}`}
                   >
                     ×
@@ -267,10 +265,10 @@ export function FloatingComposer({
                 ? "Enviar uma mensagem… (mic indisponível)"
                 : "Enviar uma mensagem..."
             }
-            className="ask-composer-input block w-full resize-none overflow-y-auto bg-transparent px-4 pt-3.5 pb-2 text-[15px] leading-relaxed text-[#f2f2f2] outline-none placeholder:text-[#8a8a8a] disabled:opacity-55"
+            className="ask-composer-input block w-full resize-none overflow-y-auto bg-transparent px-3 pt-3 pb-2 text-sm leading-relaxed text-[var(--ink)] outline-none placeholder:text-[#111]/35 disabled:opacity-55"
           />
 
-          <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
+          <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-0.5">
             <div className="flex items-center gap-0.5">
               <input
                 ref={fileInputRef}
@@ -287,13 +285,13 @@ export function FloatingComposer({
                 onClick={() => fileInputRef.current?.click()}
                 title="Anexar arquivos ou imagens"
                 aria-label="Anexar arquivos ou imagens"
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#b0b0b0] transition hover:bg-white/10 hover:text-white disabled:opacity-40"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--muted)] transition hover:bg-[#111]/06 hover:text-[var(--ink)] disabled:opacity-40"
               >
                 <PlusIcon />
               </button>
               <span
                 title="Ações de alto impacto pedem confirmação antes de executar"
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#8a8a8a]"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--muted)]"
               >
                 <ShieldIcon />
                 <span className="sr-only">
@@ -313,8 +311,8 @@ export function FloatingComposer({
                   aria-label={listening ? "Parar microfone" : "Falar"}
                   className={`flex h-8 w-8 items-center justify-center rounded-lg transition disabled:opacity-40 ${
                     listening
-                      ? "bg-[#c23b3b]/25 text-[#ff8f8f]"
-                      : "text-[#b0b0b0] hover:bg-white/10 hover:text-white"
+                      ? "bg-[#c23b3b]/12 text-[#8a1c14]"
+                      : "text-[var(--muted)] hover:bg-[#111]/06 hover:text-[var(--ink)]"
                   }`}
                 >
                   <MicIcon />
@@ -325,7 +323,7 @@ export function FloatingComposer({
                 disabled={!canSend}
                 title="Enviar pedido"
                 aria-label="Enviar pedido"
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-[#3a3a3a] text-white transition hover:bg-[#4a4a4a] disabled:cursor-default disabled:opacity-35"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--ink)] text-[#f3f2ee] transition hover:bg-[#2a2a2a] disabled:cursor-default disabled:opacity-35"
               >
                 <SendIcon />
               </button>
@@ -333,24 +331,11 @@ export function FloatingComposer({
           </div>
         </div>
 
-        {(attachError || contextBits.length > 0) && (
-          <div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-1 text-[11px] text-[#5a5a56]">
-            {attachError ? (
-              <p role="alert" className="text-[#8a1c14]">
-                {attachError}
-              </p>
-            ) : null}
-            {contextBits.map((bit) => (
-              <span key={bit} className="inline-flex items-center gap-1.5">
-                <span
-                  aria-hidden
-                  className="inline-block h-1 w-1 rounded-full bg-[#111]/25"
-                />
-                {bit}
-              </span>
-            ))}
-          </div>
-        )}
+        {attachError ? (
+          <p role="alert" className="mt-2 text-[11px] text-[#8a1c14]">
+            {attachError}
+          </p>
+        ) : null}
       </form>
     </div>
   );

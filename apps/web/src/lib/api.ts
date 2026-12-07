@@ -249,6 +249,10 @@ export function cancelOrder(id: string) {
   return request<Order>(`/orders/${id}/cancel`, { method: "POST" });
 }
 
+export function retryOrder(id: string) {
+  return request<Order>(`/orders/${id}/retry`, { method: "POST" });
+}
+
 export function undoOrder(id: string) {
   return request<Order>(`/orders/${id}/undo`, { method: "POST" });
 }

@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -61,6 +61,27 @@ export function formatAttachmentsPromptBlock(
         `- ${item.name} (${item.mimeType || 'application/octet-stream'}, ${item.size} bytes): ${item.path}`,
     ),
   ];
+}
+
+/** Relê anexos já salvos para reenviar num retry. */
+export async function attachmentsToCreateDto(
+  attachments: OrderAttachment[] | null | undefined,
+): Promise<CreateOrderAttachmentDto[]> {
+  if (!attachments?.length) return [];
+  const out: CreateOrderAttachmentDto[] = [];
+  for (const item of attachments) {
+    try {
+      const buffer = await readFile(item.path);
+      out.push({
+        name: item.name,
+        mimeType: item.mimeType,
+        contentBase64: buffer.toString('base64'),
+      });
+    } catch {
+      // Arquivo sumiu — segue sem esse anexo.
+    }
+  }
+  return out;
 }
 
 export async function saveOrderAttachments(

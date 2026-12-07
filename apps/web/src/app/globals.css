@@ -176,6 +176,213 @@
   animation: companion-bob 4.8s ease-in-out infinite;
 }
 
+/* Mascote animado (status do agente) */
+.mascot {
+  overflow: visible;
+}
+.mascot-rig {
+  transform-box: fill-box;
+  transform-origin: 50% 88%;
+}
+.mascot-face {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.mascot-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mascot-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mascot-blink 4.4s infinite;
+}
+.mascot-badge {
+  opacity: 0;
+  transform: scale(0);
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    opacity 0.28s ease,
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mascot-badge circle {
+  fill: #16a34a;
+}
+.mascot-badge text {
+  fill: #fff;
+  font: 700 32px var(--font-sans), sans-serif;
+}
+
+.mascot--idle .mascot-rig {
+  animation: mascot-breathe 3.6s ease-in-out infinite;
+}
+.mascot--idle .mascot-eyes {
+  animation: mascot-look 7.5s ease-in-out infinite;
+}
+
+.mascot--listening .mascot-rig {
+  animation: companion-bob 1.6s ease-in-out infinite;
+}
+.mascot--listening .mascot-eye {
+  animation: mascot-wide 1.6s ease-in-out infinite;
+}
+
+.mascot--working .mascot-rig {
+  animation: mascot-wobble 0.95s ease-in-out infinite;
+}
+.mascot--working .mascot-eyes {
+  animation: mascot-scan 1.5s ease-in-out infinite;
+}
+.mascot--working .mascot-visor {
+  animation: mascot-visor 1.5s ease-in-out infinite;
+}
+
+.mascot--attention .mascot-rig {
+  animation: mascot-tilt 2s ease-in-out infinite;
+}
+.mascot--attention .mascot-badge {
+  opacity: 1;
+  transform: scale(1);
+}
+.mascot--attention .mascot-badge circle {
+  fill: #f59e0b;
+  animation: run-pulse 1.2s ease-in-out infinite;
+}
+
+.mascot--error .mascot-rig {
+  animation:
+    mascot-shake 0.5s ease-in-out 3,
+    mascot-breathe 4s ease-in-out 1.5s infinite;
+}
+.mascot--error .mascot-eye {
+  animation: none;
+  transform: scaleY(0.28);
+}
+.mascot--error .mascot-badge {
+  opacity: 1;
+  transform: scale(1);
+}
+.mascot--error .mascot-badge circle {
+  fill: #dc2626;
+}
+
+.mascot--done .mascot-rig {
+  animation:
+    mascot-hop 0.6s ease-out 2,
+    mascot-breathe 3.6s ease-in-out 1.2s infinite;
+}
+.mascot--done .mascot-eye {
+  animation: none;
+  transform: scaleY(0.5) translateY(-2px);
+}
+.mascot--done .mascot-badge {
+  opacity: 1;
+  transform: scale(1);
+}
+
+@keyframes mascot-blink {
+  0%,
+  90%,
+  100% {
+    transform: scaleY(1);
+  }
+  93% {
+    transform: scaleY(0.12);
+  }
+}
+@keyframes mascot-wide {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.12);
+  }
+}
+@keyframes mascot-look {
+  0%,
+  28%,
+  100% {
+    transform: translate(0, 0);
+  }
+  38%,
+  52% {
+    transform: translate(-10px, 2px);
+  }
+  62%,
+  78% {
+    transform: translate(10px, 1px);
+  }
+}
+@keyframes mascot-scan {
+  0%,
+  100% {
+    transform: translateX(-10px);
+  }
+  50% {
+    transform: translateX(10px);
+  }
+}
+@keyframes mascot-visor {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.82;
+  }
+}
+@keyframes mascot-breathe {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1.015, 0.985);
+  }
+}
+@keyframes mascot-wobble {
+  0%,
+  100% {
+    transform: rotate(-2.5deg);
+  }
+  50% {
+    transform: rotate(2.5deg);
+  }
+}
+@keyframes mascot-tilt {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  50% {
+    transform: rotate(-6deg);
+  }
+}
+@keyframes mascot-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-8px);
+  }
+  75% {
+    transform: translateX(8px);
+  }
+}
+@keyframes mascot-hop {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  40% {
+    transform: translateY(-18px) scale(1.02, 0.98);
+  }
+}
+
 .eye-glow {
   animation: eye-pulse 2.4s ease-in-out infinite;
 }
@@ -196,6 +403,7 @@
   .orbit-b,
   .orbit-c,
   .companion-bob,
+  .mascot *,
   .eye-glow,
   .run-pulse,
   .run-bar {

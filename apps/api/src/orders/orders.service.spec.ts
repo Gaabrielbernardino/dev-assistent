@@ -264,4 +264,29 @@ describe('OrdersService', () => {
       ConflictException,
     );
   });
+
+  it('retry reenvia pedido rejeitado como novo order', async () => {
+    const { projectsService, sessionService, workSessionsService } =
+      makeDeps();
+    const service = new OrdersService(
+      projectsService as never,
+      sessionService as never,
+      workSessionsService as never,
+    );
+
+    const created = await service.create({
+      utterance: 'faça commit e push no projeto dev-assistent',
+      source: 'text',
+    });
+    expect(created.status).toBe('needs_confirmation');
+    const rejected = await service.reject(created.id);
+    expect(rejected.status).toBe('rejected');
+
+    const again = await service.retry(rejected.id);
+    expect(again.id).not.toBe(rejected.id);
+    expect(again.utterance).toBe(rejected.utterance);
+    expect(again.status).toBe('needs_confirmation');
+
+    await expect(service.retry(again.id)).rejects.toThrow(/Só é possível/);
+  });
 });

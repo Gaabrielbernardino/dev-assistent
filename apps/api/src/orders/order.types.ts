@@ -9,6 +9,14 @@ export type OrderStatus =
   | 'error'
   | 'rejected';
 
+/** Status em que dá para reenviar o mesmo pedido. */
+export const RETRYABLE_ORDER_STATUSES: OrderStatus[] = [
+  'failed',
+  'error',
+  'cancelled',
+  'rejected',
+];
+
 export type OrderSource = 'voice' | 'text' | 'device';
 
 export type OrderAgentProvider =
