@@ -15,6 +15,12 @@ import {
   type AgentFollowUp,
 } from './follow-ups.js';
 import { RunUsageTracker, type RunUsageSnapshot } from './run-usage.js';
+import {
+  resolveStallAbortMs,
+  shouldAbortForStall,
+  stallAbortMessage,
+  STALL_CHECK_EVERY_MS,
+} from './stall-watchdog.js';
 
 export type CursorRunInput = {
   utterance: string;
@@ -34,6 +40,8 @@ export type CursorRunInput = {
 export type CursorRunResult = {
   ok: boolean;
   cancelled?: boolean;
+  /** Abort automático por silêncio do stream (hang conhecido do SDK em edit). */
+  stalled?: boolean;
   summary: string;
   followUps?: AgentFollowUp[];
   runId?: string;
@@ -166,6 +174,10 @@ export async function runCursorAgent(
       let silenceTimer: ReturnType<typeof setTimeout> | null = null;
       let writing = false;
       let pendingWrite: AgentProgress | null = null;
+      let lastActivityAt = Date.now();
+      let abortedForStall = false;
+      const stallAbortMs = resolveStallAbortMs();
+      let stallTimer: ReturnType<typeof setInterval> | null = null;
 
       const writeProgress = (progress: AgentProgress) => {
         if (!input.onProgress) return;
@@ -232,6 +244,7 @@ export async function runCursorAgent(
         if (typeof run.stream !== 'function') return;
         try {
           for await (const event of run.stream()) {
+            lastActivityAt = Date.now();
             usageTracker.ingest(
               event as Parameters<typeof usageTracker.ingest>[0],
             );
@@ -273,78 +286,113 @@ export async function runCursorAgent(
         }
       };
 
-      const streamDone = consumeStream();
-      const result = await run.wait();
-      await streamDone.catch(() => undefined);
-
-      if (flushTimer) clearTimeout(flushTimer);
-      if (silenceTimer) clearTimeout(silenceTimer);
-      if (latestProgress) writeProgress(latestProgress);
-
-      for (let i = 0; i < 20 && writing; i += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-
-      const agentId = agent.agentId;
-      let agentUsage: unknown = null;
-      try {
-        if (typeof agent.getUsage === 'function') {
-          agentUsage = await agent.getUsage({ runId: result.id });
+      stallTimer = setInterval(() => {
+        if (abortedForStall) return;
+        if (!shouldAbortForStall(lastActivityAt, Date.now(), stallAbortMs)) {
+          return;
         }
-      } catch {
-        // Conta pode não expor billing.
-      }
-      const runUsage = usageTracker.finalize(
-        {
-          model:
-            typeof result.model === 'object' && result.model
-              ? result.model
-              : typeof result.model === 'string'
-                ? { id: result.model }
-                : { id: model.id },
-          usage: result.usage,
-        },
-        agentUsage as Parameters<typeof usageTracker.finalize>[1],
-      );
+        abortedForStall = true;
+        const hint: AgentProgress = {
+          phase: 'Sem sinais — interrompendo automaticamente…',
+          detail: latestProgress?.detail ?? null,
+          toolName: latestProgress?.toolName ?? null,
+          lastEventAt: new Date().toISOString(),
+          eventCount: (latestProgress?.eventCount ?? 0) + 1,
+        };
+        latestProgress = hint;
+        writeProgress(hint);
+        void run.cancel().catch(() => undefined);
+      }, STALL_CHECK_EVERY_MS);
 
-      if (result.status === 'cancelled') {
+      const streamDone = consumeStream();
+      try {
+        const result = await run.wait();
+        await streamDone.catch(() => undefined);
+
+        if (latestProgress) writeProgress(latestProgress);
+
+        for (let i = 0; i < 20 && writing; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+
+        const agentId = agent.agentId;
+        let agentUsage: unknown = null;
+        try {
+          if (typeof agent.getUsage === 'function') {
+            agentUsage = await agent.getUsage({ runId: result.id });
+          }
+        } catch {
+          // Conta pode não expor billing.
+        }
+        const runUsage = usageTracker.finalize(
+          {
+            model:
+              typeof result.model === 'object' && result.model
+                ? result.model
+                : typeof result.model === 'string'
+                  ? { id: result.model }
+                  : { id: model.id },
+            usage: result.usage,
+          },
+          agentUsage as Parameters<typeof usageTracker.finalize>[1],
+        );
+
+        if (result.status === 'cancelled') {
+          if (abortedForStall) {
+            return {
+              ok: false,
+              stalled: true,
+              summary: stallAbortMessage(stallAbortMs),
+              runId: result.id,
+              agentId,
+              runUsage,
+            };
+          }
+          return {
+            ok: false,
+            cancelled: true,
+            summary: 'Execução interrompida pelo usuário.',
+            runId: result.id,
+            agentId,
+            runUsage,
+          };
+        }
+
+        if (result.status === 'error') {
+          return {
+            ok: false,
+            summary: `Agente Cursor falhou (run ${result.id}).`,
+            runId: result.id,
+            agentId,
+            runUsage,
+          };
+        }
+
+        const text =
+          typeof result.result === 'string' && result.result.trim()
+            ? result.result.trim()
+            : `Agente Cursor finalizou com status ${result.status}.`;
+        const { summary, followUps } = extractFollowUps(text);
+
         return {
-          ok: false,
-          cancelled: true,
-          summary: 'Execução interrompida pelo usuário.',
+          ok: true,
+          summary: summary.slice(0, 4000),
+          followUps,
           runId: result.id,
           agentId,
           runUsage,
         };
+      } finally {
+        if (stallTimer) clearInterval(stallTimer);
+        if (flushTimer) clearTimeout(flushTimer);
+        if (silenceTimer) clearTimeout(silenceTimer);
+        activeHandles.delete(orderId);
+        agent?.close();
       }
-
-      if (result.status === 'error') {
-        return {
-          ok: false,
-          summary: `Agente Cursor falhou (run ${result.id}).`,
-          runId: result.id,
-          agentId,
-          runUsage,
-        };
-      }
-
-      const text =
-        typeof result.result === 'string' && result.result.trim()
-          ? result.result.trim()
-          : `Agente Cursor finalizou com status ${result.status}.`;
-      const { summary, followUps } = extractFollowUps(text);
-
-      return {
-        ok: true,
-        summary: summary.slice(0, 4000),
-        followUps,
-        runId: result.id,
-        agentId,
-        runUsage,
-      };
-    } finally {
+    } catch (innerError) {
       activeHandles.delete(orderId);
       agent?.close();
+      throw innerError;
     }
   } catch (error) {
     activeHandles.delete(orderId);

@@ -107,7 +107,7 @@ export type OrderAgentUsage = {
     reasoningTokens?: number;
   } | null;
   costUsd: number | null;
-  tasks?: Array<{
+  tasks: Array<{
     label: string;
     status: string | null;
     modelId: string | null;

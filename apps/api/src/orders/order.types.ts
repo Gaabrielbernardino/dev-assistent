@@ -23,6 +23,8 @@ export type OrderAgentProgress = {
   toolName: string | null;
   lastEventAt: string;
   eventCount: number;
+  /** Uso parcial (tasks/tokens) enquanto o run está ativo. */
+  runUsage?: OrderAgentUsage | null;
 };
 
 /** Uso reportado pelo Cursor SDK na conclusão do run. */

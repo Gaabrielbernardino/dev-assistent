@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { Order } from "@/lib/api";
+import { AgentUsagePanel } from "./agent-usage-ui";
 import { statusLabel, statusTone } from "./ask-labels";
 
 const RUNNING_PHASES = [
@@ -38,11 +39,11 @@ function assessRunHealth(input: {
 }): RunHealth {
   const silent = input.silentSec ?? 0;
 
-  if (input.hasLiveProgress && silent >= 90) {
+  if (input.hasLiveProgress && silent >= 75) {
     return {
       tone: elapsedTone(input.elapsedSec, "stale"),
       title: "Sem novos sinais do agente",
-      body: `Última atividade ${formatAgo(silent)}. Se continuar assim, use Parar e tente de novo.`,
+      body: `Última atividade ${formatAgo(silent)}. A API interrompe sozinha ~90s sem sinal (travamento conhecido do Cursor em edit).`,
     };
   }
 
@@ -283,6 +284,15 @@ export function AgentRunningPanel({ order }: { order: Order }) {
         </p>
         <p className="mt-0.5 text-xs leading-relaxed opacity-90">{health.body}</p>
       </div>
+
+      {progress?.runUsage ? (
+        <div className="mt-4 border-t border-[#0b6f66]/12 pt-4">
+          <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#111]/45">
+            Uso por task (parcial)
+          </p>
+          <AgentUsagePanel usage={progress.runUsage} compact />
+        </div>
+      ) : null}
 
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--muted)]">
         <span className={continuing ? "text-[#0b6f66]" : undefined}>

@@ -80,6 +80,37 @@ function centsToUsd(cents: number | undefined): number | null {
   return cents / 100;
 }
 
+function distributeCostByTokens(
+  tasks: RunTaskUsage[],
+  totalCostUsd: number | null,
+): RunTaskUsage[] {
+  if (totalCostUsd === null || tasks.length === 0) return tasks;
+  if (tasks.every((task) => task.costUsd != null)) return tasks;
+
+  const tokenSum = tasks.reduce(
+    (sum, task) => sum + (task.usage?.totalTokens ?? 0),
+    0,
+  );
+
+  if (tokenSum <= 0) {
+    const each = totalCostUsd / tasks.length;
+    return tasks.map((task) => ({
+      ...task,
+      costUsd: task.costUsd ?? each,
+    }));
+  }
+
+  return tasks.map((task) => {
+    if (task.costUsd != null) return task;
+    const tokens = task.usage?.totalTokens ?? 0;
+    if (tokens <= 0) return task;
+    return {
+      ...task,
+      costUsd: (totalCostUsd * tokens) / tokenSum,
+    };
+  });
+}
+
 function addUsage(
   base: RunTokenUsage | null,
   next: RunTokenUsage | null,
@@ -130,9 +161,21 @@ export class RunUsageTracker {
 
     if (event.type === 'task') {
       const label = event.text?.trim() || 'Task';
+      const status = event.status?.trim() || null;
+      if (
+        this.openTaskIndex >= 0 &&
+        this.tasks[this.openTaskIndex]?.label === label
+      ) {
+        this.tasks[this.openTaskIndex] = {
+          ...this.tasks[this.openTaskIndex],
+          status,
+          modelId: this.modelId,
+        };
+        return;
+      }
       this.tasks.push({
         label,
-        status: event.status?.trim() || null,
+        status,
         modelId: this.modelId,
         usage: null,
         costUsd: null,
@@ -145,12 +188,18 @@ export class RunUsageTracker {
       const mapped = mapTokens(event.usage);
       if (!mapped) return;
       this.usage = addUsage(this.usage, mapped);
-      if (this.openTaskIndex >= 0 && this.tasks[this.openTaskIndex]) {
-        this.tasks[this.openTaskIndex] = {
-          ...this.tasks[this.openTaskIndex],
-          usage: addUsage(this.tasks[this.openTaskIndex].usage, mapped),
+      const taskIndex =
+        this.openTaskIndex >= 0
+          ? this.openTaskIndex
+          : this.tasks.length > 0
+            ? this.tasks.length - 1
+            : -1;
+      if (taskIndex >= 0 && this.tasks[taskIndex]) {
+        this.tasks[taskIndex] = {
+          ...this.tasks[taskIndex],
+          usage: addUsage(this.tasks[taskIndex].usage, mapped),
         };
-        this.openTaskIndex = -1;
+        if (this.openTaskIndex >= 0) this.openTaskIndex = -1;
       }
     }
   }
@@ -207,6 +256,10 @@ export class RunUsageTracker {
       this.costUsd =
         centsToUsd(run.cost?.chargedCents) ??
         this.costUsd;
+    }
+
+    if (this.tasks.length > 0 && this.costUsd != null) {
+      this.tasks = distributeCostByTokens(this.tasks, this.costUsd);
     }
 
     if (this.tasks.length === 0 && (this.usage || this.modelId)) {

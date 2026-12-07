@@ -54,6 +54,7 @@ import {
   readAskContextQuery,
 } from "./ask-context-url";
 import { ModelPicker } from "./model-picker";
+import { AgentUsagePanel } from "./agent-usage-ui";
 import {
   AgentRunningPanel,
   OrderOutcomeHint,
@@ -1162,23 +1163,9 @@ function AskPageContent() {
                         ) : null}
                       </header>
                       {order.agentUsage ? (
-                        <p className="mb-3 text-xs leading-relaxed text-[var(--muted)]">
-                          Modelo{" "}
-                          <strong className="font-medium text-[var(--ink)]">
-                            {order.agentUsage.modelId ?? "—"}
-                          </strong>
-                          {" · "}
-                          {order.agentUsage.usage?.totalTokens != null
-                            ? `${order.agentUsage.usage.totalTokens.toLocaleString("pt-BR")} tokens`
-                            : "tokens —"}
-                          {" · "}
-                          {order.agentUsage.costUsd != null
-                            ? order.agentUsage.costUsd > 0 &&
-                              order.agentUsage.costUsd < 0.01
-                              ? "< $0.01"
-                              : `$${order.agentUsage.costUsd.toFixed(4)}`
-                            : "custo —"}
-                        </p>
+                        <div className="mb-3">
+                          <AgentUsagePanel usage={order.agentUsage} />
+                        </div>
                       ) : null}
                       <AgentMarkdown content={order.agentSummary} />
                     </article>

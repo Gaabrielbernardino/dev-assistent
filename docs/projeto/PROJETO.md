@@ -34,7 +34,8 @@
 - 2026-12-06: Contexto explícito por aba — URL `?projeto=&sessao=` + `POST/GET /orders` com `projectSlug`/`workSessionId`; sessão global só como fallback/último foco.
 - 2026-12-06: Seletor de modelo Cursor na mesa (Auto/`auto-smart` + optimize_for, ou modelo fixo via `Cursor.models.list()`); preferência em `session.modelSelection`.
 - 2026-12-06: Travamentos em execução — causa principal era backpressure do stream (gravação de `orders.json` a cada tool_call). Progresso agora é debounce + `wait()` em paralelo ao stream; sessão Cursor muito longa também deixa o agente lento (criar nova aba de sessão renova o contexto).
-- 2026-12-06: Após cancel/fail (ou ≥4 runs no mesmo `cursorAgentId`), o próximo pedido força `Agent.create` (contexto limpo). Uso do run (modelo/tokens/custo) fica em `order.agentUsage`.
+- 2026-12-06: Sem `Agent.resume` por padrão — cada pedido faz `Agent.create` + `priorSummaries` (resume inchava 200k+ tokens e travava em `edit`). Uso do run (modelo/tokens/custo) em `order.agentUsage`.
+- 2026-12-06: Hang em `edit` é bug do `@cursor/sdk` (toolCallCompleted descartado após stall interno). Watchdog aborta o run após ~90s sem sinal de stream (`CURSOR_STALL_ABORT_MS`).
 
 ## Riscos e etapas puladas (com confirmação do usuário)
 - STT/mic: fallback texto (T8).

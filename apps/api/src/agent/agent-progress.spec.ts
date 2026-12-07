@@ -10,6 +10,13 @@ describe('progressFromStreamEvent', () => {
     expect(progress?.phase).toMatch(/buscando/i);
     expect(progress?.toolName).toBe('grep');
     expect(progress?.eventCount).toBe(1);
+
+    expect(
+      progressFromStreamEvent(
+        { type: 'tool_call', name: 'edit', status: 'running' },
+        null,
+      )?.phase,
+    ).toMatch(/editando/i);
   });
 
   it('mapeia task e status', () => {

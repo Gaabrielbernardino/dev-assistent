@@ -473,34 +473,14 @@ export class OrdersService {
   }
 
   /**
-   * Evita retomar agente inchado: após cancel/fail recente ou muitos runs
-   * no mesmo agentId, força Agent.create (contexto limpo).
+   * Resume de Agent.resume() inchava o contexto (ex.: 200k+ input tokens) e
+   * travava no meio de `edit`. Continuidade fica só via priorSummaries curtos.
    */
   private async resolveResumeAgentId(
-    workSessionId: string,
-    cursorAgentId: string | null,
+    _workSessionId: string,
+    _cursorAgentId: string | null,
   ): Promise<string | null> {
-    const agentId = cursorAgentId?.trim() || null;
-    if (!agentId) return null;
-
-    const related = (await this.store.readAll())
-      .filter((item) => item.workSessionId === workSessionId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-
-    const latest = related.find((item) => item.status !== 'running');
-    if (
-      latest &&
-      (latest.status === 'cancelled' || latest.status === 'failed')
-    ) {
-      return null;
-    }
-
-    const sameAgent = related.filter((item) => item.agentId === agentId);
-    if (sameAgent.length >= 4) {
-      return null;
-    }
-
-    return agentId;
+    return null;
   }
 
   private async reportProgress(
@@ -587,7 +567,7 @@ export class OrdersService {
         ...input,
         onProgress: (progress) => this.reportProgress(orderId, progress),
       });
-      if (result.cancelled) {
+      if (result.cancelled || result.stalled || !result.ok) {
         await this.workSessionsService.setCursorAgentId(
           input.workSessionId,
           null,
@@ -621,6 +601,7 @@ export class OrdersService {
     result: {
       ok: boolean;
       cancelled?: boolean;
+      stalled?: boolean;
       summary: string;
       followUps?: { label: string; utterance: string }[];
       runId?: string;
@@ -673,16 +654,16 @@ export class OrdersService {
         ...current,
         status: result.ok ? 'done' : 'failed',
         message: result.ok
-          ? result.agentId && current.agentId
-            ? 'Pedido executado no Cursor (continuação da sessão).'
-            : 'Pedido executado no Cursor.'
-          : 'Falha ao executar no Cursor.',
+          ? 'Pedido executado no Cursor.'
+          : result.stalled
+            ? 'Agente sem resposta — interrompido automaticamente.'
+            : 'Falha ao executar no Cursor.',
         agentSummary: result.summary,
         followUps: result.ok ? followUps : [],
         agentProgress: null,
         agentUsage,
         agentRunId: result.runId ?? null,
-        agentId: result.agentId ?? current.agentId,
+        agentId: result.ok ? (result.agentId ?? current.agentId) : null,
         updatedAt: new Date().toISOString(),
       };
       return orders;
@@ -712,13 +693,25 @@ export class OrdersService {
     return created.id;
   }
 
+  private normalizeAgentUsage(
+    raw: Order['agentUsage'] | undefined,
+  ): Order['agentUsage'] {
+    if (!raw) return null;
+    return {
+      modelId: raw.modelId ?? null,
+      usage: raw.usage ?? null,
+      costUsd: raw.costUsd ?? null,
+      tasks: Array.isArray(raw.tasks) ? raw.tasks : [],
+    };
+  }
+
   private normalize(order: Order): Order {
     return {
       ...order,
       agentSummary: order.agentSummary ?? null,
       followUps: Array.isArray(order.followUps) ? order.followUps : [],
       agentProgress: order.agentProgress ?? null,
-      agentUsage: order.agentUsage ?? null,
+      agentUsage: this.normalizeAgentUsage(order.agentUsage),
       executionStartedAt: order.executionStartedAt ?? null,
       agentRunId: order.agentRunId ?? null,
       agentId: order.agentId ?? null,
