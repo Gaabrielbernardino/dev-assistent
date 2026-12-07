@@ -1058,13 +1058,6 @@ function AskPageContent() {
                     onCreated={(project) => onProjectCreated(project)}
                     onDeleted={(project) => onProjectDeleted(project)}
                   />
-                  {session?.active && session.activeProjectSlug ? (
-                    <BranchPicker
-                      currentBranch={session.activeBranch}
-                      disabled={busy || order?.status === "running"}
-                      onChange={(branch) => onBranchChange(branch)}
-                    />
-                  ) : null}
                   {agentBackends.length > 0 ? (
                     <ProviderPicker
                       backends={agentBackends}
@@ -1084,7 +1077,13 @@ function AskPageContent() {
                       label="Modelos"
                     />
                   ) : null}
-                  <AccountUsageMenu />
+                  {session?.active && session.activeProjectSlug ? (
+                    <BranchPicker
+                      currentBranch={session.activeBranch}
+                      disabled={busy || order?.status === "running"}
+                      onChange={(branch) => onBranchChange(branch)}
+                    />
+                  ) : null}
                   <GitTerminalPanel
                     enabled={Boolean(
                       session?.active &&
@@ -1102,6 +1101,7 @@ function AskPageContent() {
                       )?.name ?? session?.activeProjectSlug
                     }
                   />
+                  <AccountUsageMenu />
                   {session?.active && session.activeProjectSlug ? (
                     <button
                       type="button"

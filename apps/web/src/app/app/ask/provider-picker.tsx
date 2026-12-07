@@ -220,7 +220,7 @@ export function ProviderPicker({
             ) : null}
           </div>
 
-          <ul className="max-h-[28rem] space-y-1.5 overflow-y-auto px-2 pb-2">
+          <ul className="max-h-[28rem] space-y-1.5 overflow-y-auto px-2 pb-2 pt-1">
             {backends.map((backend) => {
               const active = backend.id === selected.id;
               const isConfiguring = configuringId === backend.id;

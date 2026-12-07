@@ -213,7 +213,7 @@ export function ModelPicker({
             <ul
               role="listbox"
               aria-label={label}
-              className="max-h-72 overflow-y-auto px-1.5 pb-1.5"
+              className="max-h-72 overflow-y-auto px-1.5 pb-1.5 pt-1"
             >
             {models.map((model) => {
               const active = model.id === focusModelId;
@@ -271,7 +271,7 @@ export function ModelPicker({
             <div
               role="listbox"
               aria-label="Nível do modelo"
-              className="max-h-72 min-w-[8.5rem] border-l border-[var(--line)] bg-white/40 px-1.5 pb-1.5"
+              className="max-h-72 min-w-[8.5rem] overflow-y-auto border-l border-[var(--line)] bg-white/40 px-1.5 pb-1.5 pt-0"
             >
               <p className="px-2.5 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.1em] text-[#111]/40">
                 {sideParams[0]?.displayName || "Nível"}

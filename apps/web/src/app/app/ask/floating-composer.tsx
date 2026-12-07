@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
 } from "react";
@@ -182,6 +183,53 @@ export function FloatingComposer({
     if (e.dataTransfer.files?.length) void addFiles(e.dataTransfer.files);
   }
 
+  function filesFromClipboard(data: DataTransfer | null): File[] {
+    if (!data) return [];
+    const collected: File[] = [];
+    const seen = new Set<string>();
+
+    for (const item of Array.from(data.items ?? [])) {
+      if (item.kind !== "file") continue;
+      const file = item.getAsFile();
+      if (!file) continue;
+      const key = `${file.name}:${file.size}:${file.type}:${file.lastModified}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      collected.push(file);
+    }
+
+    for (const file of Array.from(data.files ?? [])) {
+      const key = `${file.name}:${file.size}:${file.type}:${file.lastModified}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      collected.push(file);
+    }
+
+    return collected.map((file, index) => {
+      const generic =
+        !file.name ||
+        file.name === "image.png" ||
+        file.name === "blob" ||
+        file.name === "untitled";
+      if (!generic) return file;
+      const ext =
+        (file.type.split("/")[1] || "png").replace("jpeg", "jpg") || "png";
+      return new File([file], `clipboard-${Date.now()}-${index + 1}.${ext}`, {
+        type: file.type || "image/png",
+        lastModified: file.lastModified || Date.now(),
+      });
+    });
+  }
+
+  function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    if (busy || attaching) return;
+    const files = filesFromClipboard(e.clipboardData);
+    if (files.length === 0) return;
+    // Só intercepta o paste quando há arquivo/imagem; texto segue normal
+    e.preventDefault();
+    void addFiles(files);
+  }
+
   const canSend =
     !busy &&
     !attaching &&
@@ -267,7 +315,9 @@ export function FloatingComposer({
             disabled={busy}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={onKeyDown}
+            onPaste={onPaste}
             rows={1}
+            title="Cole uma imagem (Ctrl+V) ou arraste arquivos para anexar"
             placeholder={
               showFallbackHint
                 ? "Enviar uma mensagem… (mic indisponível)"

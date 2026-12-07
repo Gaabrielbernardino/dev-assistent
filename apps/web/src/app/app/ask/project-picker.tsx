@@ -209,7 +209,7 @@ export function ProjectPicker({
               <ul
                 role="listbox"
                 aria-label="Projetos"
-                className="max-h-[28rem] space-y-1.5 overflow-y-auto px-2 pb-2"
+                className="max-h-[28rem] space-y-1.5 overflow-y-auto px-2 pb-2 pt-1"
               >
                 {projects.map((project) => {
                   const selected = project.slug === activeSlug;

@@ -8,6 +8,35 @@ import {
 } from "@/lib/api";
 import { LoadingLabel, SkeletonBranchRows, UiSpinner } from "./loading-ui";
 
+function BranchIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden
+      className={className}
+    >
+      <circle cx="6" cy="5" r="2.25" stroke="currentColor" strokeWidth="1.75" />
+      <circle cx="6" cy="19" r="2.25" stroke="currentColor" strokeWidth="1.75" />
+      <circle cx="18" cy="12" r="2.25" stroke="currentColor" strokeWidth="1.75" />
+      <path
+        d="M6 7.25v9.5"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+      <path
+        d="M6 12h9.75"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 export function BranchPicker({
   currentBranch,
   disabled,
@@ -122,7 +151,7 @@ export function BranchPicker({
     if (items.length === 0) return null;
     return (
       <div className="px-1.5 pb-1.5">
-        <p className="px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.1em] text-[#111]/40">
+        <p className="px-2.5 pb-1.5 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-[#111]/40">
           {title}
         </p>
         <ul role="listbox" aria-label={title}>
@@ -190,12 +219,7 @@ export function BranchPicker({
             : "border-[#111]/18 bg-white/80 hover:border-[#111]/40"
         }`}
       >
-        <span
-          aria-hidden
-          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-            currentBranch ? "bg-[#0b6f66]" : "bg-[#111]/25"
-          }`}
-        />
+        <BranchIcon />
         <span className="truncate font-[family-name:var(--font-mono)]">
           {summary}
         </span>
@@ -229,7 +253,7 @@ export function BranchPicker({
             </p>
           ) : null}
 
-          <div className="max-h-72 overflow-y-auto bg-white/70">
+          <div className="max-h-72 overflow-y-auto bg-white/70 pt-1">
             {loading && !payload ? <SkeletonBranchRows count={6} /> : null}
             {switching ? (
               <div className="flex items-center gap-2 border-b border-[var(--line)] px-3.5 py-2 text-[11px] text-[var(--muted)]">

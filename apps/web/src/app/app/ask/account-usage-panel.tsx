@@ -41,6 +41,50 @@ function barTone(usedPercent: number): string {
   return "bg-[#0b6f66]";
 }
 
+function UsageIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden
+      className={className}
+    >
+      <path
+        d="M4 19V5"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+      <path
+        d="M4 19h16"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+      <path
+        d="M8 16V11"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+      <path
+        d="M12 16V8"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+      <path
+        d="M16 16V13"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 function UsageBar({ bucket }: { bucket: UsageBucket }) {
   const width = Math.max(0, Math.min(100, bucket.usedPercent));
   return (
@@ -188,12 +232,7 @@ export function AccountUsageMenu() {
             : "border-[#111]/18 bg-white/80 hover:border-[#111]/40"
         }`}
       >
-        <span
-          aria-hidden
-          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-            open ? "bg-[#0b6f66]" : "bg-[#111]/25"
-          }`}
-        />
+        <UsageIcon />
         Uso
       </button>
 
@@ -225,7 +264,7 @@ export function AccountUsageMenu() {
             </button>
           </div>
 
-          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2.5 pb-3 pt-0.5">
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2.5 pb-3 pt-1.5">
             {error ? (
               <p className="rounded-xl bg-[#8a1c14]/08 px-3 py-2 text-[12px] text-[#8a1c14]">
                 {error}

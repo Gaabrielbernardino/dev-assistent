@@ -24,8 +24,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="pt-BR">
-      <body className={`${sans.variable} ${mono.variable}`}>{children}</body>
+    <html lang="pt-BR" suppressHydrationWarning>
+      <body
+        className={`${sans.variable} ${mono.variable}`}
+        suppressHydrationWarning
+      >
+        {children}
+      </body>
     </html>
   );
 }
