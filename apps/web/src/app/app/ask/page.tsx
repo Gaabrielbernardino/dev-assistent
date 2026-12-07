@@ -909,7 +909,10 @@ function AskPageContent() {
                                 }`}
                               >
                                 <div className="flex items-start justify-between gap-2">
-                                  <p className="text-sm font-medium leading-snug text-[var(--ink)]">
+                                  <p
+                                    className="min-w-0 flex-1 line-clamp-2 break-words text-sm font-medium leading-snug text-[var(--ink)]"
+                                    title={item.utterance || "(vazio)"}
+                                  >
                                     {item.utterance || "(vazio)"}
                                   </p>
                                   <StatusPill status={item.status} />
@@ -1031,7 +1034,10 @@ function AskPageContent() {
                     <p className="font-[family-name:var(--font-mono)] text-[11px] uppercase tracking-[0.06em] text-[#111]/45">
                       Trabalho em foco
                     </p>
-                    <h2 className="mt-1 text-lg font-semibold leading-snug tracking-tight sm:text-xl">
+                    <h2
+                      className="mt-1 line-clamp-2 min-w-0 break-words text-lg font-semibold leading-snug tracking-tight sm:text-xl"
+                      title={order.utterance || "(pedido vazio)"}
+                    >
                       {order.utterance || "(pedido vazio)"}
                     </h2>
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
