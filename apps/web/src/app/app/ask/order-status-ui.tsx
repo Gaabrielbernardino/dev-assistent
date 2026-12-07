@@ -4,6 +4,19 @@ import { useEffect, useState } from "react";
 import type { AgentBackendId, Order } from "@/lib/api";
 import { AgentUsagePanel } from "./agent-usage-ui";
 import { statusLabel, statusTone } from "./ask-labels";
+import {
+  ACTIVITY_LABEL,
+  appendActivity,
+  classifyActivity,
+  type ActivityEntry,
+  type ActivityKind,
+} from "./agent-activity";
+import {
+  ThinkingDots,
+  ThinkingOrb,
+  ThinkingText,
+  type ThinkingMode,
+} from "./thinking-orb";
 
 const PROVIDER_LABEL: Record<AgentBackendId, string> = {
   cursor: "Cursor",
@@ -16,13 +29,6 @@ function providerLabel(id: AgentBackendId | null | undefined): string {
   if (!id) return "Agente";
   return PROVIDER_LABEL[id] ?? id;
 }
-
-const RUNNING_PHASES = [
-  "Lendo o repositório e o pedido…",
-  "Planejando e aplicando mudanças…",
-  "Revisando o resultado antes de devolver…",
-  "Ainda trabalhando — pedidos longos são normais…",
-] as const;
 
 function formatElapsed(totalSeconds: number): string {
   const safe = Math.max(0, totalSeconds);
@@ -183,6 +189,27 @@ export function OrderOutcomeHint({ order }: { order: Order }) {
   return null;
 }
 
+
+const KIND_CHIP: Record<ActivityKind, string> = {
+  boot: "bg-[#111111]/08 text-[#111111]",
+  thinking: "bg-[#8a8a84]/14 text-[#111111]",
+  tool: "bg-[#111]/06 text-[#111]/70",
+  writing: "bg-[#8a8a84]/14 text-[#111111]",
+  waiting: "bg-[#111]/05 text-[#111]/55",
+  user: "bg-[#9a6b16]/12 text-[#7a5512]",
+  error: "bg-[#b42318]/10 text-[#8a1c14]",
+};
+
+function offsetLabel(atIso: string, startedIso: string): string {
+  const sec = Math.max(
+    0,
+    Math.floor((new Date(atIso).getTime() - new Date(startedIso).getTime()) / 1000),
+  );
+  return `+${formatElapsed(sec)}`;
+}
+
+const VISIBLE_ACTIVITY = 5;
+
 export function AgentRunningPanel({ order }: { order: Order }) {
   const startedAt =
     order.executionStartedAt || order.updatedAt || order.createdAt;
@@ -190,20 +217,32 @@ export function AgentRunningPanel({ order }: { order: Order }) {
   const hasLiveProgress = Boolean(progress?.phase);
 
   const [now, setNow] = useState(() => Date.now());
-  const [phaseIndex, setPhaseIndex] = useState(0);
+  const [activity, setActivity] = useState<ActivityEntry[]>(() =>
+    appendActivity([], progress),
+  );
+  const [showAll, setShowAll] = useState(false);
 
   useEffect(() => {
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(tick);
   }, []);
 
+  // Novo pedido → log novo.
   useEffect(() => {
-    if (hasLiveProgress) return;
-    const rotate = window.setInterval(() => {
-      setPhaseIndex((prev) => (prev + 1) % RUNNING_PHASES.length);
-    }, 4500);
-    return () => window.clearInterval(rotate);
-  }, [hasLiveProgress]);
+    setActivity(appendActivity([], order.agentProgress ?? null));
+    setShowAll(false);
+  }, [order.id]);
+
+  // Acumula cada snapshot real vindo do polling da API.
+  useEffect(() => {
+    setActivity((log) => appendActivity(log, progress));
+  }, [
+    progress?.phase,
+    progress?.detail,
+    progress?.toolName,
+    progress?.lastEventAt,
+    progress?.eventCount,
+  ]);
 
   const elapsed = Math.max(
     0,
@@ -225,9 +264,32 @@ export function AgentRunningPanel({ order }: { order: Order }) {
     providerName: agentName,
   });
 
-  const phaseText = hasLiveProgress
-    ? progress!.phase
-    : RUNNING_PHASES[phaseIndex];
+  const mode: ThinkingMode = !hasLiveProgress
+    ? health.tone === "critical"
+      ? "critical"
+      : "waiting"
+    : health.tone === "critical"
+      ? "critical"
+      : health.tone === "stale"
+        ? "stale"
+        : "active";
+
+  const kind = progress?.phase ? classifyActivity(progress) : null;
+
+  const headline =
+    mode === "waiting"
+      ? `${agentName} está acordando`
+      : mode === "stale"
+        ? `${agentName} em silêncio`
+        : mode === "critical"
+          ? `${agentName} demorando muito`
+          : kind === "writing"
+            ? `${agentName} está escrevendo`
+            : kind === "tool"
+              ? `${agentName} está agindo`
+              : kind === "user"
+                ? `${agentName} precisa de você`
+                : `${agentName} está pensando`;
 
   const continuing = Boolean(order.agentId);
   const continuity = continuing
@@ -240,39 +302,65 @@ export function AgentRunningPanel({ order }: { order: Order }) {
       : health.tone === "stale"
         ? "border-[#9a6b16]/25 bg-[#9a6b16]/08 text-[#7a5512]"
         : health.tone === "slow"
-          ? "border-[#0b6f66]/20 bg-[#0b6f66]/06 text-[#0b6f66]"
-          : "border-[var(--line)] bg-white/70 text-[var(--muted)]";
+          ? "border-[#111111]/20 bg-[#111111]/06 text-[#111111]"
+          : "border-[var(--line)] bg-white/60 text-[var(--muted)]";
+
+  const ordered = [...activity].reverse();
+  const visible = showAll ? ordered : ordered.slice(0, VISIBLE_ACTIVITY);
+  const hidden = ordered.length - visible.length;
 
   return (
     <div
       role="status"
       aria-live="polite"
       aria-busy="true"
-      className="overflow-hidden rounded-2xl border border-[#0b6f66]/18 bg-[linear-gradient(180deg,#f7fffd_0%,#f3f2ee_100%)] px-4 py-5 sm:px-5"
+      className="relative overflow-hidden rounded-2xl border border-[#111111]/18 bg-[radial-gradient(120%_90%_at_0%_0%,#e8e7e2_0%,#faf9f6_38%,#f3f2ee_100%)] px-4 py-5 sm:px-5"
     >
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2.5">
-            <span
-              aria-hidden
-              className="relative flex h-2.5 w-2.5 shrink-0"
-            >
-              <span className="run-pulse absolute inset-0 rounded-full bg-[#1ad4c5]/55" />
-              <span className="relative h-2.5 w-2.5 rounded-full bg-[#0b6f66]" />
-            </span>
+      {/* Header: orbe + o que o agente está fazendo + relógio */}
+      <div className="flex items-start gap-4">
+        <ThinkingOrb mode={mode} pulseKey={progress?.eventCount ?? 0} />
+
+        <div className="min-w-0 flex-1 pt-0.5">
+          <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-semibold tracking-tight text-[var(--ink)]">
-              {agentName} em execução
+              {headline}
+              <ThinkingDots className="ml-0.5" />
             </h3>
+            {kind ? (
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${KIND_CHIP[kind]}`}
+              >
+                {ACTIVITY_LABEL[kind]}
+              </span>
+            ) : null}
           </div>
-          <p className="mt-2 text-sm leading-relaxed text-[var(--ink)]">
-            {phaseText}
+
+          <p className="mt-1.5 text-[15px] leading-snug">
+            {hasLiveProgress ? (
+              <ThinkingText text={progress!.phase} />
+            ) : (
+              <span className="text-[var(--muted)]">
+                Aguardando o primeiro sinal do {agentName}
+              </span>
+            )}
           </p>
+
+          {progress?.detail ? (
+            <p
+              key={progress.detail}
+              className="think-log-in mt-1 line-clamp-2 break-all font-[family-name:var(--font-mono)] text-[11px] leading-relaxed text-[#111]/50"
+              title={progress.detail}
+            >
+              {progress.detail}
+            </p>
+          ) : null}
           {progress?.toolName ? (
-            <p className="mt-1 font-[family-name:var(--font-mono)] text-[11px] text-[#111]/45">
+            <p className="mt-1 font-[family-name:var(--font-mono)] text-[11px] text-[#111]/40">
               {progress.toolName}
             </p>
           ) : null}
         </div>
+
         <div className="shrink-0 text-right">
           <p className="font-[family-name:var(--font-mono)] text-lg font-medium tabular-nums tracking-tight text-[var(--ink)]">
             {formatElapsed(elapsed)}
@@ -281,21 +369,102 @@ export function AgentRunningPanel({ order }: { order: Order }) {
             decorrido
           </p>
           {silentSec !== null ? (
-            <p className="mt-1 text-[10px] text-[#111]/45">
+            <p className="mt-1 inline-flex items-center gap-1 text-[10px] text-[#111]/45">
+              <span
+                aria-hidden
+                className={`h-1.5 w-1.5 rounded-full ${
+                  silentSec < 15
+                    ? "bg-[#8a8a84]"
+                    : silentSec < 75
+                      ? "bg-[#111111]/40"
+                      : "bg-[#9a6b16]"
+                }`}
+              />
               sinal {formatAgo(silentSec)}
             </p>
           ) : null}
         </div>
       </div>
 
-      <div
-        aria-hidden
-        className="mt-4 h-1 overflow-hidden rounded-full bg-[#0b6f66]/12"
-      >
-        <div className="run-bar h-full w-1/3 rounded-full bg-[#1ad4c5]" />
+      {/* Linha do tempo com os sinais reais recebidos do agente */}
+      <div className="mt-5 rounded-xl border border-[#111111]/10 bg-white/55 px-3.5 py-3 backdrop-blur-sm">
+        <div className="mb-2 flex items-center justify-between">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#111]/45">
+            Atividade do agente
+          </p>
+          {typeof progress?.eventCount === "number" && progress.eventCount > 0 ? (
+            <p className="font-[family-name:var(--font-mono)] text-[10px] tabular-nums text-[#111]/40">
+              {progress.eventCount} sinais
+            </p>
+          ) : null}
+        </div>
+
+        {visible.length === 0 ? (
+          <p className="flex items-center gap-2 py-1 text-xs text-[var(--muted)]">
+            <span aria-hidden className="relative flex h-2 w-2">
+              <span className="run-pulse absolute inset-0 rounded-full bg-[#8a8a84]/60" />
+              <span className="relative h-2 w-2 rounded-full bg-[#111111]/50" />
+            </span>
+            Nenhum sinal ainda — o processo foi iniciado e a tela atualiza assim
+            que o agente emitir algo.
+          </p>
+        ) : (
+          <ol className="relative space-y-2 border-l border-[#111111]/15 pl-4">
+            {visible.map((entry, i) => {
+              const latest = i === 0;
+              return (
+                <li
+                  key={entry.id}
+                  className={`think-log-in relative ${latest ? "" : "opacity-70"}`}
+                >
+                  <span
+                    aria-hidden
+                    className={`absolute -left-[21px] top-1.5 h-2 w-2 rounded-full ring-2 ring-[#faf9f6] ${
+                      latest
+                        ? entry.kind === "error"
+                          ? "bg-[#b42318]"
+                          : entry.kind === "user"
+                            ? "bg-[#9a6b16]"
+                            : "bg-[#8a8a84]"
+                        : "bg-[#111111]/30"
+                    }`}
+                  />
+                  <div className="flex items-baseline gap-2">
+                    <span className="shrink-0 font-[family-name:var(--font-mono)] text-[10px] tabular-nums text-[#111]/40">
+                      {offsetLabel(entry.at, startedAt)}
+                    </span>
+                    <span
+                      className={`min-w-0 truncate text-xs ${
+                        latest ? "font-medium text-[var(--ink)]" : "text-[#111]/65"
+                      }`}
+                      title={entry.detail ? `${entry.phase}\n${entry.detail}` : entry.phase}
+                    >
+                      {entry.phase}
+                    </span>
+                    <span
+                      className={`ml-auto shrink-0 rounded-full px-1.5 py-px text-[9px] font-medium ${KIND_CHIP[entry.kind]}`}
+                    >
+                      {ACTIVITY_LABEL[entry.kind]}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+
+        {hidden > 0 || showAll ? (
+          <button
+            type="button"
+            onClick={() => setShowAll((v) => !v)}
+            className="mt-2 text-[11px] font-medium text-[#111111] hover:underline"
+          >
+            {showAll ? "Mostrar menos" : `Ver mais ${hidden} etapas`}
+          </button>
+        ) : null}
       </div>
 
-      <div className={`mt-4 rounded-xl border px-3 py-2.5 ${alertClass}`}>
+      <div className={`mt-3 rounded-xl border px-3 py-2.5 ${alertClass}`}>
         <p className="text-xs font-semibold tracking-tight text-inherit">
           {health.title}
         </p>
@@ -303,7 +472,7 @@ export function AgentRunningPanel({ order }: { order: Order }) {
       </div>
 
       {progress?.runUsage ? (
-        <div className="mt-4 border-t border-[#0b6f66]/12 pt-4">
+        <div className="mt-4 border-t border-[#111111]/12 pt-4">
           <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#111]/45">
             Uso por task (parcial)
           </p>
@@ -312,17 +481,11 @@ export function AgentRunningPanel({ order }: { order: Order }) {
       ) : null}
 
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--muted)]">
-        <span className={continuing ? "text-[#0b6f66]" : undefined}>
+        <span className={continuing ? "text-[#111111]" : undefined}>
           {continuity}
         </span>
         <span aria-hidden>·</span>
         <span>Use Parar se quiser interromper</span>
-        {typeof progress?.eventCount === "number" && progress.eventCount > 0 ? (
-          <>
-            <span aria-hidden>·</span>
-            <span>{progress.eventCount} sinais</span>
-          </>
-        ) : null}
       </div>
     </div>
   );
