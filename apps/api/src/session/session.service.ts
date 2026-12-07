@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { isAgentBackendId, type AgentBackendId } from '../agent/backend.js';
 import { getCurrentBranch } from '../agent/git-undo.js';
 import { ProjectsService } from '../projects/projects.service.js';
 import { SessionStore } from './session.store.js';
@@ -40,6 +41,11 @@ export class SessionService {
     return session.modelSelection;
   }
 
+  async getAgentProvider(): Promise<AgentBackendId | null> {
+    const session = await this.store.read();
+    return session.agentProvider;
+  }
+
   async touchProject(
     slug: string,
     workSessionId?: string | null,
@@ -56,6 +62,7 @@ export class SessionService {
       activeProjectSlug: slug,
       activeWorkSessionId: keepWorkSession,
       modelSelection: current.modelSelection,
+      agentProvider: current.agentProvider,
       updatedAt: new Date().toISOString(),
     };
     await this.store.write(session);
@@ -75,12 +82,29 @@ export class SessionService {
     return this.toView(session);
   }
 
+  async setAgentProvider(
+    provider: AgentBackendId | null,
+  ): Promise<DeskSessionView> {
+    if (provider !== null && !isAgentBackendId(provider)) {
+      throw new BadRequestException('agentProvider inválido');
+    }
+    const current = await this.store.read();
+    const session: DeskSession = {
+      ...current,
+      agentProvider: provider,
+      updatedAt: current.updatedAt ?? new Date().toISOString(),
+    };
+    await this.store.write(session);
+    return this.toView(session);
+  }
+
   async clear(): Promise<DeskSessionView> {
     const current = await this.store.read();
     const session: DeskSession = {
       activeProjectSlug: null,
       activeWorkSessionId: null,
       modelSelection: current.modelSelection,
+      agentProvider: current.agentProvider,
       updatedAt: null,
     };
     await this.store.write(session);
@@ -102,11 +126,13 @@ export class SessionService {
 
   private async toView(session: DeskSession): Promise<DeskSessionView> {
     const ttlMinutes = this.ttlMinutes();
+    const agentProvider = session.agentProvider ?? null;
     if (!session.activeProjectSlug || !session.updatedAt) {
       return {
         activeProjectSlug: null,
         activeWorkSessionId: null,
         modelSelection: session.modelSelection ?? null,
+        agentProvider,
         updatedAt: session.updatedAt,
         expiresAt: null,
         ttlMinutes,
@@ -127,6 +153,7 @@ export class SessionService {
       activeProjectSlug,
       activeWorkSessionId: active ? (session.activeWorkSessionId ?? null) : null,
       modelSelection: session.modelSelection ?? null,
+      agentProvider,
       updatedAt: session.updatedAt,
       expiresAt: Number.isFinite(expiresMs)
         ? new Date(expiresMs).toISOString()

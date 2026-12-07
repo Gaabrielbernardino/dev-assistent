@@ -36,6 +36,10 @@
 - 2026-12-06: Travamentos em execução — causa principal era backpressure do stream (gravação de `orders.json` a cada tool_call). Progresso agora é debounce + `wait()` em paralelo ao stream; sessão Cursor muito longa também deixa o agente lento (criar nova aba de sessão renova o contexto).
 - 2026-12-06: Sem `Agent.resume` por padrão — cada pedido faz `Agent.create` + `priorSummaries` (resume inchava 200k+ tokens e travava em `edit`). Uso do run (modelo/tokens/custo) em `order.agentUsage`.
 - 2026-12-06: Hang em `edit` é bug do `@cursor/sdk` (toolCallCompleted descartado após stall interno). Watchdog aborta o run após ~90s sem sinal de stream (`CURSOR_STALL_ABORT_MS`).
+- 2026-12-06: Multi-provider — interface `AgentBackend` (`run`/`cancel`); Cursor + Stub; registry via `AGENT_PROVIDER` ou `project.agentProvider`; `GET /agent/backends` e `/agent/models?provider=`. Sessão: `providerSessionId` (+ `cursorAgentId` espelhado).
+- 2026-12-06: Backends CLI headless — Antigravity (`agy -p`), Claude Code (`claude -p`), Codex (`codex exec`); helper `cli-process.ts`; bins/flags via env (`AGY_BIN`, `CLAUDE_CODE_*`, `CODEX_*`).
+- 2026-12-06: Mesa escolhe executor (`session.agentProvider` + `ProviderPicker`); `GET /agent/backends` traz ready/installSteps; pedido falha cedo com guia se CLI ausente.
+- 2026-12-06: Config unificada por agente — `authMode` apiKey|cli|none; `PUT /agent/backends/:id/config` (key mascarada / binPath) em `provider-config.json`; Claude/Codex/Antigravity com ready-check de PATH+caminhos comuns.
 
 ## Riscos e etapas puladas (com confirmação do usuário)
 - STT/mic: fallback texto (T8).

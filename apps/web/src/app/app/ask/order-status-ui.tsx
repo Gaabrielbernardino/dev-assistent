@@ -1,9 +1,22 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { Order } from "@/lib/api";
+import type { AgentBackendId, Order } from "@/lib/api";
 import { AgentUsagePanel } from "./agent-usage-ui";
 import { statusLabel, statusTone } from "./ask-labels";
+
+const PROVIDER_LABEL: Record<AgentBackendId, string> = {
+  cursor: "Cursor",
+  stub: "Stub",
+  antigravity: "Antigravity",
+  "claude-code": "Claude Code",
+  codex: "Codex",
+};
+
+function providerLabel(id: AgentBackendId | null | undefined): string {
+  if (!id) return "Agente";
+  return PROVIDER_LABEL[id] ?? id;
+}
 
 const RUNNING_PHASES = [
   "Lendo o repositório e o pedido…",
@@ -36,14 +49,16 @@ function assessRunHealth(input: {
   elapsedSec: number;
   silentSec: number | null;
   hasLiveProgress: boolean;
+  providerName: string;
 }): RunHealth {
   const silent = input.silentSec ?? 0;
+  const name = input.providerName;
 
   if (input.hasLiveProgress && silent >= 75) {
     return {
       tone: elapsedTone(input.elapsedSec, "stale"),
       title: "Sem novos sinais do agente",
-      body: `Última atividade ${formatAgo(silent)}. A API interrompe sozinha ~90s sem sinal (travamento conhecido do Cursor em edit).`,
+      body: `Última atividade ${formatAgo(silent)}. A API interrompe sozinha ~90s sem sinal.`,
     };
   }
 
@@ -74,7 +89,7 @@ function assessRunHealth(input: {
   return {
     tone: "ok",
     title: "Em andamento",
-    body: "O Cursor está processando este pedido.",
+    body: `${name} está processando este pedido.`,
   };
 }
 
@@ -202,10 +217,13 @@ export function AgentRunningPanel({ order }: { order: Order }) {
       )
     : null;
 
+  const agentName = providerLabel(order.agentProvider);
+
   const health = assessRunHealth({
     elapsedSec: elapsed,
     silentSec,
     hasLiveProgress,
+    providerName: agentName,
   });
 
   const phaseText = hasLiveProgress
@@ -214,8 +232,8 @@ export function AgentRunningPanel({ order }: { order: Order }) {
 
   const continuing = Boolean(order.agentId);
   const continuity = continuing
-    ? "Continuação da mesma sessão Cursor"
-    : "Nova sessão Cursor neste pedido";
+    ? `Continuação da mesma sessão ${agentName}`
+    : `Nova sessão ${agentName} neste pedido`;
 
   const alertClass =
     health.tone === "critical"
@@ -244,7 +262,7 @@ export function AgentRunningPanel({ order }: { order: Order }) {
               <span className="relative h-2.5 w-2.5 rounded-full bg-[#0b6f66]" />
             </span>
             <h3 className="text-sm font-semibold tracking-tight text-[var(--ink)]">
-              Cursor em execução
+              {agentName} em execução
             </h3>
           </div>
           <p className="mt-2 text-sm leading-relaxed text-[var(--ink)]">

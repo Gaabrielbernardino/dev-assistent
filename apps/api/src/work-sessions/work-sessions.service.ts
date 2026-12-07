@@ -7,11 +7,29 @@ import {
 import { randomUUID } from 'node:crypto';
 import { ProjectsService } from '../projects/projects.service.js';
 import { SessionService } from '../session/session.service.js';
+import { isAgentBackendId, type AgentBackendId } from '../agent/backend.js';
+import { resolveAgentBackendId } from '../agent/backends/registry.js';
 import type {
   CreateWorkSessionDto,
   WorkSession,
 } from './work-session.types.js';
 import { WorkSessionsStore } from './work-sessions.store.js';
+
+function normalizeSession(session: WorkSession): WorkSession {
+  const providerSessionId =
+    session.providerSessionId ?? session.cursorAgentId ?? null;
+  const agentProvider =
+    typeof session.agentProvider === 'string' &&
+    isAgentBackendId(session.agentProvider)
+      ? session.agentProvider
+      : resolveAgentBackendId(null);
+  return {
+    ...session,
+    agentProvider,
+    providerSessionId,
+    cursorAgentId: providerSessionId,
+  };
+}
 
 @Injectable()
 export class WorkSessionsService {
@@ -28,6 +46,7 @@ export class WorkSessionsService {
       .filter((item) =>
         projectSlug ? item.projectSlug === projectSlug : true,
       )
+      .map(normalizeSession)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
@@ -35,7 +54,7 @@ export class WorkSessionsService {
     const sessions = await this.store.readAll();
     const found = sessions.find((item) => item.id === id);
     if (!found) throw new NotFoundException('Sessão não encontrada');
-    return found;
+    return normalizeSession(found);
   }
 
   async create(dto: CreateWorkSessionDto): Promise<WorkSession> {
@@ -56,6 +75,8 @@ export class WorkSessionsService {
       id: randomUUID(),
       projectSlug,
       title,
+      agentProvider: resolveAgentBackendId(project.agentProvider),
+      providerSessionId: null,
       cursorAgentId: null,
       createdAt: now,
       updatedAt: now,
@@ -130,16 +151,27 @@ export class WorkSessionsService {
     id: string,
     cursorAgentId: string | null,
   ): Promise<WorkSession> {
+    return this.setProviderSession(id, cursorAgentId);
+  }
+
+  async setProviderSession(
+    id: string,
+    providerSessionId: string | null,
+    agentProvider?: AgentBackendId,
+  ): Promise<WorkSession> {
     const updated = await this.store.update((items) => {
       const index = items.findIndex((item) => item.id === id);
       if (index < 0) throw new NotFoundException('Sessão não encontrada');
+      const current = normalizeSession(items[index]);
       items[index] = {
-        ...items[index],
-        cursorAgentId,
+        ...current,
+        agentProvider: agentProvider ?? current.agentProvider,
+        providerSessionId,
+        cursorAgentId: providerSessionId,
         updatedAt: new Date().toISOString(),
       };
       return items;
     });
-    return updated.find((item) => item.id === id)!;
+    return normalizeSession(updated.find((item) => item.id === id)!);
   }
 }

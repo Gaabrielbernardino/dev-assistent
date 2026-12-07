@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isAgentBackendId, type AgentBackendId } from '../agent/backend.js';
 import type { DeskSession, ModelSelection } from './session.types.js';
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -33,10 +34,17 @@ function sanitizeModelSelection(raw: unknown): ModelSelection | null {
     : { id: item.id.trim() };
 }
 
+function sanitizeAgentProvider(raw: unknown): AgentBackendId | null {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim().toLowerCase();
+  return isAgentBackendId(value) ? value : null;
+}
+
 const EMPTY: DeskSession = {
   activeProjectSlug: null,
   activeWorkSessionId: null,
   modelSelection: null,
+  agentProvider: null,
   updatedAt: null,
 };
 
@@ -49,6 +57,7 @@ export class SessionStore {
         activeProjectSlug: parsed.activeProjectSlug ?? null,
         activeWorkSessionId: parsed.activeWorkSessionId ?? null,
         modelSelection: sanitizeModelSelection(parsed.modelSelection),
+        agentProvider: sanitizeAgentProvider(parsed.agentProvider),
         updatedAt: parsed.updatedAt ?? null,
       };
     } catch (error) {

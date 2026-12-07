@@ -11,6 +11,13 @@ export type OrderStatus =
 
 export type OrderSource = 'voice' | 'text' | 'device';
 
+export type OrderAgentProvider =
+  | 'cursor'
+  | 'stub'
+  | 'antigravity'
+  | 'claude-code'
+  | 'codex';
+
 export type OrderFollowUp = {
   label: string;
   utterance: string;
@@ -66,10 +73,12 @@ export type Order = {
   agentProgress: OrderAgentProgress | null;
   /** Modelo/tokens/custo do run concluído. */
   agentUsage: OrderAgentUsage | null;
-  /** Início real da execução no Cursor (timer estável). */
+  /** Início real da execução do agente (timer estável). */
   executionStartedAt: string | null;
+  /** Provider que executou (ou está executando) este pedido. */
+  agentProvider: OrderAgentProvider | null;
   agentRunId: string | null;
-  /** Sessão Cursor (conversa) usada neste pedido. */
+  /** Sessão nativa do provider usada neste pedido. */
   agentId: string | null;
   /** Aba de trabalho (sessão paralela) deste pedido. */
   workSessionId: string | null;

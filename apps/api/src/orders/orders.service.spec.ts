@@ -67,6 +67,8 @@ function makeSession(slug: string, workSessionId: string) {
     id: workSessionId,
     projectSlug: slug,
     title: 'Sessão 1',
+    agentProvider: 'cursor' as const,
+    providerSessionId: null as string | null,
     cursorAgentId: null as string | null,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -80,6 +82,8 @@ function makeDeps() {
     slug: 'dev-assistent',
     speakableAlias: 'dev assistente',
     localPath: null,
+    agentProvider: null as 'cursor' | 'stub' | null,
+    providerSessionId: null as string | null,
     cursorAgentId: null,
     createdAt: new Date().toISOString(),
   };
@@ -101,14 +105,17 @@ function makeDeps() {
         slug === 'outro-projeto' ? outro : project,
       ),
       setCursorAgentId: vi.fn(async () => project),
+      setProviderSessionId: vi.fn(async () => project),
     },
     sessionService: {
       getActiveProjectSlug: vi.fn(async () => null),
       getModelSelection: vi.fn(async () => null),
+      getAgentProvider: vi.fn(async () => null),
       touchProject: vi.fn(async (slug: string, workSessionId?: string) => ({
         activeProjectSlug: slug,
         activeWorkSessionId: workSessionId ?? 'ws-1',
         modelSelection: null,
+        agentProvider: null,
         active: true,
         ttlMinutes: 45,
         updatedAt: new Date().toISOString(),
@@ -138,7 +145,16 @@ function makeDeps() {
       setCursorAgentId: vi.fn(async (id: string, agentId: string) => ({
         ...sessionsById[id],
         cursorAgentId: agentId,
+        providerSessionId: agentId,
       })),
+      setProviderSession: vi.fn(
+        async (id: string, agentId: string | null, provider?: string) => ({
+          ...sessionsById[id],
+          agentProvider: provider ?? sessionsById[id]?.agentProvider ?? 'cursor',
+          cursorAgentId: agentId,
+          providerSessionId: agentId,
+        }),
+      ),
     },
   };
 }

@@ -1,3 +1,5 @@
+import type { AgentBackendId } from '../agent/backend.js';
+
 export type ModelParam = { id: string; value: string };
 
 export type ModelSelection = {
@@ -11,6 +13,8 @@ export type DeskSession = {
   activeWorkSessionId: string | null;
   /** Modelo Cursor escolhido na mesa (Auto ou ID fixo). */
   modelSelection: ModelSelection | null;
+  /** Provider de execução escolhido na mesa. */
+  agentProvider: AgentBackendId | null;
   updatedAt: string | null;
 };
 

@@ -21,13 +21,17 @@ import {
   deleteWorkSession,
   getOrder,
   getSession,
+  listAgentBackends,
   listCursorModels,
   listOrders,
   listProjects,
   listWorkSessions,
   rejectOrder,
   setSessionModel,
+  setSessionProvider,
   undoOrder,
+  type AgentBackendId,
+  type AgentBackendStatus,
   type CursorModelInfo,
   type DeskSession,
   type ModelSelection,
@@ -54,6 +58,7 @@ import {
   readAskContextQuery,
 } from "./ask-context-url";
 import { ModelPicker } from "./model-picker";
+import { ProviderPicker } from "./provider-picker";
 import { AgentUsagePanel } from "./agent-usage-ui";
 import {
   AgentRunningPanel,
@@ -83,6 +88,12 @@ function AskPageContent() {
   const [modelSelection, setModelSelection] = useState<ModelSelection | null>(
     null,
   );
+  const [agentBackends, setAgentBackends] = useState<AgentBackendStatus[]>([]);
+  const [agentProvider, setAgentProvider] = useState<AgentBackendId | null>(
+    null,
+  );
+  const [defaultAgentProvider, setDefaultAgentProvider] =
+    useState<AgentBackendId>("cursor");
   const composerEndRef = useRef<HTMLDivElement | null>(null);
   const queueScrollRef = useRef<HTMLDivElement | null>(null);
   const newSessionInputRef = useRef<HTMLInputElement | null>(null);
@@ -119,6 +130,16 @@ function AskPageContent() {
     }
   }
 
+  async function refreshAgentBackends() {
+    try {
+      const payload = await listAgentBackends();
+      setAgentBackends(payload.backends);
+      setDefaultAgentProvider(payload.default);
+    } catch {
+      setAgentBackends([]);
+    }
+  }
+
   useEffect(() => {
     void refreshSession();
     void listProjects()
@@ -127,6 +148,7 @@ function AskPageContent() {
     void listCursorModels()
       .then((payload) => setCursorModels(payload.models))
       .catch(() => setCursorModels([]));
+    void refreshAgentBackends();
   }, []);
 
   useEffect(() => {
@@ -134,6 +156,16 @@ function AskPageContent() {
       setModelSelection(session.modelSelection);
     }
   }, [session?.modelSelection]);
+
+  useEffect(() => {
+    if (session?.agentProvider) {
+      setAgentProvider(session.agentProvider);
+      return;
+    }
+    if (session && session.agentProvider === null) {
+      setAgentProvider(defaultAgentProvider);
+    }
+  }, [session?.agentProvider, session, defaultAgentProvider]);
 
   useEffect(() => {
     void refreshHistory();
@@ -342,6 +374,29 @@ function AskPageContent() {
       setBusy(false);
     }
   }
+
+  async function onProviderChange(next: AgentBackendId) {
+    setAgentProvider(next);
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await setSessionProvider(next);
+      setSession(updated);
+      setAgentProvider(updated.agentProvider ?? next);
+      void refreshAgentBackends();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao salvar executor",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const effectiveProvider =
+    agentProvider ?? session?.agentProvider ?? defaultAgentProvider;
+  const showCursorModels =
+    effectiveProvider === "cursor" && cursorModels.length > 0;
 
   function startNamingSession() {
     if (!sessionsProjectSlug) {
@@ -688,7 +743,16 @@ function AskPageContent() {
                       </strong>
                     </span>
                   ) : null}
-                  {cursorModels.length > 0 ? (
+                  {agentBackends.length > 0 ? (
+                    <ProviderPicker
+                      backends={agentBackends}
+                      selectedId={effectiveProvider}
+                      disabled={busy || order?.status === "running"}
+                      onChange={(next) => void onProviderChange(next)}
+                      onRefresh={() => void refreshAgentBackends()}
+                    />
+                  ) : null}
+                  {showCursorModels ? (
                     <ModelPicker
                       models={cursorModels}
                       selection={modelSelection}
@@ -714,7 +778,16 @@ function AskPageContent() {
               ) : (
                 <>
                   <span>Nenhum projeto ativo — cite o nome no próximo pedido.</span>
-                  {cursorModels.length > 0 ? (
+                  {agentBackends.length > 0 ? (
+                    <ProviderPicker
+                      backends={agentBackends}
+                      selectedId={effectiveProvider}
+                      disabled={busy || order?.status === "running"}
+                      onChange={(next) => void onProviderChange(next)}
+                      onRefresh={() => void refreshAgentBackends()}
+                    />
+                  ) : null}
+                  {showCursorModels ? (
                     <ModelPicker
                       models={cursorModels}
                       selection={modelSelection}
@@ -736,20 +809,6 @@ function AskPageContent() {
               ) : null}
             </div>
           </div>
-          {order?.status === "running" ? (
-            <button
-              type="button"
-              onClick={() => void onStop()}
-              disabled={busy}
-              className="inline-flex shrink-0 items-center gap-2 rounded-full border border-[#b42318]/35 bg-[#b42318]/08 px-3.5 py-2 text-sm font-medium text-[#8a1c14] transition hover:bg-[#b42318]/12 disabled:opacity-45"
-            >
-              <span
-                aria-hidden
-                className="inline-block h-2.5 w-2.5 rounded-[2px] bg-[#8a1c14]"
-              />
-              Parar
-            </button>
-          ) : null}
         </div>
         {(error || speech.error) && (
           <p

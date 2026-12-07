@@ -1,0 +1,44 @@
+import {
+  isAgentBackendId,
+  type AgentBackend,
+  type AgentBackendId,
+  type AgentBackendInfo,
+} from '../backend.js';
+import { antigravityBackend } from './antigravity.backend.js';
+import { claudeCodeBackend } from './claude-code.backend.js';
+import { codexBackend } from './codex.backend.js';
+import { cursorBackend } from './cursor.backend.js';
+import { stubBackend } from './stub.backend.js';
+
+const backends: Record<AgentBackendId, AgentBackend> = {
+  cursor: cursorBackend,
+  stub: stubBackend,
+  antigravity: antigravityBackend,
+  'claude-code': claudeCodeBackend,
+  codex: codexBackend,
+};
+
+export function listAgentBackends(): AgentBackendInfo[] {
+  return Object.values(backends).map((backend) => ({
+    id: backend.id,
+    label: backend.label,
+    supportsModels: backend.supportsModels,
+  }));
+}
+
+export function resolveAgentBackendId(
+  preferred?: string | null,
+): AgentBackendId {
+  const fromArg = preferred?.trim().toLowerCase();
+  if (fromArg && isAgentBackendId(fromArg)) return fromArg;
+
+  const fromEnv = process.env.AGENT_PROVIDER?.trim().toLowerCase();
+  if (fromEnv && isAgentBackendId(fromEnv)) return fromEnv;
+
+  return 'cursor';
+}
+
+export function getAgentBackend(preferred?: string | null): AgentBackend {
+  const id = resolveAgentBackendId(preferred);
+  return backends[id];
+}

@@ -1,10 +1,18 @@
+import type { AgentBackendId } from '../agent/backend.js';
+
 export type Project = {
   id: string;
   name: string;
   slug: string;
   speakableAlias: string;
   localPath: string | null;
-  /** Sessão Cursor ativa neste projeto (Agent.resume). */
+  /** Provider preferido deste projeto (null = default global). */
+  agentProvider: AgentBackendId | null;
+  /** Sessão nativa do provider (espelho legado). */
+  providerSessionId: string | null;
+  /**
+   * @deprecated Preferir `providerSessionId`.
+   */
   cursorAgentId: string | null;
   createdAt: string;
 };
@@ -21,4 +29,5 @@ export type UpdateProjectDto = {
   speakableAlias?: string;
   slug?: string;
   localPath?: string | null;
+  agentProvider?: AgentBackendId | null;
 };

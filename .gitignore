@@ -12,6 +12,7 @@ venv/
 *.log
 .DS_Store
 data/
+apps/data/provider-config.json
 *.db
 .turbo/
 *.tsbuildinfo

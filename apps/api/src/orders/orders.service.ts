@@ -6,10 +6,9 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import {
-  cancelCursorAgent,
-  runCursorAgent,
-} from '../agent/cursor-agent.runner.js';
+import type { AgentBackendId } from '../agent/backend.js';
+import { listAgentBackendStatuses } from '../agent/backends/cli-status.js';
+import { getAgentBackend } from '../agent/backends/registry.js';
 import {
   captureUndoBaseline,
   restoreUndoBaseline,
@@ -80,6 +79,7 @@ export class OrdersService {
         agentProgress: null,
         agentUsage: null,
         executionStartedAt: null,
+        agentProvider: null,
         agentRunId: null,
         agentId: null,
         workSessionId: null,
@@ -171,6 +171,7 @@ export class OrdersService {
       agentProgress: null,
       agentUsage: null,
       executionStartedAt: null,
+      agentProvider: null,
       agentRunId: null,
       agentId: null,
       workSessionId,
@@ -266,19 +267,20 @@ export class OrdersService {
       agentProgress: null,
     });
 
+    const backend = getAgentBackend(cancelled.agentProvider);
     try {
-      await cancelCursorAgent(id);
+      await backend.cancel(id);
     } catch (error) {
       this.logger.warn(
-        `Falha ao cancelar run Cursor do pedido ${id}`,
+        `Falha ao cancelar run ${backend.id} do pedido ${id}`,
         error as Error,
       );
     }
 
-    // Sessão Cursor inchada após cancel/travamento → próximo pedido começa limpo.
+    // Sessão do provider inchada após cancel → próximo pedido começa limpo.
     if (cancelled.workSessionId) {
       try {
-        await this.workSessionsService.setCursorAgentId(
+        await this.workSessionsService.setProviderSession(
           cancelled.workSessionId,
           null,
         );
@@ -419,12 +421,37 @@ export class OrdersService {
     }
 
     const workSession = await this.workSessionsService.getById(workSessionId);
+    const deskProvider = await this.sessionService.getAgentProvider();
+    const backend = getAgentBackend(
+      project.agentProvider ?? deskProvider ?? workSession.agentProvider,
+    );
+
+    const { backends: backendStatuses } = await listAgentBackendStatuses();
+    const status = backendStatuses.find((item) => item.id === backend.id);
+    if (status && !status.ready) {
+      const steps = status.installSteps.map((step, i) => `${i + 1}. ${step}`).join('\n');
+      return this.patchOrder(orderId, {
+        status: 'failed',
+        agentProvider: backend.id,
+        message: `${backend.label} não está pronto neste ambiente.`,
+        agentSummary: [
+          status.detail || `${backend.label} indisponível.`,
+          '',
+          'Como instalar / configurar:',
+          steps,
+          '',
+          `Docs: ${status.docsUrl}`,
+          `Verificar: ${status.verifyCommand}`,
+        ].join('\n'),
+      });
+    }
+
     const resumeAgentId = await this.resolveResumeAgentId(
       workSessionId,
-      workSession.cursorAgentId,
+      workSession.providerSessionId,
     );
-    if (workSession.cursorAgentId && !resumeAgentId) {
-      await this.workSessionsService.setCursorAgentId(workSessionId, null);
+    if (workSession.providerSessionId && !resumeAgentId) {
+      await this.workSessionsService.setProviderSession(workSessionId, null);
     }
 
     const priorSummaries = resumeAgentId
@@ -437,16 +464,17 @@ export class OrdersService {
     const running = await this.patchOrder(orderId, {
       status: 'running',
       message: continuing
-        ? 'Continuando no Cursor (mesma sessão)…'
-        : 'Executando no Cursor…',
+        ? `Continuando no ${backend.label} (mesma sessão)…`
+        : `Executando no ${backend.label}…`,
+      agentProvider: backend.id,
       agentId: resumeAgentId,
       workSessionId,
       undoBaseline,
       executionStartedAt: startedAt,
       agentProgress: {
         phase: continuing
-          ? 'Retomando sessão Cursor…'
-          : 'Iniciando agente Cursor…',
+          ? `Retomando sessão ${backend.label}…`
+          : `Iniciando agente ${backend.label}…`,
         detail: null,
         toolName: null,
         lastEventAt: startedAt,
@@ -467,18 +495,19 @@ export class OrdersService {
       workSessionId,
       priorSummaries,
       modelSelection,
+      agentProvider: backend.id,
     });
 
     return running;
   }
 
   /**
-   * Resume de Agent.resume() inchava o contexto (ex.: 200k+ input tokens) e
-   * travava no meio de `edit`. Continuidade fica só via priorSummaries curtos.
+   * Resume nativo inchava o contexto e travava em edit (Cursor).
+   * Continuidade fica só via priorSummaries curtos.
    */
   private async resolveResumeAgentId(
     _workSessionId: string,
-    _cursorAgentId: string | null,
+    _providerSessionId: string | null,
   ): Promise<string | null> {
     return null;
   }
@@ -560,38 +589,51 @@ export class OrdersService {
       workSessionId: string;
       priorSummaries: string[];
       modelSelection?: { id: string; params?: { id: string; value: string }[] } | null;
+      agentProvider: AgentBackendId;
     },
   ): Promise<void> {
+    const backend = getAgentBackend(input.agentProvider);
     try {
-      const result = await runCursorAgent(orderId, {
-        ...input,
+      const result = await backend.run(orderId, {
+        utterance: input.utterance,
+        intent: input.intent,
+        projectName: input.projectName,
+        localPath: input.localPath,
+        agentId: input.agentId,
+        priorSummaries: input.priorSummaries,
+        modelSelection: input.modelSelection,
         onProgress: (progress) => this.reportProgress(orderId, progress),
       });
       if (result.cancelled || result.stalled || !result.ok) {
-        await this.workSessionsService.setCursorAgentId(
+        await this.workSessionsService.setProviderSession(
           input.workSessionId,
           null,
+          backend.id,
         );
       } else if (result.agentId) {
-        await this.workSessionsService.setCursorAgentId(
+        await this.workSessionsService.setProviderSession(
           input.workSessionId,
           result.agentId,
+          backend.id,
         );
-        // Compat: espelha no projeto a última sessão usada
-        await this.projectsService.setCursorAgentId(
+        await this.projectsService.setProviderSessionId(
           input.projectSlug,
           result.agentId,
         );
       }
-      await this.finishExecution(orderId, result);
+      await this.finishExecution(orderId, {
+        ...result,
+        agentProvider: backend.id,
+      });
     } catch (error) {
       this.logger.error(`Falha no runner do pedido ${orderId}`, error as Error);
       await this.finishExecution(orderId, {
         ok: false,
+        agentProvider: backend.id,
         summary:
           error instanceof Error
             ? error.message
-            : 'Falha inesperada ao executar no Cursor',
+            : `Falha inesperada ao executar no ${backend.label}`,
       });
     }
   }
@@ -605,7 +647,8 @@ export class OrdersService {
       summary: string;
       followUps?: { label: string; utterance: string }[];
       runId?: string;
-      agentId?: string;
+      agentId?: string | null;
+      agentProvider?: AgentBackendId | null;
       runUsage?: Order['agentUsage'];
     },
   ): Promise<void> {
@@ -650,18 +693,22 @@ export class OrdersService {
         return orders;
       }
 
+      const providerLabel = result.agentProvider
+        ? getAgentBackend(result.agentProvider).label
+        : 'agente';
       orders[index] = {
         ...current,
         status: result.ok ? 'done' : 'failed',
         message: result.ok
-          ? 'Pedido executado no Cursor.'
+          ? `Pedido executado no ${providerLabel}.`
           : result.stalled
             ? 'Agente sem resposta — interrompido automaticamente.'
-            : 'Falha ao executar no Cursor.',
+            : `Falha ao executar no ${providerLabel}.`,
         agentSummary: result.summary,
         followUps: result.ok ? followUps : [],
         agentProgress: null,
         agentUsage,
+        agentProvider: result.agentProvider ?? current.agentProvider,
         agentRunId: result.runId ?? null,
         agentId: result.ok ? (result.agentId ?? current.agentId) : null,
         updatedAt: new Date().toISOString(),
@@ -713,6 +760,7 @@ export class OrdersService {
       agentProgress: order.agentProgress ?? null,
       agentUsage: this.normalizeAgentUsage(order.agentUsage),
       executionStartedAt: order.executionStartedAt ?? null,
+      agentProvider: order.agentProvider ?? null,
       agentRunId: order.agentRunId ?? null,
       agentId: order.agentId ?? null,
       workSessionId: order.workSessionId ?? null,

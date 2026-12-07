@@ -2,12 +2,21 @@ const API_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ??
   "http://127.0.0.1:3001";
 
+export type AgentBackendId =
+  | "cursor"
+  | "stub"
+  | "antigravity"
+  | "claude-code"
+  | "codex";
+
 export type Project = {
   id: string;
   name: string;
   slug: string;
   speakableAlias: string;
   localPath: string | null;
+  agentProvider?: AgentBackendId | null;
+  providerSessionId?: string | null;
   cursorAgentId: string | null;
   createdAt: string;
 };
@@ -141,6 +150,7 @@ export type Order = {
   agentProgress?: OrderAgentProgress | null;
   agentUsage?: OrderAgentUsage | null;
   executionStartedAt?: string | null;
+  agentProvider?: AgentBackendId | null;
   agentRunId: string | null;
   agentId: string | null;
   workSessionId: string | null;
@@ -153,6 +163,8 @@ export type WorkSession = {
   id: string;
   projectSlug: string;
   title: string;
+  agentProvider?: AgentBackendId;
+  providerSessionId?: string | null;
   cursorAgentId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -263,6 +275,7 @@ export type DeskSession = {
   activeProjectSlug: string | null;
   activeWorkSessionId: string | null;
   modelSelection?: ModelSelection | null;
+  agentProvider?: AgentBackendId | null;
   activeBranch: string | null;
   updatedAt: string | null;
   expiresAt: string | null;
@@ -282,6 +295,63 @@ export function listCursorModels() {
   return request<{ models: CursorModelInfo[]; source: "live" | "fallback" }>(
     "/cursor/models",
   );
+}
+
+export type AgentBackendInfo = {
+  id: AgentBackendId;
+  label: string;
+  supportsModels: boolean;
+};
+
+export type ProviderAuthMode = "apiKey" | "cli" | "none";
+
+export type AgentBackendStatus = AgentBackendInfo & {
+  summary: string;
+  docsUrl: string;
+  installSteps: string[];
+  verifyCommand: string;
+  authMode: ProviderAuthMode;
+  ready: boolean;
+  installed: boolean;
+  resolvedBin: string | null;
+  detail: string | null;
+  requiresApiKey?: boolean;
+  apiKeyEnv?: string;
+  loginHint?: string;
+  apiKeyMasked: string | null;
+  apiKeyConfigured: boolean;
+  configuredBinPath: string | null;
+};
+
+export function listAgentBackends() {
+  return request<{ backends: AgentBackendStatus[]; default: AgentBackendId }>(
+    "/agent/backends",
+  );
+}
+
+export function updateAgentBackendConfig(
+  id: AgentBackendId,
+  body: {
+    binPath?: string | null;
+    apiKey?: string | null;
+    clearApiKey?: boolean;
+  },
+) {
+  return request<{
+    ok: true;
+    backend: AgentBackendStatus;
+    default: AgentBackendId;
+  }>(`/agent/backends/${id}/config`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+export function setSessionProvider(id: AgentBackendId | null) {
+  return request<DeskSession>("/session/provider", {
+    method: "PUT",
+    body: JSON.stringify({ id }),
+  });
 }
 
 export function setSessionModel(selection: ModelSelection) {

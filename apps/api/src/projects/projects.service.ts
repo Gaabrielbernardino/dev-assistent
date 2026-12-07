@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { isAgentBackendId } from '../agent/backend.js';
 import type {
   CreateProjectDto,
   Project,
@@ -23,10 +24,19 @@ function slugify(value: string): string {
 }
 
 function normalize(project: Project): Project {
+  const providerSessionId =
+    project.providerSessionId ?? project.cursorAgentId ?? null;
+  const rawProvider = project.agentProvider;
+  const agentProvider =
+    typeof rawProvider === 'string' && isAgentBackendId(rawProvider)
+      ? rawProvider
+      : null;
   return {
     ...project,
     localPath: project.localPath ?? null,
-    cursorAgentId: project.cursorAgentId ?? null,
+    agentProvider,
+    providerSessionId,
+    cursorAgentId: providerSessionId,
   };
 }
 
@@ -81,6 +91,8 @@ export class ProjectsService {
       slug,
       speakableAlias,
       localPath,
+      agentProvider: null,
+      providerSessionId: null,
       cursorAgentId: null,
       createdAt: new Date().toISOString(),
     };
@@ -114,12 +126,24 @@ export class ProjectsService {
       throw new ConflictException(`Já existe um projeto com slug "${nextSlug}"`);
     }
 
+    let nextProvider = current.agentProvider;
+    if (dto.agentProvider !== undefined) {
+      if (dto.agentProvider === null) {
+        nextProvider = null;
+      } else if (isAgentBackendId(dto.agentProvider)) {
+        nextProvider = dto.agentProvider;
+      } else {
+        throw new BadRequestException('agentProvider inválido');
+      }
+    }
+
     const updated: Project = {
       ...current,
       name: nextName,
       speakableAlias: nextAlias,
       slug: nextSlug,
       localPath: nextPath,
+      agentProvider: nextProvider,
     };
     projects[index] = updated;
     await this.store.writeAll(projects);
@@ -130,13 +154,21 @@ export class ProjectsService {
     slug: string,
     cursorAgentId: string | null,
   ): Promise<Project | null> {
+    return this.setProviderSessionId(slug, cursorAgentId);
+  }
+
+  async setProviderSessionId(
+    slug: string,
+    providerSessionId: string | null,
+  ): Promise<Project | null> {
     const projects = await this.store.readAll();
     const index = projects.findIndex((item) => item.slug === slug);
     if (index < 0) return null;
 
     const updated: Project = {
       ...normalize(projects[index]),
-      cursorAgentId,
+      providerSessionId,
+      cursorAgentId: providerSessionId,
     };
     projects[index] = updated;
     await this.store.writeAll(projects);

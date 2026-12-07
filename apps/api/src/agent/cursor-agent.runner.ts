@@ -113,12 +113,13 @@ export async function runCursorAgent(
   orderId: string,
   input: CursorRunInput,
 ): Promise<CursorRunResult> {
-  const apiKey = process.env.CURSOR_API_KEY?.trim();
+  const { resolveProviderApiKey } = await import('./backends/cli-status.js');
+  const apiKey = await resolveProviderApiKey('cursor');
   if (!apiKey) {
     return {
       ok: false,
       summary:
-        'CURSOR_API_KEY não configurada. Defina a chave no .env da API para executar no Cursor.',
+        'CURSOR_API_KEY não configurada. Cole a key em Agente → Cursor → Configurar (ou no .env).',
     };
   }
 

@@ -1,0 +1,336 @@
+import { access } from 'node:fs/promises';
+import { constants as fsConstants, existsSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import type { AgentBackendId } from '../backend.js';
+import { resolveBin } from './cli-process.js';
+import {
+  AGENT_INSTALL_INFO,
+  type ProviderAuthMode,
+} from './install-info.js';
+import {
+  maskApiKey,
+  providerConfigStore,
+} from './provider-config.store.js';
+import { listAgentBackends, resolveAgentBackendId } from './registry.js';
+
+const execFileAsync = promisify(execFile);
+
+export type AgentBackendStatus = {
+  id: AgentBackendId;
+  label: string;
+  summary: string;
+  docsUrl: string;
+  installSteps: string[];
+  verifyCommand: string;
+  binEnvKeys: string[];
+  defaultBin: string | null;
+  authMode: ProviderAuthMode;
+  requiresApiKey?: boolean;
+  apiKeyEnv?: string;
+  loginHint?: string;
+  supportsModels: boolean;
+  ready: boolean;
+  installed: boolean;
+  resolvedBin: string | null;
+  detail: string | null;
+  /** Key mascarada se configurada (env ou store). */
+  apiKeyMasked: string | null;
+  apiKeyConfigured: boolean;
+  /** Caminho salvo na mesa (se houver). */
+  configuredBinPath: string | null;
+};
+
+function homeDir(): string {
+  return process.env.USERPROFILE || process.env.HOME || os.homedir();
+}
+
+function localAppData(): string {
+  return (
+    process.env.LOCALAPPDATA ||
+    path.join(homeDir(), 'AppData', 'Local')
+  );
+}
+
+function roamingAppData(): string {
+  return (
+    process.env.APPDATA ||
+    path.join(homeDir(), 'AppData', 'Roaming')
+  );
+}
+
+function candidatePathsFor(id: AgentBackendId): string[] {
+  const home = homeDir();
+  const local = localAppData();
+  const roaming = roamingAppData();
+  const npm = path.join(roaming, 'npm');
+
+  if (id === 'antigravity') {
+    return [
+      path.join(local, 'agy', 'bin', 'agy.exe'),
+      path.join(local, 'agy', 'agy.exe'),
+      path.join(home, '.local', 'bin', 'agy.exe'),
+      path.join(home, '.local', 'bin', 'agy'),
+      path.join(home, '.gemini', 'antigravity-cli', 'bin', 'agy.exe'),
+      path.join(local, 'antigravity-cli', 'bin', 'agy.exe'),
+    ];
+  }
+
+  if (id === 'claude-code') {
+    return [
+      path.join(npm, 'claude.cmd'),
+      path.join(npm, 'claude.exe'),
+      path.join(npm, 'claude'),
+      path.join(local, 'Programs', 'claude', 'claude.exe'),
+      path.join(home, '.local', 'bin', 'claude.exe'),
+      path.join(home, '.local', 'bin', 'claude'),
+    ];
+  }
+
+  if (id === 'codex') {
+    return [
+      path.join(npm, 'codex.cmd'),
+      path.join(npm, 'codex.exe'),
+      path.join(npm, 'codex'),
+      path.join(local, 'Programs', 'codex', 'codex.exe'),
+      path.join(home, '.local', 'bin', 'codex.exe'),
+      path.join(home, '.local', 'bin', 'codex'),
+    ];
+  }
+
+  return [];
+}
+
+async function readWindowsUserPathDirs(): Promise<string[]> {
+  if (process.platform !== 'win32') return [];
+  try {
+    const { stdout } = await execFileAsync(
+      'reg.exe',
+      ['query', 'HKCU\\Environment', '/v', 'Path'],
+      { windowsHide: true, timeout: 4000 },
+    );
+    const match = stdout.match(/Path\s+REG_\w+\s+(.+)/i);
+    const raw = match?.[1]?.trim();
+    if (!raw) return [];
+    return raw
+      .split(';')
+      .map((part) =>
+        part
+          .trim()
+          .replace(/%([^%]+)%/g, (_, name: string) => process.env[name] ?? ''),
+      )
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function antigravityIdePath(): string | null {
+  const ide = path.join(
+    localAppData(),
+    'Programs',
+    'antigravity',
+    'Antigravity.exe',
+  );
+  return existsSync(ide) ? ide : null;
+}
+
+async function pathLooksExecutable(filePath: string): Promise<boolean> {
+  try {
+    await access(filePath, fsConstants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function augmentedPathEnv(): Promise<NodeJS.ProcessEnv> {
+  const parts = new Set<string>();
+  for (const key of ['Path', 'PATH'] as const) {
+    const value = process.env[key];
+    if (!value) continue;
+    for (const part of value.split(path.delimiter)) {
+      const trimmed = part.trim();
+      if (trimmed) parts.add(trimmed);
+    }
+  }
+  for (const dir of await readWindowsUserPathDirs()) parts.add(dir);
+  for (const extra of [
+    path.join(homeDir(), '.local', 'bin'),
+    path.join(localAppData(), 'agy', 'bin'),
+    path.join(roamingAppData(), 'npm'),
+  ]) {
+    if (existsSync(extra)) parts.add(extra);
+  }
+  const merged = [...parts].join(path.delimiter);
+  return { ...process.env, Path: merged, PATH: merged };
+}
+
+async function resolveCommandPath(bin: string): Promise<string | null> {
+  if (bin.includes('/') || bin.includes('\\') || path.isAbsolute(bin)) {
+    return (await pathLooksExecutable(bin)) ? bin : null;
+  }
+
+  const env = await augmentedPathEnv();
+  try {
+    if (process.platform === 'win32') {
+      const { stdout } = await execFileAsync('where.exe', [bin], {
+        windowsHide: true,
+        timeout: 4000,
+        env,
+      });
+      const first = stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find(Boolean);
+      return first || null;
+    }
+    const { stdout } = await execFileAsync('which', [bin], {
+      timeout: 4000,
+      env,
+    });
+    const first = stdout.trim().split(/\r?\n/)[0]?.trim();
+    return first || null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveCliBinary(
+  id: AgentBackendId,
+  preferredBins: string[],
+): Promise<string | null> {
+  for (const bin of preferredBins) {
+    if (!bin) continue;
+    const fromPath = await resolveCommandPath(bin);
+    if (fromPath) return fromPath;
+  }
+  for (const candidate of candidatePathsFor(id)) {
+    if (await pathLooksExecutable(candidate)) return candidate;
+  }
+  return null;
+}
+
+export async function resolveProviderApiKey(
+  id: AgentBackendId,
+): Promise<string | null> {
+  const info = AGENT_INSTALL_INFO[id];
+  const stored = await providerConfigStore.get(id);
+  if (stored.apiKey) return stored.apiKey;
+  if (info.apiKeyEnv) {
+    const fromEnv = process.env[info.apiKeyEnv]?.trim();
+    if (fromEnv) return fromEnv;
+  }
+  return null;
+}
+
+async function probeBackend(
+  id: AgentBackendId,
+  supportsModels: boolean,
+): Promise<AgentBackendStatus> {
+  const info = AGENT_INSTALL_INFO[id];
+  const stored = await providerConfigStore.get(id);
+  const base = {
+    ...info,
+    supportsModels,
+    apiKeyMasked: null as string | null,
+    apiKeyConfigured: false,
+    configuredBinPath: stored.binPath,
+  };
+
+  if (id === 'stub') {
+    return {
+      ...base,
+      ready: true,
+      installed: true,
+      resolvedBin: null,
+      detail: 'Sempre disponível',
+    };
+  }
+
+  if (info.authMode === 'apiKey') {
+    const key = await resolveProviderApiKey(id);
+    const ready = Boolean(key);
+    return {
+      ...base,
+      ready,
+      installed: ready,
+      resolvedBin: null,
+      apiKeyConfigured: ready,
+      apiKeyMasked: maskApiKey(key),
+      detail: ready
+        ? `API key configurada (${maskApiKey(key)})`
+        : `Configure a API key na mesa (ou ${info.apiKeyEnv} no .env)`,
+    };
+  }
+
+  const preferred = [
+    stored.binPath,
+    resolveBin(info.binEnvKeys, ''),
+    info.defaultBin,
+  ].filter((value): value is string => Boolean(value));
+
+  const resolved = await resolveCliBinary(id, preferred);
+  if (resolved) {
+    return {
+      ...base,
+      ready: true,
+      installed: true,
+      resolvedBin: resolved,
+      detail: [
+        `CLI encontrado: ${resolved}`,
+        info.loginHint,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    };
+  }
+
+  let detail = `CLI “${info.defaultBin}” não encontrado. Instale ou informe o caminho em Configurar.`;
+  if (id === 'antigravity') {
+    const ide = antigravityIdePath();
+    if (ide) {
+      detail =
+        `App Antigravity detectado, mas o CLI agy falta. Instale o CLI ou cole o caminho do agy.exe.`;
+    }
+  }
+
+  return {
+    ...base,
+    ready: false,
+    installed: false,
+    resolvedBin: info.defaultBin,
+    detail,
+  };
+}
+
+export async function listAgentBackendStatuses(): Promise<{
+  backends: AgentBackendStatus[];
+  default: AgentBackendId;
+}> {
+  const listed = listAgentBackends();
+  const backends = await Promise.all(
+    listed.map((item) => probeBackend(item.id, item.supportsModels)),
+  );
+  return {
+    backends,
+    default: resolveAgentBackendId(null),
+  };
+}
+
+/** Caminho absoluto do CLI quando disponível (para o spawn). */
+export async function resolveBackendExecutable(
+  id: AgentBackendId,
+): Promise<string | null> {
+  if (id === 'cursor' || id === 'stub') return null;
+  const info = AGENT_INSTALL_INFO[id];
+  const stored = await providerConfigStore.get(id);
+  const preferred = [
+    stored.binPath,
+    resolveBin(info.binEnvKeys, ''),
+    info.defaultBin,
+  ].filter((value): value is string => Boolean(value));
+  return resolveCliBinary(id, preferred);
+}
