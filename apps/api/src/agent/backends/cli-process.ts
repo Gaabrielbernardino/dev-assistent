@@ -1,4 +1,8 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import {
+  spawn,
+  type ChildProcessByStdio,
+} from 'node:child_process';
+import type { Readable } from 'node:stream';
 import type { AgentProgress } from '../agent-progress.js';
 import type { AgentRunInput, AgentRunResult } from '../backend.js';
 import {
@@ -27,14 +31,36 @@ export type CliBackendConfig = {
   extractSummary?: (stdout: string, stderr: string) => string | null;
 };
 
+type CliChild = ChildProcessByStdio<null, Readable, Readable>;
+
 type ActiveCli = {
-  child: ChildProcessWithoutNullStreams;
+  child: CliChild;
   cancelled: boolean;
   stalled: boolean;
+  /** Última saída real do processo (não heartbeat de UI). */
   lastActivityAt: number;
 };
 
 const active = new Map<string, ActiveCli>();
+const HEARTBEAT_EVERY_MS = 8_000;
+
+/** Evita hang clássico de git/editor/credencial em spawn sem TTY. */
+function headlessCliEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const gitEditor =
+    process.platform === 'win32' ? 'cmd.exe /c exit 0' : 'true';
+  return {
+    ...process.env,
+    CI: process.env.CI || '1',
+    NO_COLOR: '1',
+    TERM: process.env.TERM || 'dumb',
+    GIT_EDITOR: process.env.GIT_EDITOR || gitEditor,
+    GIT_TERMINAL_PROMPT: '0',
+    GCM_INTERACTIVE: process.env.GCM_INTERACTIVE || 'never',
+    EDITOR: process.env.EDITOR || gitEditor,
+    VISUAL: process.env.VISUAL || gitEditor,
+    ...extra,
+  };
+}
 
 export function buildAgentPrompt(input: AgentRunInput): string {
   const intentHint = input.intent
@@ -54,6 +80,8 @@ export function buildAgentPrompt(input: AgentRunInput): string {
     `Você é o agente de execução do Dev Assistant no projeto "${input.projectName}".`,
     intentHint,
     'Execute o pedido do usuário neste repositório local.',
+    'Ambiente headless: não abra editor interativo; em git commit use sempre -m "mensagem".',
+    'Nunca apague, limpe nem altere a pasta apps/data/ (projetos, sessão, pedidos).',
     'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',
     ...prior,
     '',
@@ -77,15 +105,17 @@ export async function runCliBackend(
     eventCount: 1,
   });
 
-  let child: ChildProcessWithoutNullStreams;
+  let child: CliChild;
   try {
     // Nunca shell:true — no Windows o cmd.exe reparseia o prompt
     // multilinha (ex.: "é" vira argumento solto) e os CLIs falham.
+    // stdin ignore: alguns CLIs esperam EOF em stdin mesmo com -p.
     child = spawn(cmd.command, cmd.args, {
       cwd: input.localPath,
-      env: { ...process.env, ...(cmd.env ?? {}) },
+      env: headlessCliEnv(cmd.env),
       shell: false,
       windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (error) {
     const message =
@@ -106,21 +136,55 @@ export async function runCliBackend(
 
   let latestProgress: AgentProgress | null = null;
   let eventCount = 1;
+  let sawOutput = false;
   const stdoutChunks: string[] = [];
   const stderrChunks: string[] = [];
+  const startedAt = Date.now();
   const stallAbortMs = resolveStallAbortMs(
     process.env.AGENT_CLI_STALL_ABORT_MS ?? process.env.CURSOR_STALL_ABORT_MS,
   );
 
-  const pushProgress = async (progress: AgentProgress) => {
+  const pushProgress = async (
+    progress: AgentProgress,
+    options?: { touchActivity?: boolean },
+  ) => {
     latestProgress = progress;
-    handle.lastActivityAt = Date.now();
+    if (options?.touchActivity !== false) {
+      handle.lastActivityAt = Date.now();
+    }
     try {
       await input.onProgress?.(progress);
     } catch {
       // best-effort
     }
   };
+
+  eventCount += 1;
+  await pushProgress({
+    phase: `${config.label} em execução…`,
+    detail: child.pid
+      ? `pid ${child.pid} · aguardando primeira saída`
+      : 'aguardando primeira saída',
+    toolName: config.id,
+    lastEventAt: new Date().toISOString(),
+    eventCount,
+  });
+
+  const heartbeatTimer = setInterval(() => {
+    if (handle.cancelled || handle.stalled || sawOutput) return;
+    const waited = Math.round((Date.now() - startedAt) / 1000);
+    eventCount += 1;
+    void pushProgress(
+      {
+        phase: `${config.label} em execução…`,
+        detail: `ainda sem saída · ${waited}s (modelo / indexação)`,
+        toolName: config.id,
+        lastEventAt: new Date().toISOString(),
+        eventCount,
+      },
+      { touchActivity: false },
+    );
+  }, HEARTBEAT_EVERY_MS);
 
   const stallTimer = setInterval(() => {
     if (handle.cancelled || handle.stalled) return;
@@ -147,6 +211,7 @@ export async function runCliBackend(
   const onLine = async (stream: 'stdout' | 'stderr', line: string) => {
     const trimmed = line.trim();
     if (!trimmed) return;
+    sawOutput = true;
     eventCount += 1;
 
     if (config.mapProgressLine) {
@@ -157,18 +222,16 @@ export async function runCliBackend(
       }
     }
 
-    if (stream === 'stderr' || trimmed.length < 240) {
-      await pushProgress({
-        phase:
-          stream === 'stderr'
-            ? `${config.label}: ${trimmed.slice(0, 160)}`
-            : `${config.label} em execução…`,
-        detail: trimmed.slice(0, 400),
-        toolName: config.id,
-        lastEventAt: new Date().toISOString(),
-        eventCount,
-      });
-    }
+    await pushProgress({
+      phase:
+        stream === 'stderr'
+          ? `${config.label}: ${trimmed.slice(0, 160)}`
+          : `${config.label} em execução…`,
+      detail: trimmed.slice(0, 400),
+      toolName: config.id,
+      lastEventAt: new Date().toISOString(),
+      eventCount,
+    });
   };
 
   const attachReader = (
@@ -179,12 +242,25 @@ export async function runCliBackend(
     let buffer = '';
     readable.setEncoding('utf8');
     readable.on('data', (chunk: string) => {
+      sawOutput = true;
+      handle.lastActivityAt = Date.now();
       sink.push(chunk);
       buffer += chunk;
       const parts = buffer.split(/\r?\n/);
       buffer = parts.pop() ?? '';
       for (const line of parts) {
         void onLine(stream, line);
+      }
+      // Sem newline ainda: mostra que há bytes chegando (evita “travado na init”).
+      if (buffer.trim() && parts.length === 0) {
+        eventCount += 1;
+        void pushProgress({
+          phase: `${config.label} em execução…`,
+          detail: buffer.trim().slice(0, 400),
+          toolName: config.id,
+          lastEventAt: new Date().toISOString(),
+          eventCount,
+        });
       }
     });
     readable.on('end', () => {
@@ -210,6 +286,7 @@ export async function runCliBackend(
   });
 
   clearInterval(stallTimer);
+  clearInterval(heartbeatTimer);
   active.delete(orderId);
 
   if (handle.cancelled) {
@@ -227,8 +304,8 @@ export async function runCliBackend(
       stalled: true,
       summary:
         `${config.label} sem sinais por ${seconds}s — execução interrompida. ` +
-        `Em headless isso costuma ser espera de permissão interativa ou modo indisponível. ` +
-        `Confira --mode (ex.: accept-edits) e skip de permissões.`,
+        `Em headless isso costuma ser espera de permissão, editor git ou rede. ` +
+        `Confira --mode (accept-edits), skip de permissões e se o CLI responde no terminal.`,
     };
   }
 

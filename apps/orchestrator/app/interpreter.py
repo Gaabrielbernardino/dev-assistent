@@ -241,14 +241,41 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
         )
 
     # Sticky: projeto ativo da sessão (ou único cadastrado) quando o pedido não nomeia outro.
+    active = (request.activeProjectSlug or "").strip()
     if project is None:
-        active = (request.activeProjectSlug or "").strip()
         if active:
             sticky = next((p for p in request.projects if p.slug == active), None)
             if sticky is not None:
                 project = sticky
                 project_confidence = 0.88
                 candidates = []
+            elif not request.projects:
+                # Sessão aponta para um slug, mas o catálogo sumiu (ex.: apps/data apagado).
+                return InterpretResponse(
+                    intent=intent if intent != "unknown" else "unknown",
+                    confidence=min(intent_confidence, 0.4),
+                    highImpact=high_impact,
+                    status="needs_confirmation",
+                    confirmationPrompt=(
+                        f"A sessão aponta para “{active}”, mas não há projetos cadastrados. "
+                        "Recadastre o projeto em Projetos (com caminho local) e confirme de novo."
+                    ),
+                    message=f"Catálogo de projetos vazio (ativo era {active})",
+                    source=source,
+                )
+            else:
+                return InterpretResponse(
+                    intent=intent if intent != "unknown" else "unknown",
+                    confidence=min(intent_confidence, 0.4),
+                    highImpact=high_impact,
+                    status="needs_confirmation",
+                    confirmationPrompt=(
+                        f"O projeto ativo “{active}” não está mais no cadastro. "
+                        "Escolha outro na confirmação ou recadastre-o em Projetos."
+                    ),
+                    message=f"Projeto ativo ausente do catálogo: {active}",
+                    source=source,
+                )
         elif len(request.projects) == 1:
             project = request.projects[0]
             project_confidence = 0.8

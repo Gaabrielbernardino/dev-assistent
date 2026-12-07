@@ -13,6 +13,9 @@ export default function ProjectsPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [name, setName] = useState("dev-assistent");
   const [speakableAlias, setSpeakableAlias] = useState("dev assistente");
+  const [localPath, setLocalPath] = useState(
+    "C:\\Users\\gabri\\OneDrive\\Desktop\\dev-assistent",
+  );
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -38,9 +41,14 @@ export default function ProjectsPage() {
     setSaving(true);
     setError(null);
     try {
-      await createProject({ name, speakableAlias });
+      await createProject({
+        name,
+        speakableAlias,
+        localPath: localPath.trim() || undefined,
+      });
       setName("");
       setSpeakableAlias("");
+      setLocalPath("");
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao salvar");
@@ -101,6 +109,15 @@ export default function ProjectsPage() {
             placeholder="dev assistente"
           />
         </label>
+        <label className="flex flex-col gap-1 text-sm">
+          Caminho local (obrigatório para o agente executar)
+          <input
+            value={localPath}
+            onChange={(e) => setLocalPath(e.target.value)}
+            className="rounded border border-slate-600 bg-slate-950 px-3 py-2 font-mono text-xs"
+            placeholder="C:\Users\...\meu-projeto"
+          />
+        </label>
         <button
           type="submit"
           disabled={saving}
@@ -133,6 +150,9 @@ export default function ProjectsPage() {
                   <p className="font-medium">{project.name}</p>
                   <p className="text-sm text-slate-400">
                     slug: {project.slug} · fala: “{project.speakableAlias}”
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] text-slate-500">
+                    {project.localPath || "sem caminho local"}
                   </p>
                 </div>
                 <button

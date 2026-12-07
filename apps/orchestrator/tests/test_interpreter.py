@@ -94,6 +94,23 @@ def test_sticky_active_project_without_naming():
     assert result.highImpact is False
 
 
+def test_sticky_active_with_empty_catalog_asks_to_recadastrar():
+    result = interpret(
+        InterpretRequest(
+            utterance="Commita as ultimas alterações",
+            projects=[],
+            activeProjectSlug="dev-assistent",
+            source="text",
+        )
+    )
+    assert result.projectSlug is None
+    assert result.status == "needs_confirmation"
+    assert result.intent == "commit"
+    assert "catálogo" in (result.message or "").lower() or "cadastr" in (
+        result.confirmationPrompt or ""
+    ).lower()
+
+
 def test_single_project_used_when_unnamed():
     result = interpret(
         InterpretRequest(
