@@ -532,16 +532,57 @@ function AskPageContent() {
     speech.status === "error";
 
   const stageHint = useMemo(() => {
-    if (busy) return "Processando o pedido…";
-    if (listening) return "Ouvindo — diga o próximo pedido.";
-    if (showFallbackHint) return "Mic indisponível — use o campo abaixo.";
-    if (order?.status === "needs_confirmation") {
-      return "Há uma confirmação aberta na mesa.";
+    if (busy) {
+      return "Agente ocupado — processando seu pedido…";
+    }
+    if (listening) {
+      return "Agente pronto — ouvindo o próximo pedido.";
     }
     if (order?.status === "running") {
-      return "Pedido em execução no Cursor.";
+      const phase = order.agentProgress?.phase?.trim();
+      const detail = order.agentProgress?.detail?.trim();
+      if (phase && detail && detail !== phase) {
+        return `${phase} · ${detail}`;
+      }
+      if (phase) return phase;
+      if (detail) return detail;
+      return "Agente em execução no Cursor…";
     }
-    return "Histórico por data. Novo pedido fica no fim da lista.";
+    if (order?.status === "needs_confirmation") {
+      return (
+        order.confirmationPrompt?.trim() ||
+        "Agente aguardando sua confirmação para seguir."
+      );
+    }
+    if (order?.status === "failed" || order?.status === "error") {
+      return (
+        order.agentSummary?.trim() ||
+        order.message?.trim() ||
+        "Agente falhou — tente de novo ou ajuste o pedido."
+      );
+    }
+    if (order?.status === "cancelled") {
+      return (
+        order.agentSummary?.trim() ||
+        "Agente parado — pronto para um novo pedido."
+      );
+    }
+    if (order?.status === "rejected") {
+      return "Pedido recusado — agente pronto para outro pedido.";
+    }
+    if (order?.status === "undone") {
+      return "Alterações desfeitas — agente pronto.";
+    }
+    if (order?.status === "done") {
+      return "Agente pronto — pedido concluído.";
+    }
+    if (showFallbackHint) {
+      return "Agente pronto — mic indisponível; use o campo de texto.";
+    }
+    if (!order) {
+      return "Agente pronto — crie um pedido no histórico.";
+    }
+    return "Agente pronto.";
   }, [busy, listening, showFallbackHint, order]);
 
   const filteredQueue = useMemo(() => {
@@ -625,7 +666,7 @@ function AskPageContent() {
           </div>
           <div className="min-w-0 flex-1">
             <p
-              className="text-sm font-medium leading-snug text-[var(--ink)]"
+              className="min-w-0 break-words text-sm font-medium leading-snug text-[var(--ink)]"
               aria-live="polite"
             >
               {stageHint}
@@ -824,7 +865,7 @@ function AskPageContent() {
         ) : null}
       </section>
 
-      <div className="mx-auto grid min-h-0 w-full flex-1 grid-cols-1 grid-rows-[minmax(0,0.95fr)_minmax(0,1.1fr)] lg:grid-cols-[minmax(300px,36%)_minmax(0,1fr)] lg:grid-rows-1">
+      <div className="mx-auto grid min-h-0 w-full flex-1 grid-cols-1 grid-rows-[minmax(0,0.95fr)_minmax(0,1.1fr)] lg:grid-cols-[minmax(240px,28%)_minmax(0,1fr)] lg:grid-rows-1">
         <aside
           aria-label="Histórico"
           className="flex min-h-0 flex-col border-b border-[var(--line)] bg-[#ecebe6]/70 lg:border-b-0 lg:border-r"
@@ -984,7 +1025,7 @@ function AskPageContent() {
             </div>
           ) : (
             <>
-              <div className="shrink-0 border-b border-[var(--line)] px-4 py-3 sm:px-6">
+              <div className="shrink-0 border-b border-[var(--line)] px-3 py-2.5 sm:px-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="font-[family-name:var(--font-mono)] text-[11px] uppercase tracking-[0.06em] text-[#111]/45">
@@ -1053,12 +1094,12 @@ function AskPageContent() {
                 </div>
               </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
-                <div className="mx-auto flex max-w-3xl flex-col gap-4">
+              <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-4 sm:py-3">
+                <div className="flex w-full max-w-none flex-col gap-3">
                   {order.message &&
                   order.status !== "rejected" &&
                   order.status !== "running" ? (
-                    <p className="rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 text-sm leading-relaxed text-[var(--muted)]">
+                    <p className="rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 text-sm leading-relaxed text-[var(--muted)]">
                       {order.message}
                     </p>
                   ) : null}
@@ -1066,7 +1107,7 @@ function AskPageContent() {
                   <OrderOutcomeHint order={order} />
 
                   {order.status === "needs_confirmation" ? (
-                    <div className="space-y-4 rounded-2xl border border-[#111]/14 bg-[var(--paper)] p-4 sm:p-5">
+                    <div className="space-y-3 rounded-2xl border border-[#111]/14 bg-[var(--paper)] p-3 sm:p-4">
                       <p className="text-sm font-medium text-[var(--ink)]">
                         Decisão necessária
                       </p>
@@ -1121,7 +1162,7 @@ function AskPageContent() {
                     </div>
                   ) : null}
 
-                  <dl className="grid gap-3 rounded-2xl border border-[var(--line)] bg-white/80 p-4 text-sm sm:grid-cols-2">
+                  <dl className="grid gap-2.5 rounded-2xl border border-[var(--line)] bg-white/80 p-3 text-sm sm:grid-cols-2 sm:p-3.5">
                     <div>
                       <dt className="text-xs text-[var(--muted)]">Projeto</dt>
                       <dd className="mt-0.5 font-medium">
@@ -1151,8 +1192,8 @@ function AskPageContent() {
                   </dl>
 
                   {order.agentSummary ? (
-                    <article className="rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4 sm:p-5">
-                      <header className="mb-3 flex items-center justify-between gap-3">
+                    <article className="rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-3 sm:p-3.5">
+                      <header className="mb-2.5 flex items-center justify-between gap-3">
                         <h3 className="text-sm font-semibold tracking-tight">
                           Resultado do agente
                         </h3>
@@ -1163,7 +1204,7 @@ function AskPageContent() {
                         ) : null}
                       </header>
                       {order.agentUsage ? (
-                        <div className="mb-3">
+                        <div className="mb-2.5">
                           <AgentUsagePanel usage={order.agentUsage} />
                         </div>
                       ) : null}
