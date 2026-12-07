@@ -9,6 +9,14 @@ import {
   listGitBranches,
   type GitBranchList,
 } from '../agent/git-branches.js';
+import {
+  GIT_ACTIONS,
+  parseGitInput,
+  runGitAction,
+  runGitArgv,
+  type GitActionId,
+  type GitRunResult,
+} from '../agent/git-runner.js';
 import { isAgentBackendId, type AgentBackendId } from '../agent/backend.js';
 import { getCurrentBranch } from '../agent/git-undo.js';
 import { ProjectsService } from '../projects/projects.service.js';
@@ -140,6 +148,41 @@ export class SessionService {
       throw new BadRequestException(result.summary);
     }
     return this.getView();
+  }
+
+  async runGit(body: {
+    action?: string;
+    input?: string;
+    argv?: string[];
+  }): Promise<GitRunResult> {
+    const cwd = await this.requireActiveProjectPath();
+
+    if (body.action?.trim()) {
+      const action = body.action.trim();
+      if (!(GIT_ACTIONS as readonly string[]).includes(action)) {
+        throw new BadRequestException(
+          `action inválida. Use: ${GIT_ACTIONS.join(', ')}`,
+        );
+      }
+      return runGitAction(cwd, action as GitActionId);
+    }
+
+    if (typeof body.input === 'string') {
+      const parsed = parseGitInput(body.input);
+      if (!parsed.ok) {
+        throw new BadRequestException(parsed.error);
+      }
+      return runGitArgv(cwd, parsed.argv);
+    }
+
+    if (Array.isArray(body.argv)) {
+      const argv = body.argv.map((item) => String(item));
+      return runGitArgv(cwd, argv);
+    }
+
+    throw new BadRequestException(
+      'Informe action, input ou argv para executar git.',
+    );
   }
 
   private async requireActiveProjectPath(): Promise<string> {

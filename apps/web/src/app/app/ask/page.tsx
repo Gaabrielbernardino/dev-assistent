@@ -67,6 +67,7 @@ import { ProjectPicker } from "./project-picker";
 import { ProviderPicker } from "./provider-picker";
 import { AccountUsageMenu } from "./account-usage-panel";
 import { AgentUsagePanel } from "./agent-usage-ui";
+import { GitTerminalPanel } from "./git-terminal-panel";
 import {
   AgentRunningPanel,
   OrderOutcomeHint,
@@ -118,8 +119,12 @@ function AskPageContent() {
   );
   const [defaultAgentProvider, setDefaultAgentProvider] =
     useState<AgentBackendId>("cursor");
+  const [summaryCopied, setSummaryCopied] = useState(false);
   const queueScrollRef = useRef<HTMLDivElement | null>(null);
   const newSessionInputRef = useRef<HTMLInputElement | null>(null);
+  const summaryCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
 
   async function refreshHistory() {
     const scope = orderContextFromAsk(searchParams, session);
@@ -866,6 +871,40 @@ function AskPageContent() {
     }
   }
 
+  async function copyAgentSummary() {
+    const text = order?.agentSummary?.trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setSummaryCopied(true);
+      if (summaryCopyTimerRef.current) {
+        clearTimeout(summaryCopyTimerRef.current);
+      }
+      summaryCopyTimerRef.current = setTimeout(() => {
+        setSummaryCopied(false);
+        summaryCopyTimerRef.current = null;
+      }, 1800);
+    } catch {
+      setError("Não foi possível copiar a resposta");
+    }
+  }
+
+  useEffect(() => {
+    setSummaryCopied(false);
+    if (summaryCopyTimerRef.current) {
+      clearTimeout(summaryCopyTimerRef.current);
+      summaryCopyTimerRef.current = null;
+    }
+  }, [order?.id, order?.agentSummary]);
+
+  useEffect(() => {
+    return () => {
+      if (summaryCopyTimerRef.current) {
+        clearTimeout(summaryCopyTimerRef.current);
+      }
+    };
+  }, []);
+
   const canUndo =
     Boolean(order?.undoBaseline) &&
     order?.status === "done" &&
@@ -1046,6 +1085,23 @@ function AskPageContent() {
                     />
                   ) : null}
                   <AccountUsageMenu />
+                  <GitTerminalPanel
+                    enabled={Boolean(
+                      session?.active &&
+                        session.activeProjectSlug &&
+                        projects.find(
+                          (project) =>
+                            project.slug === session.activeProjectSlug,
+                        )?.localPath,
+                    )}
+                    disabled={busy || order?.status === "running"}
+                    projectLabel={
+                      projects.find(
+                        (project) =>
+                          project.slug === session?.activeProjectSlug,
+                      )?.name ?? session?.activeProjectSlug
+                    }
+                  />
                   {session?.active && session.activeProjectSlug ? (
                     <button
                       type="button"
@@ -1573,11 +1629,30 @@ function AskPageContent() {
                         <h3 className="text-sm font-semibold tracking-tight">
                           Resultado do agente
                         </h3>
-                        {order.agentRunId ? (
-                          <span className="font-[family-name:var(--font-mono)] text-[10px] text-[#111]/45">
-                            run {order.agentRunId.slice(0, 8)}
-                          </span>
-                        ) : null}
+                        <div className="flex items-center gap-2">
+                          {order.agentRunId ? (
+                            <span className="font-[family-name:var(--font-mono)] text-[10px] text-[#111]/45">
+                              run {order.agentRunId.slice(0, 8)}
+                            </span>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => void copyAgentSummary()}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-white/70 text-[var(--ink)] transition hover:border-[#111]/35 hover:bg-white"
+                            title={
+                              summaryCopied
+                                ? "Copiado"
+                                : "Copiar resposta do agente"
+                            }
+                            aria-label={
+                              summaryCopied
+                                ? "Resposta copiada"
+                                : "Copiar resposta do agente"
+                            }
+                          >
+                            {summaryCopied ? <CheckIcon /> : <CopyIcon />}
+                          </button>
+                        </div>
                       </header>
                       {order.agentUsage ? (
                         <div className="mb-2.5">
@@ -1652,6 +1727,37 @@ function AskPageContent() {
 
 function AskPageLoading() {
   return <AskDeskSkeleton />;
+}
+
+function CopyIcon() {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 16 16"
+      className="h-3.5 w-3.5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+    >
+      <rect x="5.5" y="5.5" width="7" height="7" rx="1.2" />
+      <path d="M10.5 5.5V4.2A1.2 1.2 0 0 0 9.3 3H4.2A1.2 1.2 0 0 0 3 4.2v5.1A1.2 1.2 0 0 0 4.2 10.5H5.5" />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 16 16"
+      className="h-3.5 w-3.5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+    >
+      <path d="M3.5 8.2 6.4 11l6.1-6.5" />
+    </svg>
+  );
 }
 
 export default function AskPage() {

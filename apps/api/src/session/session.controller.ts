@@ -4,10 +4,12 @@ import {
   Controller,
   Delete,
   Get,
+  Post,
   Put,
   Query,
 } from '@nestjs/common';
 import type { GitBranchList } from '../agent/git-branches.js';
+import type { GitRunResult } from '../agent/git-runner.js';
 import { isAgentBackendId } from '../agent/backend.js';
 import { resolveModelSelection } from '../agent/cursor-models.js';
 import {
@@ -43,6 +45,14 @@ export class SessionController {
     @Body() body: { name?: string } = {},
   ): Promise<DeskSessionView> {
     return this.sessionService.checkoutBranch(String(body?.name ?? ''));
+  }
+
+  @Post('git')
+  runGit(
+    @Body()
+    body: { action?: string; input?: string; argv?: string[] } = {},
+  ): Promise<GitRunResult> {
+    return this.sessionService.runGit(body);
   }
 
   @Put('model')

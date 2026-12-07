@@ -335,6 +335,37 @@ export function setSessionBranch(name: string) {
   });
 }
 
+export type GitActionId =
+  | "status"
+  | "diff"
+  | "log"
+  | "fetch"
+  | "pull"
+  | "add"
+  | "push"
+  | "stash-list"
+  | "stash-push"
+  | "stash-pop";
+
+export type GitRunResult = {
+  ok: boolean;
+  command: string;
+  code: number;
+  stdout: string;
+  stderr: string;
+};
+
+export function runSessionGit(body: {
+  action?: GitActionId;
+  input?: string;
+  argv?: string[];
+}) {
+  return request<GitRunResult>("/session/git", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
 export function listCursorModels() {
   return request<{ models: CursorModelInfo[]; source: "live" | "fallback" }>(
     "/cursor/models",
