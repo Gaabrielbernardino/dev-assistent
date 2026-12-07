@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { CursorModelInfo, ModelSelection } from "@/lib/api";
+import { modelBrandIconSrc } from "./agent-icons";
 
 function optimizeLabel(value: string): string {
   if (value === "cost") return "Custo";
@@ -170,7 +171,18 @@ export function ModelPicker({
             : "border-[#111]/18 bg-white/80 hover:border-[#111]/40"
         }`}
       >
-        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[#0b6f66]" />
+        {modelBrandIconSrc(selection?.id || models[0]?.id) ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={modelBrandIconSrc(selection?.id || models[0]?.id)!}
+            alt=""
+            width={14}
+            height={14}
+            className="h-3.5 w-3.5 shrink-0 object-contain"
+          />
+        ) : (
+          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[#0b6f66]" />
+        )}
         Modelo: {summary}
       </button>
 
@@ -204,8 +216,18 @@ export function ModelPicker({
                         : "text-[var(--ink)] hover:bg-[#0b6f66]/08 hover:ring-1 hover:ring-[#0b6f66]/18"
                     }`}
                   >
-                    <span className="font-medium transition group-hover:translate-x-0.5">
-                      {modelDisplayName(model)}
+                    <span className="flex min-w-0 items-center gap-2 font-medium transition group-hover:translate-x-0.5">
+                      {modelBrandIconSrc(model.id) ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={modelBrandIconSrc(model.id)!}
+                          alt=""
+                          width={16}
+                          height={16}
+                          className="h-4 w-4 shrink-0 object-contain"
+                        />
+                      ) : null}
+                      <span className="truncate">{modelDisplayName(model)}</span>
                     </span>
                     {model.parameters?.length ? (
                       <span

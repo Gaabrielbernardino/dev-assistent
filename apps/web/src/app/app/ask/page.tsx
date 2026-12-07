@@ -57,6 +57,7 @@ import {
   orderContextFromAsk,
   readAskContextQuery,
 } from "./ask-context-url";
+import { modelBrandIconSrc, providerIconSrc } from "./agent-icons";
 import { formatModelSelectionLabel, ModelPicker } from "./model-picker";
 import { ProviderPicker } from "./provider-picker";
 import { AgentUsagePanel } from "./agent-usage-ui";
@@ -1148,13 +1149,47 @@ function AskPageContent() {
                       <span>{order.projectSlug ?? "sem projeto"}</span>
                       <span>·</span>
                       <span>{intentLabel(order.intent)}</span>
+                      {effectiveProvider ? (
+                        <>
+                          <span>·</span>
+                          <span className="inline-flex items-center gap-1 font-medium text-[var(--ink)]">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={providerIconSrc(effectiveProvider)}
+                              alt=""
+                              width={12}
+                              height={12}
+                              className="h-3 w-3 object-contain"
+                            />
+                            {effectiveProvider === "claude-code"
+                              ? "Claude Code"
+                              : effectiveProvider === "antigravity"
+                                ? "Antigravity"
+                                : effectiveProvider === "codex"
+                                  ? "Codex"
+                                  : effectiveProvider === "stub"
+                                    ? "Stub"
+                                    : "Cursor"}
+                          </span>
+                        </>
+                      ) : null}
                       {modelFocusLabel ? (
                         <>
                           <span>·</span>
                           <span
-                            className="font-medium text-[var(--ink)]"
+                            className="inline-flex items-center gap-1 font-medium text-[var(--ink)]"
                             title="Modelo e nível (effort) do agente ativo"
                           >
+                            {modelBrandIconSrc(modelSelection?.id) ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={modelBrandIconSrc(modelSelection?.id)!}
+                                alt=""
+                                width={12}
+                                height={12}
+                                className="h-3 w-3 object-contain"
+                              />
+                            ) : null}
                             {modelFocusLabel}
                           </span>
                         </>

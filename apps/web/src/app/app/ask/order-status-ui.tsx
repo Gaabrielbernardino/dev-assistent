@@ -58,7 +58,7 @@ function assessRunHealth(input: {
     return {
       tone: elapsedTone(input.elapsedSec, "stale"),
       title: "Sem novos sinais do agente",
-      body: `Última atividade ${formatAgo(silent)}. A API interrompe sozinha ~90s sem sinal.`,
+      body: `Última atividade ${formatAgo(silent)}. Pedidos longos ou saída só no fim (JSON) são normais — use Parar se quiser interromper.`,
     };
   }
 

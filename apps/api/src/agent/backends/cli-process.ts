@@ -10,11 +10,6 @@ import {
   FOLLOWUPS_PROMPT_HINT,
 } from '../follow-ups.js';
 import type { RunTokenUsage } from '../run-usage.js';
-import {
-  resolveStallAbortMs,
-  shouldAbortForStall,
-  STALL_CHECK_EVERY_MS,
-} from '../stall-watchdog.js';
 
 export type CliCommand = {
   command: string;
@@ -43,9 +38,6 @@ type CliChild = ChildProcessByStdio<null, Readable, Readable>;
 type ActiveCli = {
   child: CliChild;
   cancelled: boolean;
-  stalled: boolean;
-  /** Última saída real do processo (não heartbeat de UI). */
-  lastActivityAt: number;
 };
 
 const active = new Map<string, ActiveCli>();
@@ -137,8 +129,6 @@ export async function runCliBackend(
   const handle: ActiveCli = {
     child,
     cancelled: false,
-    stalled: false,
-    lastActivityAt: Date.now(),
   };
   active.set(orderId, handle);
 
@@ -148,18 +138,9 @@ export async function runCliBackend(
   const stdoutChunks: string[] = [];
   const stderrChunks: string[] = [];
   const startedAt = Date.now();
-  const stallAbortMs = resolveStallAbortMs(
-    process.env.AGENT_CLI_STALL_ABORT_MS ?? process.env.CURSOR_STALL_ABORT_MS,
-  );
 
-  const pushProgress = async (
-    progress: AgentProgress,
-    options?: { touchActivity?: boolean },
-  ) => {
+  const pushProgress = async (progress: AgentProgress) => {
     latestProgress = progress;
-    if (options?.touchActivity !== false) {
-      handle.lastActivityAt = Date.now();
-    }
     try {
       await input.onProgress?.(progress);
     } catch {
@@ -178,43 +159,19 @@ export async function runCliBackend(
     eventCount,
   });
 
+  // Só UI: CLIs em json (agy) podem ficar mudos até o fim — não abortar por silêncio.
   const heartbeatTimer = setInterval(() => {
-    if (handle.cancelled || handle.stalled || sawOutput) return;
+    if (handle.cancelled || sawOutput) return;
     const waited = Math.round((Date.now() - startedAt) / 1000);
     eventCount += 1;
-    void pushProgress(
-      {
-        phase: `${config.label} em execução…`,
-        detail: `ainda sem saída · ${waited}s (modelo / indexação)`,
-        toolName: config.id,
-        lastEventAt: new Date().toISOString(),
-        eventCount,
-      },
-      { touchActivity: false },
-    );
-  }, HEARTBEAT_EVERY_MS);
-
-  const stallTimer = setInterval(() => {
-    if (handle.cancelled || handle.stalled) return;
-    if (
-      !shouldAbortForStall(handle.lastActivityAt, Date.now(), stallAbortMs)
-    ) {
-      return;
-    }
-    handle.stalled = true;
     void pushProgress({
-      phase: 'Sem sinais — interrompendo automaticamente…',
-      detail: `${config.label} sem saída por ~${Math.round(stallAbortMs / 1000)}s`,
+      phase: `${config.label} em execução…`,
+      detail: `ainda sem saída · ${waited}s (modelo / indexação)`,
       toolName: config.id,
       lastEventAt: new Date().toISOString(),
-      eventCount: eventCount + 1,
+      eventCount,
     });
-    try {
-      child.kill('SIGTERM');
-    } catch {
-      // ignore
-    }
-  }, STALL_CHECK_EVERY_MS);
+  }, HEARTBEAT_EVERY_MS);
 
   const onLine = async (stream: 'stdout' | 'stderr', line: string) => {
     const trimmed = line.trim();
@@ -230,12 +187,18 @@ export async function runCliBackend(
       }
     }
 
+    // Evita spam de JSON bruto no painel (agy --output-format json).
+    const detail =
+      trimmed.startsWith('{') && trimmed.includes('"usage"')
+        ? 'resposta JSON recebida'
+        : trimmed.slice(0, 400);
+
     await pushProgress({
       phase:
         stream === 'stderr'
           ? `${config.label}: ${trimmed.slice(0, 160)}`
           : `${config.label} em execução…`,
-      detail: trimmed.slice(0, 400),
+      detail,
       toolName: config.id,
       lastEventAt: new Date().toISOString(),
       eventCount,
@@ -251,7 +214,6 @@ export async function runCliBackend(
     readable.setEncoding('utf8');
     readable.on('data', (chunk: string) => {
       sawOutput = true;
-      handle.lastActivityAt = Date.now();
       sink.push(chunk);
       buffer += chunk;
       const parts = buffer.split(/\r?\n/);
@@ -259,12 +221,15 @@ export async function runCliBackend(
       for (const line of parts) {
         void onLine(stream, line);
       }
-      // Sem newline ainda: mostra que há bytes chegando (evita “travado na init”).
       if (buffer.trim() && parts.length === 0) {
+        const peek = buffer.trim();
         eventCount += 1;
         void pushProgress({
           phase: `${config.label} em execução…`,
-          detail: buffer.trim().slice(0, 400),
+          detail:
+            peek.startsWith('{') && peek.length > 80
+              ? 'recebendo JSON…'
+              : peek.slice(0, 400),
           toolName: config.id,
           lastEventAt: new Date().toISOString(),
           eventCount,
@@ -293,7 +258,6 @@ export async function runCliBackend(
     child.on('close', (code) => resolve(code));
   });
 
-  clearInterval(stallTimer);
   clearInterval(heartbeatTimer);
   active.delete(orderId);
 
@@ -302,18 +266,6 @@ export async function runCliBackend(
       ok: false,
       cancelled: true,
       summary: `Execução ${config.label} interrompida pelo usuário.`,
-    };
-  }
-
-  if (handle.stalled) {
-    const seconds = Math.round(stallAbortMs / 1000);
-    return {
-      ok: false,
-      stalled: true,
-      summary:
-        `${config.label} sem sinais por ${seconds}s — execução interrompida. ` +
-        `Em headless isso costuma ser espera de permissão, editor git ou rede. ` +
-        `Confira --mode (accept-edits), skip de permissões e se o CLI responde no terminal.`,
     };
   }
 

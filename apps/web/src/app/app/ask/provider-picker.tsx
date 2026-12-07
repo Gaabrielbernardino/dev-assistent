@@ -3,6 +3,8 @@
 import { FormEvent, useEffect, useId, useRef, useState } from "react";
 import type { AgentBackendId, AgentBackendStatus } from "@/lib/api";
 import { updateAgentBackendConfig } from "@/lib/api";
+import { providerIconSrc } from "./agent-icons";
+import { ProviderBrandMark } from "./provider-brand";
 
 export function ProviderPicker({
   backends,
@@ -134,6 +136,14 @@ export function ProviderPicker({
             : (selected.detail ?? "Provider precisa de configuração")
         }
       >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={providerIconSrc(selected.id)}
+          alt=""
+          width={14}
+          height={14}
+          className="h-3.5 w-3.5 shrink-0 object-contain"
+        />
         <span
           aria-hidden
           className={`h-1.5 w-1.5 rounded-full ${
@@ -164,33 +174,36 @@ export function ProviderPicker({
               </button>
             ) : null}
           </div>
-          <ul className="max-h-[26rem] overflow-y-auto p-1.5">
+          <ul className="max-h-[28rem] space-y-1 overflow-y-auto p-1.5">
             {backends.map((backend) => {
               const active = backend.id === selected.id;
               const isConfiguring = configuringId === backend.id;
+              const detailLine =
+                backend.detail?.trim() ||
+                (backend.id === "stub"
+                  ? "Sempre disponível · sem SDK/CLI"
+                  : backend.loginHint || " ");
               return (
-                <li key={backend.id} className="mb-1">
+                <li key={backend.id}>
                   <div
-                    className={`rounded-xl px-3 py-2.5 transition ${
+                    className={`rounded-xl border px-3 py-2.5 transition ${
                       active
-                        ? "bg-white shadow-[0_8px_20px_-16px_rgba(17,17,17,0.5)]"
-                        : "hover:bg-white/70"
+                        ? "border-[#111]/14 bg-white shadow-[0_8px_20px_-16px_rgba(17,17,17,0.5)]"
+                        : "border-transparent hover:border-[#111]/08 hover:bg-white/70"
                     }`}
                   >
                     <button
                       type="button"
                       role="option"
                       aria-selected={active}
-                      className="w-full text-left"
+                      className="grid w-full grid-rows-[auto_2.5rem_1.25rem] gap-1 text-left"
                       onClick={() => {
                         onChange(backend.id);
                         setOpen(true);
                       }}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="text-sm font-medium text-[var(--ink)]">
-                          {backend.label}
-                        </p>
+                      <div className="flex h-5 items-center justify-between gap-2">
+                        <ProviderBrandMark id={backend.id} />
                         <span
                           className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
                             backend.ready
@@ -201,31 +214,32 @@ export function ProviderPicker({
                           {backend.ready ? "pronto" : "faltando"}
                         </span>
                       </div>
-                      <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted)]">
+                      <p className="line-clamp-2 text-[11px] leading-snug text-[var(--muted)]">
                         {backend.summary}
                       </p>
-                      {backend.detail ? (
-                        <p className="mt-1 text-[11px] leading-relaxed text-[#111]/60">
-                          {backend.detail}
-                        </p>
-                      ) : null}
+                      <p
+                        className="truncate font-[family-name:var(--font-mono)] text-[10px] leading-none text-[#111]/50"
+                        title={detailLine.trim() || undefined}
+                      >
+                        {detailLine}
+                      </p>
                     </button>
 
-                    {backend.authMode !== "none" ? (
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          className="rounded-full border border-[#111]/18 bg-white/80 px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink)] hover:border-[#111]/40"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setConfiguringId(
-                              isConfiguring ? null : backend.id,
-                            );
-                          }}
-                        >
-                          {isConfiguring ? "Fechar" : "Configurar"}
-                        </button>
-                        {!backend.ready ? (
+                    <div className="mt-2 flex h-7 items-center gap-2">
+                      {backend.authMode !== "none" ? (
+                        <>
+                          <button
+                            type="button"
+                            className="rounded-full border border-[#111]/18 bg-white/80 px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink)] hover:border-[#111]/40"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setConfiguringId(
+                                isConfiguring ? null : backend.id,
+                              );
+                            }}
+                          >
+                            {isConfiguring ? "Fechar" : "Configurar"}
+                          </button>
                           <a
                             href={backend.docsUrl}
                             target="_blank"
@@ -235,17 +249,13 @@ export function ProviderPicker({
                           >
                             Docs
                           </a>
-                        ) : null}
-                      </div>
-                    ) : null}
-
-                    {!backend.ready && !isConfiguring ? (
-                      <ol className="mt-2 list-decimal space-y-1 rounded-lg border border-[#9a6b16]/20 bg-[#9a6b16]/06 px-2.5 py-2 pl-5 text-[11px] leading-relaxed text-[#111]/75">
-                        {backend.installSteps.map((step) => (
-                          <li key={step}>{step}</li>
-                        ))}
-                      </ol>
-                    ) : null}
+                        </>
+                      ) : (
+                        <span className="text-[11px] text-[#111]/35">
+                          Sem configuração
+                        </span>
+                      )}
+                    </div>
 
                     {isConfiguring && configuring ? (
                       <form
@@ -253,6 +263,15 @@ export function ProviderPicker({
                         onSubmit={(event) => void onSaveConfig(event)}
                         onClick={(event) => event.stopPropagation()}
                       >
+                        {!configuring.ready &&
+                        configuring.installSteps.length > 0 ? (
+                          <ol className="list-decimal space-y-1 rounded-lg border border-[#9a6b16]/20 bg-[#9a6b16]/06 px-2.5 py-2 pl-5 text-[11px] leading-relaxed text-[#111]/75">
+                            {configuring.installSteps.map((step) => (
+                              <li key={step}>{step}</li>
+                            ))}
+                          </ol>
+                        ) : null}
+
                         {configuring.authMode === "apiKey" ? (
                           <>
                             <label className="block space-y-1">
