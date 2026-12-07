@@ -6,6 +6,7 @@ import {
   type GitBranchInfo,
   type GitBranchList,
 } from "@/lib/api";
+import { LoadingLabel, SkeletonBranchRows, UiSpinner } from "./loading-ui";
 
 export function BranchPicker({
   currentBranch,
@@ -216,7 +217,9 @@ export function BranchPicker({
               className="rounded-md px-1.5 py-0.5 text-[11px] text-[var(--muted)] transition hover:bg-[#111]/06 hover:text-[var(--ink)] disabled:opacity-45"
               title="git fetch --all --prune e relistar"
             >
-              {refreshing ? "Atualizando…" : "Atualizar remotas"}
+              <LoadingLabel loading={refreshing} loadingText="Atualizando…">
+                Atualizar remotas
+              </LoadingLabel>
             </button>
           </div>
 
@@ -227,10 +230,12 @@ export function BranchPicker({
           ) : null}
 
           <div className="max-h-72 overflow-y-auto bg-white/70">
-            {loading && !payload ? (
-              <p className="px-3.5 py-3 text-xs text-[var(--muted)]">
-                Lendo git…
-              </p>
+            {loading && !payload ? <SkeletonBranchRows count={6} /> : null}
+            {switching ? (
+              <div className="flex items-center gap-2 border-b border-[var(--line)] px-3.5 py-2 text-[11px] text-[var(--muted)]">
+                <UiSpinner className="h-3 w-3" label="" />
+                Trocando branch…
+              </div>
             ) : null}
             {!loading && locals.length === 0 && remotes.length === 0 ? (
               <p className="px-3.5 py-3 text-xs text-[var(--muted)]">

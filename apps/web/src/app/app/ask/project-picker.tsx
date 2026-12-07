@@ -3,12 +3,14 @@
 import { FormEvent, useEffect, useId, useRef, useState } from "react";
 import { createProject, deleteProject, type Project } from "@/lib/api";
 import { canPickDirectory, pickDirectory } from "@/lib/pick-directory";
+import { LoadingLabel } from "./loading-ui";
 
 export function ProjectPicker({
   projects,
   activeSlug,
   disabled,
   onSelect,
+  onOpenInNewTab,
   onCreated,
   onDeleted,
 }: {
@@ -16,6 +18,7 @@ export function ProjectPicker({
   activeSlug: string | null | undefined;
   disabled?: boolean;
   onSelect: (slug: string) => void | Promise<void>;
+  onOpenInNewTab?: (slug: string) => void | Promise<void>;
   onCreated?: (project: Project) => void | Promise<void>;
   onDeleted?: (project: Project) => void | Promise<void>;
 }) {
@@ -71,6 +74,13 @@ export function ProjectPicker({
   async function pickProject(slug: string) {
     if (disabled || saving || deletingId) return;
     await onSelect(slug);
+    setOpen(false);
+    setAdding(false);
+  }
+
+  async function openProjectInNewTab(slug: string) {
+    if (!onOpenInNewTab || disabled || saving || deletingId) return;
+    await onOpenInNewTab(slug);
     setOpen(false);
     setAdding(false);
   }
@@ -186,7 +196,7 @@ export function ProjectPicker({
       {open ? (
         <div
           id={listId}
-          className="absolute left-0 top-[calc(100%+0.4rem)] z-30 w-[min(20rem,calc(100vw-2rem))] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] overflow-hidden rounded-2xl border border-[var(--line)] bg-[#f4f3ef] shadow-[0_20px_48px_-28px_rgba(17,17,17,0.6)]"
+          className="absolute left-0 top-[calc(100%+0.4rem)] z-30 w-[min(22rem,calc(100vw-2rem))] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] overflow-hidden rounded-2xl border border-[var(--line)] bg-[#f4f3ef] shadow-[0_20px_48px_-28px_rgba(17,17,17,0.6)]"
         >
           <div className="flex min-w-0 flex-col bg-white/70">
             <div className="px-3.5 pb-1.5 pt-3">
@@ -199,49 +209,102 @@ export function ProjectPicker({
               <ul
                 role="listbox"
                 aria-label="Projetos"
-                className="max-h-64 overflow-y-auto px-1.5 pb-1.5"
+                className="max-h-[28rem] space-y-1.5 overflow-y-auto px-2 pb-2"
               >
                 {projects.map((project) => {
                   const selected = project.slug === activeSlug;
                   const removing = deletingId === project.id;
+                  const busy = disabled || saving || Boolean(deletingId);
                   return (
                     <li key={project.id}>
                       <div
-                        className={`group flex items-stretch gap-1 rounded-lg transition duration-150 ${
+                        className={`rounded-xl transition duration-150 ${
                           selected
-                            ? "bg-[#0b6f66]/12 ring-1 ring-[#0b6f66]/25"
-                            : "hover:bg-[#0b6f66]/08 hover:ring-1 hover:ring-[#0b6f66]/18"
+                            ? "bg-white shadow-[0_10px_28px_-20px_rgba(17,17,17,0.55)] ring-1 ring-[#111]/12"
+                            : "bg-white/55 hover:bg-white/90 hover:ring-1 hover:ring-[#111]/08"
                         }`}
                       >
                         <button
                           type="button"
                           role="option"
                           aria-selected={selected}
-                          disabled={disabled || saving || Boolean(deletingId)}
+                          disabled={busy}
                           onClick={() => void pickProject(project.slug)}
-                          className="flex min-w-0 flex-1 flex-col gap-0.5 px-2.5 py-2 text-left text-[var(--ink)] disabled:opacity-45"
+                          className="flex w-full items-start gap-3 px-3 pt-3 text-left disabled:opacity-45"
                         >
-                          <span className="block truncate text-xs font-medium">
-                            {project.name}
+                          <span
+                            aria-hidden
+                            className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                              selected
+                                ? "bg-[#0b6f66]/08"
+                                : "bg-[#111]/06"
+                            }`}
+                          >
+                            <span
+                              className={`h-2 w-2 rounded-full ${
+                                selected ? "bg-[#0b6f66]" : "bg-[#111]/30"
+                              }`}
+                            />
                           </span>
-                          <span className="block truncate text-[10px] text-[var(--muted)]">
-                            {project.speakableAlias}
-                            {project.localPath ? ` · ${project.localPath}` : ""}
+
+                          <span className="min-w-0 flex-1 pb-1">
+                            <span className="block truncate text-sm font-medium text-[var(--ink)]">
+                              {project.name}
+                            </span>
+                            <span className="mt-1 block truncate text-[12px] leading-snug text-[var(--muted)]">
+                              {project.speakableAlias}
+                              {project.localPath
+                                ? ` · ${project.localPath}`
+                                : ""}
+                            </span>
+                            {selected ? (
+                              <span className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.06em] text-[#111]/40">
+                                <span
+                                  aria-hidden
+                                  className="inline-block h-1 w-1 rounded-full bg-[#0b6f66]"
+                                />
+                                Em uso
+                              </span>
+                            ) : null}
                           </span>
                         </button>
-                        <button
-                          type="button"
-                          disabled={disabled || saving || Boolean(deletingId)}
-                          onClick={(event) => {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            void onRemoveProject(project);
-                          }}
-                          className="shrink-0 self-center px-2.5 py-2 text-[11px] font-medium text-[#9a3b2f] opacity-80 transition hover:opacity-100 disabled:opacity-45"
-                          title={`Remover ${project.name}`}
-                        >
-                          {removing ? "…" : "Remover"}
-                        </button>
+
+                        <div className="flex flex-wrap items-center gap-1 px-3 pb-2.5 pt-1">
+                          {onOpenInNewTab ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                void openProjectInNewTab(project.slug);
+                              }}
+                              className="rounded-full bg-[#0b6f66] px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-[#095c55] disabled:opacity-45"
+                              title={`Abrir ${project.name}`}
+                              aria-label={`Abrir ${project.name}`}
+                            >
+                              Abrir
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={(event) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              void onRemoveProject(project);
+                            }}
+                            className="rounded-full px-2.5 py-1 text-[11px] font-medium text-[#9a3b2f] transition hover:bg-[#9a3b2f]/08 disabled:opacity-45"
+                            title={`Remover ${project.name}`}
+                          >
+                            <LoadingLabel
+                              loading={removing}
+                              loadingText="Removendo…"
+                            >
+                              Remover
+                            </LoadingLabel>
+                          </button>
+                        </div>
                       </div>
                     </li>
                   );
@@ -327,7 +390,9 @@ export function ProjectPicker({
                       disabled={saving || !name.trim()}
                       className="rounded-full bg-[var(--ink)] px-3 py-1.5 text-[11px] font-medium text-[#f3f2ee] transition hover:bg-[#2a2a2a] disabled:opacity-45"
                     >
-                      {saving ? "Salvando…" : "Cadastrar e ativar"}
+                      <LoadingLabel loading={saving} loadingText="Salvando…">
+                        Cadastrar e ativar
+                      </LoadingLabel>
                     </button>
                     <button
                       type="button"

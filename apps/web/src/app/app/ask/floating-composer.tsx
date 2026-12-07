@@ -10,6 +10,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from "react";
+import { UiSpinner } from "./loading-ui";
 
 export type PendingAttachment = {
   id: string;
@@ -91,6 +92,7 @@ export function FloatingComposer({
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [attaching, setAttaching] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -118,6 +120,7 @@ export function FloatingComposer({
       return;
     }
     const slice = list.slice(0, room);
+    setAttaching(true);
     try {
       const next = await Promise.all(slice.map(readFileAsAttachment));
       setAttachments((prev) => [...prev, ...next]);
@@ -128,6 +131,8 @@ export function FloatingComposer({
       setAttachError(
         err instanceof Error ? err.message : "Falha ao anexar arquivo",
       );
+    } finally {
+      setAttaching(false);
     }
   }
 
@@ -177,7 +182,10 @@ export function FloatingComposer({
     if (e.dataTransfer.files?.length) void addFiles(e.dataTransfer.files);
   }
 
-  const canSend = !busy && (value.trim().length > 0 || attachments.length > 0);
+  const canSend =
+    !busy &&
+    !attaching &&
+    (value.trim().length > 0 || attachments.length > 0);
 
   return (
     <div className="shrink-0 border-t border-[var(--line)] bg-[#e6e5df]/95 px-3 py-3 backdrop-blur-sm sm:px-4">
@@ -281,13 +289,17 @@ export function FloatingComposer({
               />
               <button
                 type="button"
-                disabled={busy || attachments.length >= MAX_FILES}
+                disabled={busy || attaching || attachments.length >= MAX_FILES}
                 onClick={() => fileInputRef.current?.click()}
                 title="Anexar arquivos ou imagens"
-                aria-label="Anexar arquivos ou imagens"
+                aria-label={
+                  attaching
+                    ? "Lendo anexos…"
+                    : "Anexar arquivos ou imagens"
+                }
                 className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--muted)] transition hover:bg-[#111]/06 hover:text-[var(--ink)] disabled:opacity-40"
               >
-                <PlusIcon />
+                {attaching ? <UiSpinner className="h-4 w-4" label="" /> : <PlusIcon />}
               </button>
               <span
                 title="Ações de alto impacto pedem confirmação antes de executar"
@@ -321,11 +333,16 @@ export function FloatingComposer({
               <button
                 type="submit"
                 disabled={!canSend}
-                title="Enviar pedido"
-                aria-label="Enviar pedido"
+                title={busy ? "Enviando…" : "Enviar pedido"}
+                aria-label={busy ? "Enviando…" : "Enviar pedido"}
+                aria-busy={busy || undefined}
                 className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--ink)] text-[#f3f2ee] transition hover:bg-[#2a2a2a] disabled:cursor-default disabled:opacity-35"
               >
-                <SendIcon />
+                {busy ? (
+                  <UiSpinner className="h-3.5 w-3.5" label="" />
+                ) : (
+                  <SendIcon />
+                )}
               </button>
             </div>
           </div>

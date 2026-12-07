@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useId, useRef, useState } from "react";
 import type { AgentBackendId, AgentBackendStatus } from "@/lib/api";
 import { updateAgentBackendConfig } from "@/lib/api";
 import { providerIconSrc } from "./agent-icons";
+import { LoadingLabel } from "./loading-ui";
 
 export function ProviderPicker({
   backends,
@@ -349,9 +350,12 @@ export function ProviderPicker({
                                   void onClickLogin(backend);
                                 }}
                               >
-                                {loggingInId === backend.id
-                                  ? "No navegador…"
-                                  : backend.loginAction.label}
+                                <LoadingLabel
+                                  loading={loggingInId === backend.id}
+                                  loadingText="No navegador…"
+                                >
+                                  {backend.loginAction.label}
+                                </LoadingLabel>
                               </button>
                             )
                           ) : null}
@@ -476,7 +480,9 @@ export function ProviderPicker({
                           disabled={saving}
                           className="rounded-full bg-[var(--ink)] px-3.5 py-1.5 text-[11px] font-medium text-white transition hover:bg-[#2a2a2a] disabled:opacity-45"
                         >
-                          {saving ? "Salvando…" : "Salvar"}
+                          <LoadingLabel loading={saving} loadingText="Salvando…">
+                            Salvar
+                          </LoadingLabel>
                         </button>
                       </form>
                     ) : null}

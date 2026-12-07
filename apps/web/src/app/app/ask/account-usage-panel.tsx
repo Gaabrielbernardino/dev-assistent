@@ -8,6 +8,7 @@ import type {
 } from "@/lib/api";
 import { listAccountUsage } from "@/lib/api";
 import { providerIconSrc } from "./agent-icons";
+import { LoadingLabel, SkeletonUsageCards } from "./loading-ui";
 
 function formatReset(resetAt: string | null): string | null {
   if (!resetAt) return null;
@@ -218,7 +219,9 @@ export function AccountUsageMenu() {
               onClick={() => void refresh()}
               className="rounded-full px-2.5 py-1 text-[11px] text-[var(--muted)] transition hover:bg-[#111]/06 hover:text-[var(--ink)] disabled:opacity-45"
             >
-              {loading ? "…" : "Atualizar"}
+              <LoadingLabel loading={loading} loadingText="Atualizando…">
+                Atualizar
+              </LoadingLabel>
             </button>
           </div>
 
@@ -228,10 +231,17 @@ export function AccountUsageMenu() {
                 {error}
               </p>
             ) : null}
-            {loading && !snapshot ? (
-              <p className="px-2 py-6 text-center text-[12px] text-[var(--muted)]">
-                Lendo cotas…
-              </p>
+            {loading && !snapshot ? <SkeletonUsageCards count={3} /> : null}
+            {loading && snapshot ? (
+              <div className="px-1 pb-1">
+                <LoadingLabel
+                  loading
+                  className="text-[11px] text-[var(--muted)]"
+                  loadingText="Atualizando cotas…"
+                >
+                  Atualizando…
+                </LoadingLabel>
+              </div>
             ) : null}
             {providers.map((item) => (
               <ProviderUsageBlock key={item.provider} item={item} />

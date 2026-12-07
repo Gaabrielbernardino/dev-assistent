@@ -75,6 +75,12 @@ import {
   FloatingComposer,
   type PendingAttachment,
 } from "./floating-composer";
+import {
+  AskDeskSkeleton,
+  LoadingLabel,
+  SkeletonListRows,
+  SkeletonPill,
+} from "./loading-ui";
 
 function sourceLabel(source: Order["source"] | undefined): string {
   if (source === "voice") return "voz";
@@ -93,6 +99,8 @@ function AskPageContent() {
   const [history, setHistory] = useState<Order[]>([]);
   const [session, setSession] = useState<DeskSession | null>(null);
   const [busy, setBusy] = useState(false);
+  const [deskBooting, setDeskBooting] = useState(true);
+  const [historyLoading, setHistoryLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [workSessions, setWorkSessions] = useState<WorkSession[]>([]);
@@ -114,6 +122,7 @@ function AskPageContent() {
 
   async function refreshHistory() {
     const scope = orderContextFromAsk(searchParams, session);
+    setHistoryLoading(true);
     try {
       const items = await listOrders(
         Object.keys(scope).length > 0 ? scope : undefined,
@@ -121,6 +130,8 @@ function AskPageContent() {
       setHistory(items.slice(0, 80));
     } catch {
       // histórico é auxiliar
+    } finally {
+      setHistoryLoading(false);
     }
   }
 
@@ -155,11 +166,20 @@ function AskPageContent() {
   }
 
   useEffect(() => {
-    void refreshSession();
-    void listProjects()
-      .then(setProjects)
-      .catch(() => setProjects([]));
-    void refreshAgentBackends();
+    let cancelled = false;
+    void (async () => {
+      await Promise.all([
+        refreshSession(),
+        listProjects()
+          .then(setProjects)
+          .catch(() => setProjects([])),
+        refreshAgentBackends(),
+      ]);
+      if (!cancelled) setDeskBooting(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -562,11 +582,18 @@ function AskPageContent() {
       return;
     }
     const title = newSessionTitle.trim() || `Sessão ${workSessions.length + 1}`;
+    const previousSessionId = session?.activeWorkSessionId ?? null;
     setBusy(true);
     setError(null);
     try {
-      await createWorkSession({ projectSlug: slug, title });
+      // Nova sessão = nova aba limpa; esta aba (e o pedido em curso) permanece.
+      const created = await createWorkSession({ projectSlug: slug, title });
       cancelNamingSession();
+      const href = askContextHref(pathname, slug, created.id);
+      window.open(href, "_blank", "noopener,noreferrer");
+      if (previousSessionId && previousSessionId !== created.id) {
+        await activateWorkSession(previousSessionId);
+      }
       await refreshSession();
       await refreshWorkSessions(slug);
     } catch (err) {
@@ -608,6 +635,46 @@ function AskPageContent() {
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Falha ao ativar projeto",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onOpenProjectInNewTab(slug: string) {
+    if (!slug.trim()) return;
+    const previousSessionId = session?.activeWorkSessionId ?? null;
+    const previousProjectSlug = session?.activeProjectSlug ?? null;
+    setBusy(true);
+    setError(null);
+    try {
+      // Outro projeto = nova aba; esta aba (e o pedido em curso) permanece.
+      const listed = await listWorkSessions(slug);
+      let targetId: string;
+      let deskChanged = false;
+      if (listed.length > 0) {
+        targetId = listed[listed.length - 1]!.id;
+      } else {
+        const created = await createWorkSession({ projectSlug: slug });
+        targetId = created.id;
+        deskChanged = true;
+      }
+      const href = askContextHref(pathname, slug, targetId);
+      window.open(href, "_blank", "noopener,noreferrer");
+      if (
+        deskChanged &&
+        previousSessionId &&
+        previousSessionId !== targetId
+      ) {
+        await activateWorkSession(previousSessionId);
+        await refreshSession();
+        await refreshWorkSessions(previousProjectSlug);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Falha ao abrir projeto em nova aba",
       );
     } finally {
       setBusy(false);
@@ -874,20 +941,21 @@ function AskPageContent() {
   })();
 
   const filteredQueue = useMemo(() => {
+    const scope = orderContextFromAsk(searchParams, session);
     return history.filter((item) => {
-      if (session?.activeProjectSlug) {
-        if (item.projectSlug !== session.activeProjectSlug) return false;
+      if (scope.projectSlug && item.projectSlug !== scope.projectSlug) {
+        return false;
       }
       if (
-        session?.activeWorkSessionId &&
+        scope.workSessionId &&
         item.workSessionId &&
-        item.workSessionId !== session.activeWorkSessionId
+        item.workSessionId !== scope.workSessionId
       ) {
         return false;
       }
       return true;
     });
-  }, [history, session]);
+  }, [history, searchParams, session]);
 
   const datedQueue = useMemo(
     () => groupOrdersByDay(filteredQueue),
@@ -927,67 +995,79 @@ function AskPageContent() {
               {stageHint}
             </p>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--muted)]">
-              <ProjectPicker
-                projects={projects}
-                activeSlug={session?.activeProjectSlug}
-                disabled={busy || order?.status === "running"}
-                onSelect={(slug) => onSelectProject(slug)}
-                onCreated={(project) => onProjectCreated(project)}
-                onDeleted={(project) => onProjectDeleted(project)}
-              />
-              {session?.active && session.activeProjectSlug ? (
-                <BranchPicker
-                  currentBranch={session.activeBranch}
-                  disabled={busy || order?.status === "running"}
-                  onChange={(branch) => onBranchChange(branch)}
-                />
-              ) : null}
-              {agentBackends.length > 0 ? (
-                <ProviderPicker
-                  backends={agentBackends}
-                  selectedId={effectiveProvider}
-                  disabled={busy || order?.status === "running"}
-                  onChange={(next) => void onProviderChange(next)}
-                  onRefresh={() => void refreshAgentBackends()}
-                  onLogin={(backend, opts) => onAgentLogin(backend, opts)}
-                />
-              ) : null}
-              {showModelPicker ? (
-                <ModelPicker
-                  models={agentModels}
-                  selection={modelSelection}
-                  disabled={busy || order?.status === "running"}
-                  onChange={(next) => void onModelChange(next)}
-                  label="Modelos"
-                />
-              ) : null}
-              <AccountUsageMenu />
-              {session?.active && session.activeProjectSlug ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void clearSession()
-                      .then((next) => {
-                        setSession(next);
-                        router.replace(pathname, { scroll: false });
-                      })
-                      .catch(() => undefined);
-                  }}
-                  className="underline-offset-2 hover:underline"
-                >
-                  limpar sessão
-                </button>
-              ) : null}
-              {attentionCount > 0 ? (
-                <span className="rounded-full bg-[#111]/08 px-2 py-0.5 font-medium text-[var(--ink)]">
-                  {attentionCount} aguardando você
-                </span>
-              ) : null}
-              {runningCount > 0 ? (
-                <span className="rounded-full bg-[#1ad4c5]/18 px-2 py-0.5 font-medium text-[#0b6f66]">
-                  {runningCount} em execução
-                </span>
-              ) : null}
+              {deskBooting ? (
+                <>
+                  <SkeletonPill className="h-6 w-28" />
+                  <SkeletonPill className="h-6 w-20" />
+                  <SkeletonPill className="h-6 w-24" />
+                  <SkeletonPill className="h-6 w-14" />
+                </>
+              ) : (
+                <>
+                  <ProjectPicker
+                    projects={projects}
+                    activeSlug={session?.activeProjectSlug}
+                    disabled={busy || order?.status === "running"}
+                    onSelect={(slug) => onSelectProject(slug)}
+                    onOpenInNewTab={(slug) => onOpenProjectInNewTab(slug)}
+                    onCreated={(project) => onProjectCreated(project)}
+                    onDeleted={(project) => onProjectDeleted(project)}
+                  />
+                  {session?.active && session.activeProjectSlug ? (
+                    <BranchPicker
+                      currentBranch={session.activeBranch}
+                      disabled={busy || order?.status === "running"}
+                      onChange={(branch) => onBranchChange(branch)}
+                    />
+                  ) : null}
+                  {agentBackends.length > 0 ? (
+                    <ProviderPicker
+                      backends={agentBackends}
+                      selectedId={effectiveProvider}
+                      disabled={busy || order?.status === "running"}
+                      onChange={(next) => void onProviderChange(next)}
+                      onRefresh={() => void refreshAgentBackends()}
+                      onLogin={(backend, opts) => onAgentLogin(backend, opts)}
+                    />
+                  ) : null}
+                  {showModelPicker ? (
+                    <ModelPicker
+                      models={agentModels}
+                      selection={modelSelection}
+                      disabled={busy || order?.status === "running"}
+                      onChange={(next) => void onModelChange(next)}
+                      label="Modelos"
+                    />
+                  ) : null}
+                  <AccountUsageMenu />
+                  {session?.active && session.activeProjectSlug ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void clearSession()
+                          .then((next) => {
+                            setSession(next);
+                            router.replace(pathname, { scroll: false });
+                          })
+                          .catch(() => undefined);
+                      }}
+                      className="underline-offset-2 hover:underline"
+                    >
+                      limpar sessão
+                    </button>
+                  ) : null}
+                  {attentionCount > 0 ? (
+                    <span className="rounded-full bg-[#111]/08 px-2 py-0.5 font-medium text-[var(--ink)]">
+                      {attentionCount} aguardando você
+                    </span>
+                  ) : null}
+                  {runningCount > 0 ? (
+                    <span className="rounded-full bg-[#1ad4c5]/18 px-2 py-0.5 font-medium text-[#0b6f66]">
+                      {runningCount} em execução
+                    </span>
+                  ) : null}
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -1054,7 +1134,7 @@ function AskPageContent() {
                 }}
               >
                 <label htmlFor="new-session-title" className="sr-only">
-                  Nome da nova sessão
+                  Nome da nova aba
                 </label>
                 <input
                   id="new-session-title"
@@ -1083,8 +1163,8 @@ function AskPageContent() {
                 <button
                   type="submit"
                   disabled={busy}
-                  title="Criar sessão"
-                  aria-label="Criar sessão"
+                  title="Abrir sessão limpa em nova aba"
+                  aria-label="Abrir sessão limpa em nova aba"
                   onMouseDown={(e) => e.preventDefault()}
                   className="border-l border-[#111]/12 px-2.5 py-1 text-xs font-medium text-[var(--ink)] transition hover:bg-[#111]/06 disabled:opacity-45"
                 >
@@ -1096,9 +1176,10 @@ function AskPageContent() {
                 type="button"
                 disabled={busy}
                 onClick={startNamingSession}
+                title="Abre uma Ask limpa em nova aba e mantém esta"
                 className="shrink-0 rounded-full border border-dashed border-[#111]/28 px-3 py-1 text-xs font-medium text-[var(--muted)] transition hover:border-[#111]/55 hover:text-[var(--ink)] disabled:opacity-45"
               >
-                + Nova sessão
+                + Nova aba
               </button>
             )}
           </div>
@@ -1118,10 +1199,12 @@ function AskPageContent() {
 
           <div
             ref={queueScrollRef}
-            className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+            className="history-scroll flex min-h-0 flex-1 flex-col overflow-y-auto"
           >
             <div className="flex-1 px-3 py-3 sm:px-4">
-              {datedQueue.length === 0 ? (
+              {historyLoading && datedQueue.length === 0 ? (
+                <SkeletonListRows count={5} />
+              ) : datedQueue.length === 0 ? (
                 <div className="flex min-h-[8rem] items-center justify-center rounded-2xl border border-dashed border-[var(--line)] px-4 py-8 text-center text-sm text-[var(--muted)]">
                   Nenhum pedido ainda. Use o campo abaixo para criar o primeiro.
                 </div>
@@ -1296,13 +1379,22 @@ function AskPageContent() {
                         type="button"
                         onClick={() => void onStop()}
                         disabled={busy}
+                        aria-busy={busy || undefined}
                         className="inline-flex items-center gap-2 rounded-full border border-[#b42318]/35 bg-[#b42318]/08 px-4 py-2 text-sm font-medium text-[#8a1c14] transition hover:bg-[#b42318]/12 disabled:opacity-45"
                       >
-                        <span
-                          aria-hidden
-                          className="inline-block h-2.5 w-2.5 rounded-[2px] bg-[#8a1c14]"
-                        />
-                        Parar
+                        {busy ? (
+                          <LoadingLabel loading loadingText="Parando…">
+                            Parar
+                          </LoadingLabel>
+                        ) : (
+                          <>
+                            <span
+                              aria-hidden
+                              className="inline-block h-2.5 w-2.5 rounded-[2px] bg-[#8a1c14]"
+                            />
+                            Parar
+                          </>
+                        )}
                       </button>
                     ) : null}
                     {canRetry ? (
@@ -1310,21 +1402,26 @@ function AskPageContent() {
                         type="button"
                         onClick={() => void onRetry()}
                         disabled={busy}
+                        aria-busy={busy || undefined}
                         className="inline-flex items-center gap-2 rounded-full bg-[var(--ink)] px-4 py-2 text-sm font-medium text-[#f3f2ee] transition hover:bg-[#2a2a2a] disabled:opacity-45"
                         title="Reenvia este mesmo pedido (texto e anexos) sem digitar de novo"
                       >
-                        <svg
-                          aria-hidden
-                          viewBox="0 0 16 16"
-                          className="h-3.5 w-3.5"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.6"
-                        >
-                          <path d="M3 8a5 5 0 0 1 8.9-3.1M13 3v3.2H9.8" />
-                          <path d="M13 8a5 5 0 0 1-8.9 3.1M3 13v-3.2h3.2" />
-                        </svg>
-                        Tentar de novo
+                        <LoadingLabel loading={busy} loadingText="Reenviando…">
+                          <>
+                            <svg
+                              aria-hidden
+                              viewBox="0 0 16 16"
+                              className="h-3.5 w-3.5"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.6"
+                            >
+                              <path d="M3 8a5 5 0 0 1 8.9-3.1M13 3v3.2H9.8" />
+                              <path d="M13 8a5 5 0 0 1-8.9 3.1M3 13v-3.2h3.2" />
+                            </svg>
+                            Tentar de novo
+                          </>
+                        </LoadingLabel>
                       </button>
                     ) : null}
                     {canUndo ? (
@@ -1332,21 +1429,26 @@ function AskPageContent() {
                         type="button"
                         onClick={() => void onUndo()}
                         disabled={busy}
+                        aria-busy={busy || undefined}
                         className="inline-flex items-center gap-2 rounded-full border border-[#111]/22 bg-white/80 px-4 py-2 text-sm font-medium text-[var(--ink)] transition hover:border-[#111]/45 hover:bg-white disabled:opacity-45"
                         title="Restaura o código ao estado de antes deste pedido"
                       >
-                        <svg
-                          aria-hidden
-                          viewBox="0 0 16 16"
-                          className="h-3.5 w-3.5"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.6"
-                        >
-                          <path d="M3.5 7.5H11a3 3 0 0 1 0 6H8" />
-                          <path d="M6 4.5 3.5 7.5 6 10.5" />
-                        </svg>
-                        Desfazer
+                        <LoadingLabel loading={busy} loadingText="Desfazendo…">
+                          <>
+                            <svg
+                              aria-hidden
+                              viewBox="0 0 16 16"
+                              className="h-3.5 w-3.5"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.6"
+                            >
+                              <path d="M3.5 7.5H11a3 3 0 0 1 0 6H8" />
+                              <path d="M6 4.5 3.5 7.5 6 10.5" />
+                            </svg>
+                            Desfazer
+                          </>
+                        </LoadingLabel>
                       </button>
                     ) : null}
                   </div>
@@ -1405,17 +1507,26 @@ function AskPageContent() {
                           type="button"
                           onClick={() => void onConfirm()}
                           disabled={busy || !confirmProjectSlug}
+                          aria-busy={busy || undefined}
                           className="rounded-full bg-[var(--ink)] px-5 py-2.5 text-sm font-medium text-[#f3f2ee] transition hover:bg-[#2a2a2a] disabled:opacity-45"
                         >
-                          Confirmar e seguir
+                          <LoadingLabel
+                            loading={busy}
+                            loadingText="Confirmando…"
+                          >
+                            Confirmar e seguir
+                          </LoadingLabel>
                         </button>
                         <button
                           type="button"
                           onClick={() => void onReject()}
                           disabled={busy}
+                          aria-busy={busy || undefined}
                           className="rounded-full border border-[#111]/25 px-5 py-2.5 text-sm font-medium transition hover:border-[#111]/55 disabled:opacity-45"
                         >
-                          Recusar
+                          <LoadingLabel loading={busy} loadingText="Recusando…">
+                            Recusar
+                          </LoadingLabel>
                         </button>
                       </div>
                     </div>
@@ -1485,6 +1596,7 @@ function AskPageContent() {
                             key={`${step.label}:${step.utterance}`}
                             type="button"
                             disabled={busy}
+                            aria-busy={busy || undefined}
                             onClick={() =>
                               void submitUtterance(step.utterance, "text")
                             }
@@ -1495,8 +1607,13 @@ function AskPageContent() {
                             }`}
                           >
                             <span className="flex flex-wrap items-center gap-2">
-                              <span>{step.label}</span>
-                              {step.recommended ? (
+                              <LoadingLabel
+                                loading={busy}
+                                loadingText="Enviando…"
+                              >
+                                {step.label}
+                              </LoadingLabel>
+                              {step.recommended && !busy ? (
                                 <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-white/75">
                                   Recomendado
                                 </span>
@@ -1528,11 +1645,7 @@ function AskPageContent() {
 }
 
 function AskPageLoading() {
-  return (
-    <main className="flex h-dvh items-center justify-center bg-[var(--paper)] text-sm text-[var(--muted)]">
-      Carregando mesa…
-    </main>
-  );
+  return <AskDeskSkeleton />;
 }
 
 export default function AskPage() {
