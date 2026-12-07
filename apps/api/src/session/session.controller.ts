@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import type { GitBranchList } from '../agent/git-branches.js';
 import type { GitRunResult } from '../agent/git-runner.js';
+import type { ProjectTooling } from '../agent/project-tooling.js';
 import { isAgentBackendId } from '../agent/backend.js';
 import { resolveModelSelection } from '../agent/cursor-models.js';
 import {
@@ -53,6 +54,11 @@ export class SessionController {
     body: { action?: string; input?: string; argv?: string[] } = {},
   ): Promise<GitRunResult> {
     return this.sessionService.runGit(body);
+  }
+
+  @Get('tooling')
+  listTooling(): Promise<ProjectTooling> {
+    return this.sessionService.listTooling();
   }
 
   @Put('model')

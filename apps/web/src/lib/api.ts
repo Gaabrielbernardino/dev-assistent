@@ -366,6 +366,33 @@ export function runSessionGit(body: {
   });
 }
 
+export type ProjectMcpInfo = {
+  id: string;
+  transport: "url" | "command" | "unknown";
+  detail: string | null;
+  source: string;
+  scope: "project" | "user";
+};
+
+export type ProjectSkillInfo = {
+  id: string;
+  name: string;
+  description: string | null;
+  path: string;
+  scope: "project" | "user";
+};
+
+export type ProjectTooling = {
+  projectPath: string;
+  mcps: ProjectMcpInfo[];
+  skills: ProjectSkillInfo[];
+  sources: string[];
+};
+
+export function listSessionTooling() {
+  return request<ProjectTooling>("/session/tooling");
+}
+
 export function listCursorModels() {
   return request<{ models: CursorModelInfo[]; source: "live" | "fallback" }>(
     "/cursor/models",

@@ -68,6 +68,7 @@ import { ProviderPicker } from "./provider-picker";
 import { AccountUsageMenu } from "./account-usage-panel";
 import { AgentUsagePanel } from "./agent-usage-ui";
 import { GitTerminalPanel } from "./git-terminal-panel";
+import { ProjectToolingPanel } from "./project-tooling-panel";
 import {
   AgentRunningPanel,
   OrderOutcomeHint,
@@ -1085,6 +1086,23 @@ function AskPageContent() {
                     />
                   ) : null}
                   <GitTerminalPanel
+                    enabled={Boolean(
+                      session?.active &&
+                        session.activeProjectSlug &&
+                        projects.find(
+                          (project) =>
+                            project.slug === session.activeProjectSlug,
+                        )?.localPath,
+                    )}
+                    disabled={busy || order?.status === "running"}
+                    projectLabel={
+                      projects.find(
+                        (project) =>
+                          project.slug === session?.activeProjectSlug,
+                      )?.name ?? session?.activeProjectSlug
+                    }
+                  />
+                  <ProjectToolingPanel
                     enabled={Boolean(
                       session?.active &&
                         session.activeProjectSlug &&

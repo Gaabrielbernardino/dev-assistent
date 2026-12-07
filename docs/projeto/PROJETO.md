@@ -43,6 +43,7 @@
 - 2026-12-07: Chip de projeto na Ask (estilo ModelPicker) — lista cadastrados + adicionar/remover inline; voz por alias segue. Rota `/app/projects` removida. Seletor nativo de pasta (`pickDirectory` / bridge) só no app instalável Windows/macOS; web não finge Explorer com path confiável.
 - 2026-12-07: Chip de branch na Ask — `GET/PUT /session/branches|branch` lista locais+remotas (`git for-each-ref` / fetch opcional) e faz `git checkout` (tracking se só remota); recusa com working tree sujo.
 - 2026-12-07: Painel Terminal git na Ask (chip `git`) — `POST /session/git` via `execFile` no repo do projeto ativo; atalhos + input livre de subcomandos git (sem confirmação de UI nesta fatia); PTY/nativo depois.
+- 2026-12-07: Chip Tools na Ask — `GET /session/tooling` lista MCPs/skills do `localPath` e também do usuário (`~/.cursor/mcp.json`, `~/.cursor/skills`, `~/.agents/skills`) com badge projeto|usuário; sem secrets/env.
 
 ## Riscos e etapas puladas (com confirmação do usuário)
 - STT/mic: fallback texto (T8).

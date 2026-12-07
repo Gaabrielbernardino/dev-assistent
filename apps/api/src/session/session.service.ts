@@ -17,6 +17,10 @@ import {
   type GitActionId,
   type GitRunResult,
 } from '../agent/git-runner.js';
+import {
+  listProjectTooling,
+  type ProjectTooling,
+} from '../agent/project-tooling.js';
 import { isAgentBackendId, type AgentBackendId } from '../agent/backend.js';
 import { getCurrentBranch } from '../agent/git-undo.js';
 import { ProjectsService } from '../projects/projects.service.js';
@@ -148,6 +152,11 @@ export class SessionService {
       throw new BadRequestException(result.summary);
     }
     return this.getView();
+  }
+
+  async listTooling(): Promise<ProjectTooling> {
+    const cwd = await this.requireActiveProjectPath();
+    return listProjectTooling(cwd);
   }
 
   async runGit(body: {
