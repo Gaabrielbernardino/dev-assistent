@@ -66,6 +66,12 @@ import {
   StatusPill,
 } from "./order-status-ui";
 
+function sourceLabel(source: Order["source"] | undefined): string {
+  if (source === "voice") return "voz";
+  if (source === "device") return "dispositivo";
+  return "texto";
+}
+
 function AskPageContent() {
   const router = useRouter();
   const pathname = usePathname();
@@ -78,7 +84,6 @@ function AskPageContent() {
   const [session, setSession] = useState<DeskSession | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [lastSource, setLastSource] = useState<"voice" | "text">("voice");
   const [projects, setProjects] = useState<Project[]>([]);
   const [workSessions, setWorkSessions] = useState<WorkSession[]>([]);
   const [confirmProjectSlug, setConfirmProjectSlug] = useState("");
@@ -332,7 +337,6 @@ function AskPageContent() {
     }
     setBusy(true);
     setError(null);
-    setLastSource(source);
     try {
       const scope = orderContextFromAsk(searchParams, session);
       const created = await createOrder({
@@ -1105,7 +1109,7 @@ function AskPageContent() {
                       <span>·</span>
                       <span>{intentLabel(order.intent)}</span>
                       <span>·</span>
-                      <span>{lastSource === "voice" ? "voz" : "texto"}</span>
+                      <span>{sourceLabel(order.source)}</span>
                       <span>·</span>
                       <span>{shortTime(order.createdAt)}</span>
                       {order.agentId ? (
