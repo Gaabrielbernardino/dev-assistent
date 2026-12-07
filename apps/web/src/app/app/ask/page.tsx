@@ -2,6 +2,7 @@
 
 import { AnimatedMascot, type MascotMood } from "./animated-mascot";
 import { headerStatus } from "./agent-activity";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Suspense,
@@ -983,9 +984,14 @@ function AskPageContent() {
       {/* Status da sessão (sem composer) */}
       <section className="mx-auto w-full shrink-0 border-b border-[var(--line)] bg-white/45 px-4 py-2.5 sm:px-6 lg:px-8">
         <div className="flex items-center gap-3">
-          <div className="relative h-14 w-14 shrink-0">
+          <Link
+            href="/"
+            aria-label="Voltar para a home"
+            title="Voltar para a home"
+            className="relative h-14 w-14 shrink-0 rounded-full outline-none transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-[#111]/35"
+          >
             <AnimatedMascot mood={mascotMood} className="h-full w-full" />
-          </div>
+          </Link>
           <div className="min-w-0 flex-1">
             <p
               className="min-w-0 line-clamp-2 break-words text-sm font-medium leading-snug text-[var(--ink)]"
