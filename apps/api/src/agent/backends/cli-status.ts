@@ -10,13 +10,27 @@ import {
   AGENT_INSTALL_INFO,
   type ProviderAuthMode,
 } from './install-info.js';
+import { probeCliAuthentication } from './cli-auth.js';
 import {
   maskApiKey,
   providerConfigStore,
 } from './provider-config.store.js';
 import { listAgentBackends, resolveAgentBackendId } from './registry.js';
+import { preferWindowsExecutable } from './spawnable-cli.js';
 
 const execFileAsync = promisify(execFile);
+
+export type AgentLoginAction =
+  | {
+      kind: 'cli-login';
+      label: string;
+      utterance: string;
+    }
+  | {
+      kind: 'external';
+      label: string;
+      url: string;
+    };
 
 export type AgentBackendStatus = {
   id: AgentBackendId;
@@ -41,7 +55,52 @@ export type AgentBackendStatus = {
   apiKeyConfigured: boolean;
   /** Caminho salvo na mesa (se houver). */
   configuredBinPath: string | null;
+  /** CTA de login/credencial quando o agente ainda não está pronto. */
+  loginAction: AgentLoginAction | null;
 };
+
+function loginActionFor(
+  id: AgentBackendId,
+  info: {
+    authMode: ProviderAuthMode;
+    label: string;
+    ready: boolean;
+    installed: boolean;
+  },
+): AgentLoginAction | null {
+  if (info.ready) return null;
+  if (info.authMode === 'cli' && info.installed) {
+    if (id === 'claude-code') {
+      return {
+        kind: 'cli-login',
+        label: 'Fazer login',
+        utterance: 'login no Claude Code',
+      };
+    }
+    if (id === 'codex') {
+      return {
+        kind: 'cli-login',
+        label: 'Fazer login',
+        utterance: 'login no Codex',
+      };
+    }
+    if (id === 'antigravity') {
+      return {
+        kind: 'cli-login',
+        label: 'Fazer login',
+        utterance: 'login no Antigravity',
+      };
+    }
+  }
+  if (info.authMode === 'apiKey' && id === 'cursor' && !info.ready) {
+    return {
+      kind: 'external',
+      label: 'Obter API key',
+      url: 'https://cursor.com/dashboard',
+    };
+  }
+  return null;
+}
 
 function homeDir(): string {
   return process.env.USERPROFILE || process.env.HOME || os.homedir();
@@ -181,11 +240,9 @@ async function resolveCommandPath(bin: string): Promise<string | null> {
         timeout: 4000,
         env,
       });
-      const first = stdout
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .find(Boolean);
-      return first || null;
+      return preferWindowsExecutable(
+        stdout.split(/\r?\n/).map((line) => line.trim()),
+      );
     }
     const { stdout } = await execFileAsync('which', [bin], {
       timeout: 4000,
@@ -238,17 +295,8 @@ async function probeBackend(
     apiKeyMasked: null as string | null,
     apiKeyConfigured: false,
     configuredBinPath: stored.binPath,
+    loginAction: null as AgentLoginAction | null,
   };
-
-  if (id === 'stub') {
-    return {
-      ...base,
-      ready: true,
-      installed: true,
-      resolvedBin: null,
-      detail: 'Sempre disponível',
-    };
-  }
 
   if (info.authMode === 'apiKey') {
     const key = await resolveProviderApiKey(id);
@@ -263,6 +311,12 @@ async function probeBackend(
       detail: ready
         ? `API key configurada (${maskApiKey(key)})`
         : `Configure a API key na mesa (ou ${info.apiKeyEnv} no .env)`,
+      loginAction: loginActionFor(id, {
+        authMode: info.authMode,
+        label: info.label,
+        ready,
+        installed: ready,
+      }),
     };
   }
 
@@ -274,6 +328,24 @@ async function probeBackend(
 
   const resolved = await resolveCliBinary(id, preferred);
   if (resolved) {
+    const auth = await probeCliAuthentication(id, resolved);
+    if (!auth.authenticated) {
+      return {
+        ...base,
+        ready: false,
+        installed: true,
+        resolvedBin: resolved,
+        detail:
+          auth.detail ||
+          `CLI encontrado, mas falta login. ${info.loginHint ?? ''}`.trim(),
+        loginAction: loginActionFor(id, {
+          authMode: info.authMode,
+          label: info.label,
+          ready: false,
+          installed: true,
+        }),
+      };
+    }
     return {
       ...base,
       ready: true,
@@ -281,10 +353,12 @@ async function probeBackend(
       resolvedBin: resolved,
       detail: [
         `CLI encontrado: ${resolved}`,
+        auth.detail,
         info.loginHint,
       ]
         .filter(Boolean)
         .join(' · '),
+      loginAction: null,
     };
   }
 
@@ -303,6 +377,7 @@ async function probeBackend(
     installed: false,
     resolvedBin: info.defaultBin,
     detail,
+    loginAction: null,
   };
 }
 
@@ -324,7 +399,7 @@ export async function listAgentBackendStatuses(): Promise<{
 export async function resolveBackendExecutable(
   id: AgentBackendId,
 ): Promise<string | null> {
-  if (id === 'cursor' || id === 'stub') return null;
+  if (id === 'cursor') return null;
   const info = AGENT_INSTALL_INFO[id];
   const stored = await providerConfigStore.get(id);
   const preferred = [

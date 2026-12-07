@@ -42,4 +42,13 @@ describe('agy-result', () => {
       reasoningTokens: 74,
     });
   });
+
+  it('extrai summary/usage de stream-json', () => {
+    const stream = [
+      '{"event":"init","conversation_id":"x"}',
+      `{"event":"result","result":${SAMPLE}}`,
+    ].join('\n');
+    expect(extractAgySummary(stream, '')).toContain('Corrigi o picker');
+    expect(extractAgyUsage(stream, '')?.totalTokens).toBe(13179);
+  });
 });

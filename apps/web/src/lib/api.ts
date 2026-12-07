@@ -4,7 +4,6 @@ const API_URL =
 
 export type AgentBackendId =
   | "cursor"
-  | "stub"
   | "antigravity"
   | "claude-code"
   | "codex";
@@ -134,6 +133,20 @@ export type OrderAgentProgress = {
   runUsage?: OrderAgentUsage | null;
 };
 
+export type OrderAttachment = {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  path: string;
+};
+
+export type CreateOrderAttachment = {
+  name: string;
+  mimeType?: string;
+  contentBase64: string;
+};
+
 export type Order = {
   id: string;
   utterance: string;
@@ -155,6 +168,7 @@ export type Order = {
   agentId: string | null;
   workSessionId: string | null;
   undoBaseline: string | null;
+  attachments?: OrderAttachment[];
   createdAt: string;
   updatedAt: string;
 };
@@ -175,6 +189,7 @@ export function createOrder(input: {
   source?: "voice" | "text" | "device";
   projectSlug?: string | null;
   workSessionId?: string | null;
+  attachments?: CreateOrderAttachment[];
 }) {
   return request<Order>("/orders", {
     method: "POST",
@@ -314,6 +329,18 @@ export type AgentBackendInfo = {
 
 export type ProviderAuthMode = "apiKey" | "cli" | "none";
 
+export type AgentLoginAction =
+  | {
+      kind: "cli-login";
+      label: string;
+      utterance: string;
+    }
+  | {
+      kind: "external";
+      label: string;
+      url: string;
+    };
+
 export type AgentBackendStatus = AgentBackendInfo & {
   summary: string;
   docsUrl: string;
@@ -331,12 +358,92 @@ export type AgentBackendStatus = AgentBackendInfo & {
   apiKeyMasked: string | null;
   apiKeyConfigured: boolean;
   configuredBinPath: string | null;
+  loginAction: AgentLoginAction | null;
 };
 
 export function listAgentBackends() {
   return request<{ backends: AgentBackendStatus[]; default: AgentBackendId }>(
     "/agent/backends",
   );
+}
+
+export type DeskLoginPhase =
+  | "idle"
+  | "starting"
+  | "awaiting_browser"
+  | "succeeded"
+  | "failed"
+  | "cancelled";
+
+export type DeskLoginStatus = {
+  target: AgentBackendId;
+  label: string;
+  phase: DeskLoginPhase;
+  detail: string | null;
+  openedUrl: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+};
+
+/** Login CLI direto (sem criar pedido na mesa). */
+export function startAgentBackendLogin(id: AgentBackendId) {
+  return request<{ ok: boolean; login: DeskLoginStatus }>(
+    `/agent/backends/${encodeURIComponent(id)}/login`,
+    { method: "POST" },
+  );
+}
+
+export function getAgentBackendLogin(id: AgentBackendId) {
+  return request<{ login: DeskLoginStatus }>(
+    `/agent/backends/${encodeURIComponent(id)}/login`,
+  );
+}
+
+export function cancelAgentBackendLogin(id: AgentBackendId) {
+  return request<{ ok: boolean; login: DeskLoginStatus }>(
+    `/agent/backends/${encodeURIComponent(id)}/login`,
+    { method: "DELETE" },
+  );
+}
+
+export type PlanKind =
+  | "free"
+  | "pro"
+  | "team"
+  | "api"
+  | "chatgpt"
+  | "demo"
+  | "unknown";
+
+export type UsageBucket = {
+  id: string;
+  label: string;
+  usedPercent: number;
+  remainingFraction: number | null;
+  resetAt: string | null;
+  window: string | null;
+  description: string | null;
+};
+
+export type ProviderAccountUsage = {
+  provider: AgentBackendId;
+  label: string;
+  ready: boolean;
+  planLabel: string;
+  planKind: PlanKind;
+  updatedAt: string;
+  source: "live" | "inferred" | "unavailable";
+  detail: string | null;
+  buckets: UsageBucket[];
+};
+
+export type AccountUsageSnapshot = {
+  updatedAt: string;
+  providers: ProviderAccountUsage[];
+};
+
+export function listAccountUsage() {
+  return request<AccountUsageSnapshot>("/agent/usage");
 }
 
 export function updateAgentBackendConfig(

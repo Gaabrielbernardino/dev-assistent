@@ -4,7 +4,6 @@ import { FormEvent, useEffect, useId, useRef, useState } from "react";
 import type { AgentBackendId, AgentBackendStatus } from "@/lib/api";
 import { updateAgentBackendConfig } from "@/lib/api";
 import { providerIconSrc } from "./agent-icons";
-import { ProviderBrandMark } from "./provider-brand";
 
 export function ProviderPicker({
   backends,
@@ -12,12 +11,18 @@ export function ProviderPicker({
   disabled,
   onChange,
   onRefresh,
+  onLogin,
 }: {
   backends: AgentBackendStatus[];
   selectedId: AgentBackendId | null;
   disabled?: boolean;
   onChange: (next: AgentBackendId) => void;
   onRefresh?: () => void;
+  /** Dispara login CLI direto. `popup` preserva gesto do clique (anti-bloqueio). */
+  onLogin?: (
+    backend: AgentBackendStatus,
+    opts?: { popup: Window | null },
+  ) => void | Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   const [configuringId, setConfiguringId] = useState<AgentBackendId | null>(
@@ -26,6 +31,7 @@ export function ProviderPicker({
   const [binPath, setBinPath] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [saving, setSaving] = useState(false);
+  const [loggingInId, setLoggingInId] = useState<AgentBackendId | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
   const rootRef = useRef<HTMLSpanElement | null>(null);
   const listId = useId();
@@ -116,6 +122,37 @@ export function ProviderPicker({
     }
   }
 
+  async function onClickLogin(backend: AgentBackendStatus) {
+    const action = backend.loginAction;
+    if (!action) return;
+    if (action.kind === "external") {
+      window.open(action.url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (!onLogin) return;
+    // Abre já no gesto do clique — senão o browser bloqueia depois do await.
+    const popup = window.open("about:blank", "_blank");
+    setLoggingInId(backend.id);
+    setConfigError(null);
+    try {
+      onChange(backend.id);
+      await onLogin(backend, { popup });
+      setOpen(false);
+      setConfiguringId(null);
+    } catch (err) {
+      try {
+        popup?.close();
+      } catch {
+        // ignore
+      }
+      setConfigError(
+        err instanceof Error ? err.message : "Falha ao iniciar login",
+      );
+    } finally {
+      setLoggingInId(null);
+    }
+  }
+
   return (
     <span ref={rootRef} className="relative inline-flex items-center">
       <button
@@ -126,14 +163,20 @@ export function ProviderPicker({
         aria-controls={listId}
         onClick={() => setOpen((value) => !value)}
         className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition disabled:opacity-45 ${
-          selected.ready
-            ? "border-[#111]/18 bg-white/80 text-[var(--ink)] hover:border-[#111]/40"
-            : "border-[#9a6b16]/35 bg-[#9a6b16]/10 text-[#7a5512] hover:border-[#9a6b16]/55"
+          open
+            ? selected.ready
+              ? "border-[#111]/40 bg-white text-[var(--ink)]"
+              : "border-[#9a6b16]/55 bg-[#9a6b16]/14 text-[#7a5512]"
+            : selected.ready
+              ? "border-[#111]/18 bg-white/80 text-[var(--ink)] hover:border-[#111]/40"
+              : "border-[#9a6b16]/35 bg-[#9a6b16]/10 text-[#7a5512] hover:border-[#9a6b16]/55"
         }`}
         title={
           selected.ready
-            ? selected.summary
-            : (selected.detail ?? "Provider precisa de configuração")
+            ? "Agente configurado e pronto para uso"
+            : selected.installed
+              ? (selected.detail ?? "CLI instalado — falta login")
+              : (selected.detail ?? "Provider precisa de configuração")
         }
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -150,7 +193,7 @@ export function ProviderPicker({
             selected.ready ? "bg-[#0b6f66]" : "bg-[#9a6b16]"
           }`}
         />
-        Agente: {selected.label}
+        {selected.label}
         {!selected.ready ? " · configurar" : ""}
       </button>
 
@@ -158,79 +201,167 @@ export function ProviderPicker({
         <div
           id={listId}
           role="listbox"
-          className="absolute left-0 top-[calc(100%+0.4rem)] z-30 w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-[var(--line)] bg-[#f7f6f2] shadow-[0_18px_40px_-24px_rgba(17,17,17,0.55)]"
+          aria-label="Agentes"
+          className="absolute left-0 top-[calc(100%+0.4rem)] z-30 w-[min(22rem,calc(100vw-2rem))] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] overflow-hidden rounded-2xl border border-[var(--line)] bg-[#f4f3ef] shadow-[0_20px_48px_-28px_rgba(17,17,17,0.6)]"
         >
-          <div className="flex items-center justify-between border-b border-[var(--line)] px-3 py-2">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#111]/45">
-              Executor do pedido
+          <div className="flex items-center justify-between px-3.5 pb-2 pt-3">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[#111]/40">
+              Agentes
             </p>
             {onRefresh ? (
               <button
                 type="button"
-                className="text-[11px] text-[var(--muted)] underline-offset-2 hover:underline"
+                className="rounded-md px-1.5 py-0.5 text-[11px] text-[var(--muted)] transition hover:bg-[#111]/06 hover:text-[var(--ink)]"
                 onClick={() => onRefresh()}
               >
                 Atualizar
               </button>
             ) : null}
           </div>
-          <ul className="max-h-[28rem] space-y-1 overflow-y-auto p-1.5">
+
+          <ul className="max-h-[28rem] space-y-1.5 overflow-y-auto px-2 pb-2">
             {backends.map((backend) => {
               const active = backend.id === selected.id;
               const isConfiguring = configuringId === backend.id;
-              const detailLine =
+              const readyCopy = "Configurado e pronto para uso";
+              const missingDetail =
                 backend.detail?.trim() ||
-                (backend.id === "stub"
-                  ? "Sempre disponível · sem SDK/CLI"
-                  : backend.loginHint || " ");
+                backend.loginHint?.trim() ||
+                null;
+              const missingLabel = backend.installed
+                ? "faltando login"
+                : "faltando";
+
               return (
                 <li key={backend.id}>
                   <div
-                    className={`rounded-xl border px-3 py-2.5 transition ${
+                    className={`rounded-xl transition duration-150 ${
                       active
-                        ? "border-[#111]/14 bg-white shadow-[0_8px_20px_-16px_rgba(17,17,17,0.5)]"
-                        : "border-transparent hover:border-[#111]/08 hover:bg-white/70"
+                        ? "bg-white shadow-[0_10px_28px_-20px_rgba(17,17,17,0.55)] ring-1 ring-[#111]/12"
+                        : "bg-white/55 hover:bg-white/90 hover:ring-1 hover:ring-[#111]/08"
                     }`}
                   >
                     <button
                       type="button"
                       role="option"
                       aria-selected={active}
-                      className="grid w-full grid-rows-[auto_2.5rem_1.25rem] gap-1 text-left"
+                      className="flex w-full items-start gap-3 px-3 pt-3 text-left"
                       onClick={() => {
                         onChange(backend.id);
                         setOpen(true);
                       }}
                     >
-                      <div className="flex h-5 items-center justify-between gap-2">
-                        <ProviderBrandMark id={backend.id} />
-                        <span
-                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                            backend.ready
-                              ? "bg-[#1ad4c5]/18 text-[#0b6f66]"
-                              : "bg-[#9a6b16]/15 text-[#7a5512]"
-                          }`}
-                        >
-                          {backend.ready ? "pronto" : "faltando"}
-                        </span>
-                      </div>
-                      <p className="line-clamp-2 text-[11px] leading-snug text-[var(--muted)]">
-                        {backend.summary}
-                      </p>
-                      <p
-                        className="truncate font-[family-name:var(--font-mono)] text-[10px] leading-none text-[#111]/50"
-                        title={detailLine.trim() || undefined}
+                      <span
+                        aria-hidden
+                        className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                          backend.ready
+                            ? "bg-[#0b6f66]/08"
+                            : "bg-[#9a6b16]/10"
+                        }`}
                       >
-                        {detailLine}
-                      </p>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={providerIconSrc(backend.id)}
+                          alt=""
+                          width={20}
+                          height={20}
+                          className="h-5 w-5 object-contain"
+                        />
+                      </span>
+
+                      <span className="min-w-0 flex-1 pb-1">
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-medium text-[var(--ink)]">
+                            {backend.label}
+                          </span>
+                          <span
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                              backend.ready
+                                ? "bg-[#0b6f66]/12 text-[#0b6f66]"
+                                : "bg-[#9a6b16]/14 text-[#7a5512]"
+                            }`}
+                          >
+                            <span
+                              aria-hidden
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                backend.ready ? "bg-[#0b6f66]" : "bg-[#9a6b16]"
+                              }`}
+                            />
+                            {backend.ready ? "pronto" : missingLabel}
+                          </span>
+                        </span>
+
+                        {backend.ready ? (
+                          <span className="mt-1 block text-[12px] leading-snug text-[#0b6f66]/90">
+                            {readyCopy}
+                          </span>
+                        ) : (
+                          <span className="mt-1 block text-[12px] leading-snug text-[var(--muted)]">
+                            {missingDetail || backend.summary}
+                          </span>
+                        )}
+
+                        {active ? (
+                          <span className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.06em] text-[#111]/40">
+                            <span
+                              aria-hidden
+                              className="inline-block h-1 w-1 rounded-full bg-[#0b6f66]"
+                            />
+                            Em uso
+                          </span>
+                        ) : null}
+                      </span>
                     </button>
 
-                    <div className="mt-2 flex h-7 items-center gap-2">
+                    {!backend.ready && backend.installSteps.length > 0 ? (
+                      <div className="mx-3 mb-1 space-y-1.5 rounded-lg bg-[#9a6b16]/08 px-2.5 py-2">
+                        <ol className="list-decimal space-y-1 pl-4 text-[11px] leading-relaxed text-[#111]/75">
+                          {backend.installSteps.map((step) => (
+                            <li key={step}>{step}</li>
+                          ))}
+                        </ol>
+                      </div>
+                    ) : null}
+
+                    <div className="flex items-center gap-2 px-3 pb-2.5 pt-1">
                       {backend.authMode !== "none" ? (
-                        <>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {backend.loginAction ? (
+                            backend.loginAction.kind === "external" ? (
+                              <a
+                                href={backend.loginAction.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="rounded-full bg-[#0b6f66] px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-[#095c55]"
+                                onClick={(event) => event.stopPropagation()}
+                              >
+                                {backend.loginAction.label}
+                              </a>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={
+                                  disabled || loggingInId === backend.id
+                                }
+                                className="rounded-full bg-[#0b6f66] px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-[#095c55] disabled:opacity-45"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void onClickLogin(backend);
+                                }}
+                              >
+                                {loggingInId === backend.id
+                                  ? "No navegador…"
+                                  : backend.loginAction.label}
+                              </button>
+                            )
+                          ) : null}
                           <button
                             type="button"
-                            className="rounded-full border border-[#111]/18 bg-white/80 px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink)] hover:border-[#111]/40"
+                            className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                              isConfiguring
+                                ? "bg-[#111]/08 text-[var(--ink)]"
+                                : "text-[var(--muted)] hover:bg-[#111]/06 hover:text-[var(--ink)]"
+                            }`}
                             onClick={(event) => {
                               event.stopPropagation();
                               setConfiguringId(
@@ -244,14 +375,14 @@ export function ProviderPicker({
                             href={backend.docsUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="rounded-full border border-transparent px-2.5 py-0.5 text-[11px] font-medium text-[#0b6f66] underline-offset-2 hover:underline"
+                            className="rounded-full px-2.5 py-1 text-[11px] font-medium text-[#0b6f66] transition hover:bg-[#0b6f66]/08"
                             onClick={(event) => event.stopPropagation()}
                           >
                             Docs
                           </a>
-                        </>
+                        </div>
                       ) : (
-                        <span className="text-[11px] text-[#111]/35">
+                        <span className="px-1 text-[11px] text-[#111]/35">
                           Sem configuração
                         </span>
                       )}
@@ -259,22 +390,13 @@ export function ProviderPicker({
 
                     {isConfiguring && configuring ? (
                       <form
-                        className="mt-2 space-y-2 rounded-lg border border-[var(--line)] bg-white/90 p-2.5"
+                        className="mx-2 mb-2 space-y-2.5 rounded-xl border border-[var(--line)] bg-[#fafaf7] p-3"
                         onSubmit={(event) => void onSaveConfig(event)}
                         onClick={(event) => event.stopPropagation()}
                       >
-                        {!configuring.ready &&
-                        configuring.installSteps.length > 0 ? (
-                          <ol className="list-decimal space-y-1 rounded-lg border border-[#9a6b16]/20 bg-[#9a6b16]/06 px-2.5 py-2 pl-5 text-[11px] leading-relaxed text-[#111]/75">
-                            {configuring.installSteps.map((step) => (
-                              <li key={step}>{step}</li>
-                            ))}
-                          </ol>
-                        ) : null}
-
                         {configuring.authMode === "apiKey" ? (
                           <>
-                            <label className="block space-y-1">
+                            <label className="block space-y-1.5">
                               <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#111]/45">
                                 API key
                               </span>
@@ -289,7 +411,7 @@ export function ProviderPicker({
                                     ? `Atual: ${configuring.apiKeyMasked}`
                                     : "Cole a key…"
                                 }
-                                className="w-full rounded-lg border border-[var(--line)] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#111]/35"
+                                className="w-full rounded-lg border border-[var(--line)] bg-white px-2.5 py-2 text-xs outline-none transition focus:border-[#111]/35"
                                 autoComplete="off"
                               />
                             </label>
@@ -308,7 +430,7 @@ export function ProviderPicker({
 
                         {configuring.authMode === "cli" ? (
                           <>
-                            <label className="block space-y-1">
+                            <label className="block space-y-1.5">
                               <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#111]/45">
                                 Caminho do CLI (opcional)
                               </span>
@@ -323,13 +445,21 @@ export function ProviderPicker({
                                   configuring.defaultBin ||
                                   "C:\\caminho\\para\\cli.exe"
                                 }
-                                className="w-full rounded-lg border border-[var(--line)] bg-white px-2.5 py-1.5 font-[family-name:var(--font-mono)] text-[11px] outline-none focus:border-[#111]/35"
+                                className="w-full rounded-lg border border-[var(--line)] bg-white px-2.5 py-2 font-[family-name:var(--font-mono)] text-[11px] outline-none transition focus:border-[#111]/35"
                                 autoComplete="off"
                               />
                             </label>
                             {configuring.loginHint ? (
                               <p className="text-[11px] leading-relaxed text-[var(--muted)]">
                                 {configuring.loginHint}
+                              </p>
+                            ) : null}
+                            {configuring.resolvedBin ? (
+                              <p
+                                className="truncate font-[family-name:var(--font-mono)] text-[10px] text-[#111]/45"
+                                title={configuring.resolvedBin}
+                              >
+                                Atual: {configuring.resolvedBin}
                               </p>
                             ) : null}
                           </>
@@ -344,7 +474,7 @@ export function ProviderPicker({
                         <button
                           type="submit"
                           disabled={saving}
-                          className="rounded-full bg-[var(--ink)] px-3 py-1.5 text-[11px] font-medium text-white disabled:opacity-45"
+                          className="rounded-full bg-[var(--ink)] px-3.5 py-1.5 text-[11px] font-medium text-white transition hover:bg-[#2a2a2a] disabled:opacity-45"
                         >
                           {saving ? "Salvando…" : "Salvar"}
                         </button>

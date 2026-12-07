@@ -28,6 +28,19 @@ function modelDisplayName(model: CursorModelInfo): string {
   return model.displayName || model.id;
 }
 
+function effortSideParams(model: CursorModelInfo | null | undefined) {
+  return (model?.parameters ?? []).filter((parameter) => {
+    const key = `${parameter.id} ${parameter.displayName || ""}`.toLowerCase();
+    return (
+      key.includes("effort") ||
+      key.includes("reasoning") ||
+      key.includes("fast") ||
+      parameter.id === "optimize_for" ||
+      key.includes("optimize")
+    );
+  });
+}
+
 export function formatModelSelectionLabel(
   selection: ModelSelection | null | undefined,
   models: CursorModelInfo[],
@@ -102,7 +115,7 @@ export function ModelPicker({
   const focusModelId = draftModelId || selectedId;
   const focusModel =
     models.find((model) => model.id === focusModelId) ?? models[0] ?? null;
-  const sideParams = focusModel?.parameters ?? [];
+  const sideParams = effortSideParams(focusModel);
   const summary = formatModelSelectionLabel(selection, models) || "—";
 
   useEffect(() => {
@@ -139,7 +152,7 @@ export function ModelPicker({
   function pickModel(id: string) {
     const model = models.find((item) => item.id === id);
     const next = buildSelection(models, selection, id);
-    if (model?.parameters?.length) {
+    if (effortSideParams(model).length > 0) {
       setDraftModelId(id);
       return;
     }
@@ -183,19 +196,25 @@ export function ModelPicker({
         ) : (
           <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[#0b6f66]" />
         )}
-        Modelo: {summary}
+        {summary}
       </button>
 
       {open ? (
         <div
           id={listId}
-          className="absolute left-0 top-[calc(100%+0.4rem)] z-30 flex overflow-hidden rounded-2xl border border-[var(--line)] bg-white shadow-[0_18px_40px_-24px_rgba(17,17,17,0.55)]"
+          className="absolute left-0 top-[calc(100%+0.4rem)] z-30 flex origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] overflow-hidden rounded-2xl border border-[var(--line)] bg-[#f4f3ef] shadow-[0_20px_48px_-28px_rgba(17,17,17,0.6)]"
         >
-          <ul
-            role="listbox"
-            aria-label={label}
-            className="max-h-72 min-w-[13.5rem] overflow-y-auto p-1"
-          >
+          <div className="flex min-w-[13.5rem] flex-col bg-white/70">
+            <div className="px-3.5 pb-1.5 pt-3">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[#111]/40">
+                {label}
+              </p>
+            </div>
+            <ul
+              role="listbox"
+              aria-label={label}
+              className="max-h-72 overflow-y-auto px-1.5 pb-1.5"
+            >
             {models.map((model) => {
               const active = model.id === focusModelId;
               return (
@@ -229,7 +248,7 @@ export function ModelPicker({
                       ) : null}
                       <span className="truncate">{modelDisplayName(model)}</span>
                     </span>
-                    {model.parameters?.length ? (
+                    {effortSideParams(model).length > 0 ? (
                       <span
                         aria-hidden
                         className={`text-[10px] transition duration-150 ${
@@ -245,15 +264,16 @@ export function ModelPicker({
                 </li>
               );
             })}
-          </ul>
+            </ul>
+          </div>
 
           {sideParams.length > 0 ? (
             <div
               role="listbox"
               aria-label="Nível do modelo"
-              className="max-h-72 min-w-[8.5rem] border-l border-[var(--line)] bg-[var(--paper)]/90 p-1"
+              className="max-h-72 min-w-[8.5rem] border-l border-[var(--line)] bg-white/40 px-1.5 pb-1.5"
             >
-              <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-[#111]/45">
+              <p className="px-2.5 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.1em] text-[#111]/40">
                 {sideParams[0]?.displayName || "Nível"}
               </p>
               {sideParams.map((parameter) => {

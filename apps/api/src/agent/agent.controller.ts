@@ -2,8 +2,10 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Param,
+  Post,
   Put,
   Query,
 } from '@nestjs/common';
@@ -12,11 +14,18 @@ import {
   listAgentBackendStatuses,
   resolveProviderApiKey,
 } from './backends/cli-status.js';
+import {
+  cancelDeskCliLogin,
+  getDeskLoginStatus,
+  isCliLoginTarget,
+  startDeskCliLogin,
+} from './backends/desk-cli-login.js';
 import { providerConfigStore } from './backends/provider-config.store.js';
 import {
   getAgentBackend,
   resolveAgentBackendId,
 } from './backends/registry.js';
+import { listAccountUsage } from './account-usage.js';
 import { listProviderModels } from './provider-models.js';
 
 @Controller('agent')
@@ -24,6 +33,41 @@ export class AgentController {
   @Get('backends')
   async listBackends() {
     return listAgentBackendStatuses();
+  }
+
+  @Post('backends/:id/login')
+  async startLogin(@Param('id') id: string) {
+    const providerId = id.trim().toLowerCase();
+    if (!isCliLoginTarget(providerId)) {
+      throw new BadRequestException(
+        'Este agente não tem login CLI direto (use Configurar / API key).',
+      );
+    }
+    const status = await startDeskCliLogin(providerId);
+    return { ok: status.phase !== 'failed', login: status };
+  }
+
+  @Get('backends/:id/login')
+  getLogin(@Param('id') id: string) {
+    const providerId = id.trim().toLowerCase();
+    if (!isCliLoginTarget(providerId)) {
+      throw new BadRequestException('Provider sem login CLI');
+    }
+    return { login: getDeskLoginStatus(providerId) };
+  }
+
+  @Delete('backends/:id/login')
+  cancelLogin(@Param('id') id: string) {
+    const providerId = id.trim().toLowerCase();
+    if (!isCliLoginTarget(providerId)) {
+      throw new BadRequestException('Provider sem login CLI');
+    }
+    return { ok: true, login: cancelDeskCliLogin(providerId) };
+  }
+
+  @Get('usage')
+  async listUsage() {
+    return listAccountUsage();
   }
 
   @Put('backends/:id/config')
@@ -40,10 +84,6 @@ export class AgentController {
     if (!isAgentBackendId(providerId)) {
       throw new BadRequestException('Provider inválido');
     }
-    if (providerId === 'stub') {
-      throw new BadRequestException('Stub não precisa de configuração');
-    }
-
     await providerConfigStore.patch(providerId, {
       binPath: body.binPath,
       apiKey: body.apiKey,

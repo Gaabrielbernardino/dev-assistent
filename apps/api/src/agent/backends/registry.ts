@@ -8,11 +8,9 @@ import { antigravityBackend } from './antigravity.backend.js';
 import { claudeCodeBackend } from './claude-code.backend.js';
 import { codexBackend } from './codex.backend.js';
 import { cursorBackend } from './cursor.backend.js';
-import { stubBackend } from './stub.backend.js';
 
 const backends: Record<AgentBackendId, AgentBackend> = {
   cursor: cursorBackend,
-  stub: stubBackend,
   antigravity: antigravityBackend,
   'claude-code': claudeCodeBackend,
   codex: codexBackend,
@@ -30,9 +28,12 @@ export function resolveAgentBackendId(
   preferred?: string | null,
 ): AgentBackendId {
   const fromArg = preferred?.trim().toLowerCase();
+  // Stub demo removido — pedidos/sessões antigas caem no Cursor.
+  if (fromArg === 'stub') return 'cursor';
   if (fromArg && isAgentBackendId(fromArg)) return fromArg;
 
   const fromEnv = process.env.AGENT_PROVIDER?.trim().toLowerCase();
+  if (fromEnv === 'stub') return 'cursor';
   if (fromEnv && isAgentBackendId(fromEnv)) return fromEnv;
 
   return 'cursor';

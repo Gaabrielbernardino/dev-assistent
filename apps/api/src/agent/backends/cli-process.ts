@@ -5,11 +5,17 @@ import {
 import type { Readable } from 'node:stream';
 import type { AgentProgress } from '../agent-progress.js';
 import type { AgentRunInput, AgentRunResult } from '../backend.js';
+import { formatAttachmentsPromptBlock } from '../../orders/order-attachments.js';
 import {
   extractFollowUps,
   FOLLOWUPS_PROMPT_HINT,
 } from '../follow-ups.js';
 import type { RunTokenUsage } from '../run-usage.js';
+import {
+  createUserActionOpener,
+  looksLikeInteractiveLogin,
+} from './open-user-action.js';
+import { toSpawnableCli } from './spawnable-cli.js';
 
 export type CliCommand = {
   command: string;
@@ -33,7 +39,11 @@ export type CliBackendConfig = {
   extractUsage?: (stdout: string, stderr: string) => RunTokenUsage | null;
 };
 
-type CliChild = ChildProcessByStdio<null, Readable, Readable>;
+type CliChild = ChildProcessByStdio<
+  import('node:stream').Writable,
+  Readable,
+  Readable
+>;
 
 type ActiveCli = {
   child: CliChild;
@@ -43,13 +53,15 @@ type ActiveCli = {
 const active = new Map<string, ActiveCli>();
 const HEARTBEAT_EVERY_MS = 8_000;
 
-/** Evita hang clássico de git/editor/credencial em spawn sem TTY. */
+/**
+ * Evita hang de git/editor em spawn sem TTY.
+ * Não força CI=1: vários CLIs (codex login) usam CI para NÃO abrir o browser.
+ */
 function headlessCliEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const gitEditor =
     process.platform === 'win32' ? 'cmd.exe /c exit 0' : 'true';
-  return {
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
-    CI: process.env.CI || '1',
     NO_COLOR: '1',
     TERM: process.env.TERM || 'dumb',
     GIT_EDITOR: process.env.GIT_EDITOR || gitEditor,
@@ -59,6 +71,10 @@ function headlessCliEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     VISUAL: process.env.VISUAL || gitEditor,
     ...extra,
   };
+  if (process.env.AGENT_CLI_FORCE_CI === '1') {
+    env.CI = '1';
+  }
+  return env;
 }
 
 export function buildAgentPrompt(input: AgentRunInput): string {
@@ -80,10 +96,12 @@ export function buildAgentPrompt(input: AgentRunInput): string {
     intentHint,
     'Execute o pedido do usuário neste repositório local.',
     'Ambiente headless: não abra editor interativo; em git commit use sempre -m "mensagem".',
+    'Se o pedido for login/OAuth (codex login, claude auth, etc.): execute o comando, imprima a URL de autorização assim que existir (texto puro, sem esperar o usuário terminar), e deixe o processo em background até o login concluir. A mesa abre o navegador automaticamente.',
     'Nunca apague, limpe nem altere a pasta apps/data/ (projetos, sessão, pedidos).',
     'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',
     FOLLOWUPS_PROMPT_HINT,
     ...prior,
+    ...formatAttachmentsPromptBlock(input.attachments),
     '',
     `Pedido do usuário: ${input.utterance}`,
   ].join('\n');
@@ -105,39 +123,43 @@ export async function runCliBackend(
     eventCount: 1,
   });
 
+  const spawnable = toSpawnableCli(cmd.command, cmd.args);
+
   let child: CliChild;
   try {
     // Nunca shell:true — no Windows o cmd.exe reparseia o prompt
     // multilinha (ex.: "é" vira argumento solto) e os CLIs falham.
-    // stdin ignore: alguns CLIs esperam EOF em stdin mesmo com -p.
-    child = spawn(cmd.command, cmd.args, {
+    // stdin pipe+end: Codex lê stdin se estiver “piped” e com `ignore`
+    // pode ficar ~30s em “Reading additional input from stdin…”.
+    child = spawn(spawnable.command, spawnable.args, {
       cwd: input.localPath,
       env: headlessCliEnv(cmd.env),
       shell: false,
       windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
     });
+    child.stdin.end();
   } catch (error) {
     const message =
       error instanceof Error ? error.message : 'Falha ao iniciar o processo';
     return {
       ok: false,
-      summary: `Não foi possível iniciar ${config.label} (${cmd.command}): ${message}. Verifique se o CLI está instalado e no PATH.`,
+      summary: `Não foi possível iniciar ${config.label} (${spawnable.command}): ${message}. Verifique se o CLI está instalado e no PATH.`,
     };
   }
 
-  const handle: ActiveCli = {
-    child,
-    cancelled: false,
-  };
-  active.set(orderId, handle);
+  registerActiveCli(orderId, child);
+  const handle = active.get(orderId)!;
 
   let latestProgress: AgentProgress | null = null;
   let eventCount = 1;
   let sawOutput = false;
+  let conversationId: string | null = null;
+  let waitingUserAction = false;
   const stdoutChunks: string[] = [];
   const stderrChunks: string[] = [];
   const startedAt = Date.now();
+  const userActions = createUserActionOpener();
 
   const pushProgress = async (progress: AgentProgress) => {
     latestProgress = progress;
@@ -146,6 +168,19 @@ export async function runCliBackend(
     } catch {
       // best-effort
     }
+  };
+
+  const noteOpenedUrls = async (urls: string[]) => {
+    if (urls.length === 0) return;
+    waitingUserAction = true;
+    eventCount += 1;
+    await pushProgress({
+      phase: 'Ação do usuário: navegador aberto',
+      detail: urls[0],
+      toolName: 'user-action',
+      lastEventAt: new Date().toISOString(),
+      eventCount,
+    });
   };
 
   eventCount += 1;
@@ -173,16 +208,58 @@ export async function runCliBackend(
     });
   }, HEARTBEAT_EVERY_MS);
 
+  const taskLogPoller = setInterval(() => {
+    if (handle.cancelled || !conversationId) return;
+    if (!waitingUserAction && config.id !== 'antigravity') return;
+    void userActions.pollAgyTaskLogs(conversationId).then((urls) => {
+      if (urls.length > 0) void noteOpenedUrls(urls);
+    });
+  }, 2_000);
+
   const onLine = async (stream: 'stdout' | 'stderr', line: string) => {
     const trimmed = line.trim();
     if (!trimmed) return;
     sawOutput = true;
     eventCount += 1;
 
+    const convMatch = trimmed.match(
+      /"conversation_id"\s*:\s*"([0-9a-f-]{16,})"/i,
+    );
+    if (convMatch?.[1]) conversationId = convMatch[1];
+
+    const opened = userActions.openFromText(trimmed);
+    if (opened.length > 0) {
+      await noteOpenedUrls(opened);
+    }
+
+    if (
+      /background task/i.test(trimmed) ||
+      looksLikeInteractiveLogin(trimmed)
+    ) {
+      waitingUserAction = true;
+      if (conversationId) {
+        const fromLog = await userActions.pollAgyTaskLogs(conversationId);
+        if (fromLog.length > 0) await noteOpenedUrls(fromLog);
+      }
+    }
+
     if (config.mapProgressLine) {
       const mapped = config.mapProgressLine(stream, trimmed, latestProgress);
       if (mapped) {
-        await pushProgress({ ...mapped, eventCount });
+        const commandHint = mapped.detail || '';
+        if (looksLikeInteractiveLogin(commandHint)) {
+          waitingUserAction = true;
+        }
+        await pushProgress({
+          ...mapped,
+          eventCount,
+          phase:
+            waitingUserAction && /background|aguardando/i.test(mapped.phase)
+              ? mapped.phase.includes('navegador')
+                ? mapped.phase
+                : `${mapped.phase} — conclua no navegador`
+              : mapped.phase,
+        });
         return;
       }
     }
@@ -259,9 +336,13 @@ export async function runCliBackend(
   });
 
   clearInterval(heartbeatTimer);
-  active.delete(orderId);
+  clearInterval(taskLogPoller);
+  const cancelled = unregisterActiveCli(orderId);
 
-  if (handle.cancelled) {
+  // Última chance: URL só no resumo final.
+  userActions.openFromText(stdoutChunks.join('') + '\n' + stderrChunks.join(''));
+
+  if (cancelled || handle.cancelled) {
     return {
       ok: false,
       cancelled: true,
@@ -335,6 +416,19 @@ export async function runCliBackend(
       ],
     },
   };
+}
+
+export function registerActiveCli(
+  orderId: string,
+  child: CliChild,
+): void {
+  active.set(orderId, { child, cancelled: false });
+}
+
+export function unregisterActiveCli(orderId: string): boolean {
+  const handle = active.get(orderId);
+  active.delete(orderId);
+  return Boolean(handle?.cancelled);
 }
 
 export async function cancelCliBackend(orderId: string): Promise<boolean> {

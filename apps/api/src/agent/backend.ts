@@ -5,14 +5,12 @@ import type { RunUsageSnapshot } from './run-usage.js';
 /** Providers conhecidos. Novos SDKs entram aqui + em `backends/`. */
 export type AgentBackendId =
   | 'cursor'
-  | 'stub'
   | 'antigravity'
   | 'claude-code'
   | 'codex';
 
 export const AGENT_BACKEND_IDS: AgentBackendId[] = [
   'cursor',
-  'stub',
   'antigravity',
   'claude-code',
   'codex',
@@ -21,6 +19,14 @@ export const AGENT_BACKEND_IDS: AgentBackendId[] = [
 export type AgentModelSelection = {
   id: string;
   params?: { id: string; value: string }[];
+};
+
+export type AgentRunAttachment = {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  path: string;
 };
 
 export type AgentRunInput = {
@@ -32,6 +38,8 @@ export type AgentRunInput = {
   agentId?: string | null;
   priorSummaries?: string[];
   modelSelection?: AgentModelSelection | null;
+  /** Arquivos/imagens anexados ao pedido. */
+  attachments?: AgentRunAttachment[];
   onProgress?: (progress: AgentProgress) => void | Promise<void>;
 };
 

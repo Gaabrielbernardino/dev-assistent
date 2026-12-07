@@ -18,6 +18,27 @@ describe('cli-process helpers', () => {
     expect(prompt).toContain('```followups');
   });
 
+  it('inclui anexos no prompt', () => {
+    const prompt = buildAgentPrompt({
+      utterance: 'olhe a imagem',
+      intent: 'review',
+      projectName: 'demo',
+      localPath: '/tmp/demo',
+      attachments: [
+        {
+          id: 'a1',
+          name: 'tela.png',
+          mimeType: 'image/png',
+          size: 12,
+          path: 'C:\\data\\tela.png',
+        },
+      ],
+    });
+    expect(prompt).toContain('Anexos do usuário');
+    expect(prompt).toContain('tela.png');
+    expect(prompt).toContain('C:\\data\\tela.png');
+  });
+
   it('resolveBin usa env e fallback', () => {
     const key = 'DEV_ASSISTENT_TEST_BIN';
     process.env[key] = 'my-agy';

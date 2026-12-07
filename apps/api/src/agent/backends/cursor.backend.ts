@@ -23,6 +23,7 @@ export const cursorBackend: AgentBackend = {
       agentId: input.agentId,
       priorSummaries: input.priorSummaries,
       modelSelection: (input.modelSelection ?? null) as ModelSelection | null,
+      attachments: input.attachments,
       onProgress: input.onProgress,
     });
   },

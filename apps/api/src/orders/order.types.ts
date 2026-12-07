@@ -13,15 +13,32 @@ export type OrderSource = 'voice' | 'text' | 'device';
 
 export type OrderAgentProvider =
   | 'cursor'
-  | 'stub'
   | 'antigravity'
   | 'claude-code'
-  | 'codex';
+  | 'codex'
+  /** @deprecated removido do seletor; pedidos antigos podem ainda trazer. */
+  | 'stub';
 
 export type OrderFollowUp = {
   label: string;
   utterance: string;
   recommended?: boolean;
+};
+
+/** Arquivo anexado ao pedido (salvo em apps/data/order-attachments/). */
+export type OrderAttachment = {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  /** Caminho absoluto no disco da mesa. */
+  path: string;
+};
+
+export type CreateOrderAttachmentDto = {
+  name: string;
+  mimeType?: string;
+  contentBase64: string;
 };
 
 export type OrderAgentProgress = {
@@ -84,6 +101,8 @@ export type Order = {
   workSessionId: string | null;
   /** Commit-ish git do working tree antes da execução (para Desfazer). */
   undoBaseline: string | null;
+  /** Arquivos/imagens enviados com o pedido. */
+  attachments: OrderAttachment[];
   createdAt: string;
   updatedAt: string;
 };
@@ -94,6 +113,8 @@ export type CreateOrderDto = {
   /** Contexto da mesa (ex.: query da Ask); precede a sessão global na interpretação. */
   projectSlug?: string | null;
   workSessionId?: string | null;
+  /** Anexos (base64) — imagens, docs, etc. */
+  attachments?: CreateOrderAttachmentDto[];
 };
 
 export type ListOrdersQuery = {

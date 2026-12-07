@@ -4,7 +4,6 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
-  FormEvent,
   Suspense,
   useEffect,
   useMemo,
@@ -29,6 +28,8 @@ import {
   rejectOrder,
   setSessionModel,
   setSessionProvider,
+  startAgentBackendLogin,
+  getAgentBackendLogin,
   undoOrder,
   type AgentBackendId,
   type AgentBackendStatus,
@@ -60,12 +61,17 @@ import {
 import { modelBrandIconSrc, providerIconSrc } from "./agent-icons";
 import { formatModelSelectionLabel, ModelPicker } from "./model-picker";
 import { ProviderPicker } from "./provider-picker";
+import { AccountUsageMenu } from "./account-usage-panel";
 import { AgentUsagePanel } from "./agent-usage-ui";
 import {
   AgentRunningPanel,
   OrderOutcomeHint,
   StatusPill,
 } from "./order-status-ui";
+import {
+  FloatingComposer,
+  type PendingAttachment,
+} from "./floating-composer";
 
 function sourceLabel(source: Order["source"] | undefined): string {
   if (source === "voice") return "voz";
@@ -100,7 +106,6 @@ function AskPageContent() {
   );
   const [defaultAgentProvider, setDefaultAgentProvider] =
     useState<AgentBackendId>("cursor");
-  const composerEndRef = useRef<HTMLDivElement | null>(null);
   const queueScrollRef = useRef<HTMLDivElement | null>(null);
   const newSessionInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -327,10 +332,14 @@ function AskPageContent() {
     void refreshWorkSessions(sessionsProjectSlug);
   }, [sessionsProjectSlug]);
 
-  async function submitUtterance(utterance: string, source: "voice" | "text") {
+  async function submitUtterance(
+    utterance: string,
+    source: "voice" | "text",
+    pendingAttachments: PendingAttachment[] = [],
+  ) {
     const text = utterance.trim();
-    if (!text) {
-      setError("Diga ou escreva um pedido.");
+    if (!text && pendingAttachments.length === 0) {
+      setError("Diga, escreva ou anexe um arquivo.");
       return;
     }
     setBusy(true);
@@ -338,10 +347,15 @@ function AskPageContent() {
     try {
       const scope = orderContextFromAsk(searchParams, session);
       const created = await createOrder({
-        utterance: text,
+        utterance: text || "Analise os arquivos anexados a este pedido.",
         source,
         projectSlug: scope.projectSlug ?? null,
         workSessionId: scope.workSessionId ?? null,
+        attachments: pendingAttachments.map((item) => ({
+          name: item.name,
+          mimeType: item.mimeType,
+          contentBase64: item.contentBase64,
+        })),
       });
       setOrder(created);
       if (created.projectSlug) {
@@ -350,9 +364,6 @@ function AskPageContent() {
       void refreshHistory();
       void refreshSession();
       speech.setTranscript("");
-      requestAnimationFrame(() => {
-        composerEndRef.current?.scrollIntoView({ block: "end" });
-      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao enviar pedido");
     } finally {
@@ -393,6 +404,84 @@ function AskPageContent() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function onAgentLogin(
+    backend: AgentBackendStatus,
+    opts?: { popup?: Window | null },
+  ) {
+    const action = backend.loginAction;
+    if (!action || action.kind !== "cli-login") return;
+    const popup = opts?.popup ?? null;
+
+    let openedInUi = false;
+    const openCapturedUrl = (url: string | null) => {
+      if (!url || openedInUi) return;
+      openedInUi = true;
+      try {
+        if (popup && !popup.closed) {
+          popup.location.href = url;
+          return;
+        }
+      } catch {
+        // ignore
+      }
+      window.open(url, "_blank", "noopener,noreferrer");
+    };
+
+    await onProviderChange(backend.id);
+    const started = await startAgentBackendLogin(backend.id);
+    if (started.login.phase === "failed") {
+      try {
+        popup?.close();
+      } catch {
+        // ignore
+      }
+      throw new Error(started.login.detail || "Falha ao iniciar login");
+    }
+    openCapturedUrl(started.login.openedUrl);
+
+    // Antigravity: login é numa janela do `agy` (sem URL pra mesa).
+    if (backend.id === "antigravity") {
+      const deadline = Date.now() + 15 * 60_000;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 2500));
+        const fresh = await listAgentBackends();
+        setAgentBackends(fresh.backends);
+        if (fresh.backends.find((item) => item.id === backend.id)?.ready) {
+          try {
+            popup?.close();
+          } catch {
+            // ignore
+          }
+          return;
+        }
+      }
+      throw new Error(
+        "Login Antigravity ainda não confirmado — conclua no agy e clique Atualizar.",
+      );
+    }
+
+    // Claude / Codex: acompanha OAuth até o CLI terminar.
+    const deadline = Date.now() + 15 * 60_000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const { login } = await getAgentBackendLogin(backend.id);
+      openCapturedUrl(login.openedUrl);
+      if (login.phase === "succeeded") {
+        await refreshAgentBackends();
+        return;
+      }
+      if (login.phase === "failed" || login.phase === "cancelled") {
+        throw new Error(login.detail || "Login não concluído");
+      }
+      const fresh = await listAgentBackends();
+      setAgentBackends(fresh.backends);
+      if (fresh.backends.find((item) => item.id === backend.id)?.ready) {
+        return;
+      }
+    }
+    throw new Error("Login expirou — tente de novo.");
   }
 
   const effectiveProvider =
@@ -520,14 +609,13 @@ function AskPageContent() {
     }
   }
 
-  async function onTextSubmit(event: FormEvent) {
-    event.preventDefault();
-    await submitUtterance(speech.transcript, "text");
-  }
-
-  async function onVoiceSend() {
-    speech.stop();
-    await submitUtterance(speech.transcript, "voice");
+  async function onComposerSubmit(payload: {
+    text: string;
+    attachments: PendingAttachment[];
+  }) {
+    const source = speech.status === "listening" ? "voice" : "text";
+    if (speech.status === "listening") speech.stop();
+    await submitUtterance(payload.text, source, payload.attachments);
   }
 
   async function onConfirm() {
@@ -678,10 +766,24 @@ function AskPageContent() {
       return "Agente pronto — mic indisponível; use o campo de texto.";
     }
     if (!order) {
-      return "Agente pronto — crie um pedido no histórico.";
+      return "Agente pronto — digite, fale ou anexe um arquivo.";
     }
     return "Agente pronto.";
   }, [busy, listening, showFallbackHint, order]);
+
+  const composerContextBits = useMemo(() => {
+    const bits: string[] = [];
+    if (session?.activeProjectSlug) bits.push(session.activeProjectSlug);
+    const activeWs = workSessions.find(
+      (ws) => ws.id === session?.activeWorkSessionId,
+    );
+    if (activeWs?.title) bits.push(activeWs.title);
+    return bits;
+  }, [
+    session?.activeProjectSlug,
+    session?.activeWorkSessionId,
+    workSessions,
+  ]);
 
   const filteredQueue = useMemo(() => {
     return history.filter((item) => {
@@ -733,6 +835,7 @@ function AskPageContent() {
           <span className="hidden font-[family-name:var(--font-mono)] text-[11px] uppercase tracking-[0.06em] text-[#111]/45 sm:inline">
             Mesa de pedidos
           </span>
+          <AccountUsageMenu />
           <Link href="/app/projects" className="hover:text-[var(--ink)]">
             Projetos
           </Link>
@@ -793,6 +896,7 @@ function AskPageContent() {
                       disabled={busy || order?.status === "running"}
                       onChange={(next) => void onProviderChange(next)}
                       onRefresh={() => void refreshAgentBackends()}
+                      onLogin={(backend, opts) => onAgentLogin(backend, opts)}
                     />
                   ) : null}
                   {showModelPicker ? (
@@ -801,7 +905,7 @@ function AskPageContent() {
                       selection={modelSelection}
                       disabled={busy || order?.status === "running"}
                       onChange={(next) => void onModelChange(next)}
-                      label={`Modelos ${effectiveProvider}`}
+                      label="Modelos"
                     />
                   ) : null}
                   <button
@@ -829,6 +933,7 @@ function AskPageContent() {
                       disabled={busy || order?.status === "running"}
                       onChange={(next) => void onProviderChange(next)}
                       onRefresh={() => void refreshAgentBackends()}
+                      onLogin={(backend, opts) => onAgentLogin(backend, opts)}
                     />
                   ) : null}
                   {showModelPicker ? (
@@ -837,7 +942,7 @@ function AskPageContent() {
                       selection={modelSelection}
                       disabled={busy || order?.status === "running"}
                       onChange={(next) => void onModelChange(next)}
-                      label={`Modelos ${effectiveProvider}`}
+                      label="Modelos"
                     />
                   ) : null}
                 </>
@@ -987,7 +1092,7 @@ function AskPageContent() {
             <div className="flex-1 px-3 py-3 sm:px-4">
               {datedQueue.length === 0 ? (
                 <div className="flex min-h-[8rem] items-center justify-center rounded-2xl border border-dashed border-[var(--line)] px-4 py-8 text-center text-sm text-[var(--muted)]">
-                  Nenhum pedido ainda. Use o campo abaixo para criar o primeiro.
+                  Nenhum pedido ainda. Use o composer no final da mesa.
                 </div>
               ) : (
                 <div className="space-y-5">
@@ -1045,89 +1150,19 @@ function AskPageContent() {
                 </div>
               )}
             </div>
-
-            {/* Novo pedido no final do histórico */}
-            <div
-              ref={composerEndRef}
-              className="sticky bottom-0 shrink-0 border-t border-[var(--line)] bg-[#e6e5df]/95 px-3 py-3 backdrop-blur-sm sm:px-4"
-            >
-              <p className="mb-2 text-xs font-medium text-[var(--ink)]">
-                Novo pedido
-              </p>
-              <div className="mb-2 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => (listening ? speech.stop() : speech.start())}
-                  disabled={!speech.canUseVoice || busy}
-                  aria-pressed={listening}
-                  className={`rounded-full px-4 py-1.5 text-xs font-medium transition disabled:opacity-45 ${
-                    listening
-                      ? "bg-[#c23b3b] text-white"
-                      : "bg-[var(--ink)] text-[#f3f2ee] hover:bg-[#2a2a2a]"
-                  }`}
-                >
-                  {listening ? "Parar mic" : "Falar"}
-                </button>
-                {speech.transcript && !listening ? (
-                  <button
-                    type="button"
-                    onClick={() => void onVoiceSend()}
-                    disabled={busy}
-                    className="rounded-full border border-[#111]/25 px-3.5 py-1.5 text-xs font-medium transition hover:border-[#111]/55 disabled:opacity-45"
-                  >
-                    Enviar voz
-                  </button>
-                ) : null}
-              </div>
-              <form
-                onSubmit={onTextSubmit}
-                className="flex min-w-0 flex-col gap-2"
-              >
-                <label htmlFor="utterance" className="sr-only">
-                  Novo pedido
-                </label>
-                <textarea
-                  id="utterance"
-                  value={speech.transcript}
-                  onChange={(e) => speech.setTranscript(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key !== "Enter" || e.shiftKey) return;
-                    e.preventDefault();
-                    if (busy) return;
-                    void submitUtterance(speech.transcript, "text");
-                  }}
-                  rows={2}
-                  className="w-full resize-none rounded-xl border border-[var(--line)] bg-white/90 px-3 py-2 text-sm outline-none transition placeholder:text-[#111]/35 focus:border-[#111]/35"
-                  placeholder={
-                    showFallbackHint
-                      ? "Escreva o pedido… (Enter envia)"
-                      : 'Ex.: "ajuste o layout da ask" — Enter envia'
-                  }
-                />
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="rounded-full bg-[var(--ink)] px-4 py-2 text-sm font-medium text-[#f3f2ee] transition hover:bg-[#2a2a2a] disabled:opacity-45"
-                >
-                  Enviar pedido
-                </button>
-              </form>
-            </div>
           </div>
         </aside>
 
         <section
           aria-label="Mesa de trabalho"
-          className="flex min-h-0 min-w-0 flex-col bg-white/55"
+          className="relative flex min-h-0 min-w-0 flex-col bg-white/55"
         >
           {!order ? (
-            <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-              <p className="text-lg font-semibold tracking-tight">
-                Mesa vazia
-              </p>
+            <div className="flex h-full flex-col items-center justify-center gap-3 px-6 pb-36 text-center">
+              <p className="text-lg font-semibold tracking-tight">Mesa vazia</p>
               <p className="max-w-sm text-sm leading-relaxed text-[var(--muted)]">
-                Crie um pedido no final do histórico. A mesa mostra o trabalho
-                em foco — confirmação, execução e resultado.
+                Digite, fale ou anexe um arquivo no composer abaixo. A mesa
+                mostra o trabalho em foco — confirmação, execução e resultado.
               </p>
             </div>
           ) : (
@@ -1144,6 +1179,13 @@ function AskPageContent() {
                     >
                       {order.utterance || "(pedido vazio)"}
                     </h2>
+                    {order.attachments && order.attachments.length > 0 ? (
+                      <p className="mt-1 text-[11px] text-[var(--muted)]">
+                        {order.attachments.length} anexo
+                        {order.attachments.length === 1 ? "" : "s"}:{" "}
+                        {order.attachments.map((a) => a.name).join(", ")}
+                      </p>
+                    ) : null}
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
                       <StatusPill status={order.status} size="md" />
                       <span>{order.projectSlug ?? "sem projeto"}</span>
@@ -1167,9 +1209,7 @@ function AskPageContent() {
                                 ? "Antigravity"
                                 : effectiveProvider === "codex"
                                   ? "Codex"
-                                  : effectiveProvider === "stub"
-                                    ? "Stub"
-                                    : "Cursor"}
+                                  : "Cursor"}
                           </span>
                         </>
                       ) : null}
@@ -1249,7 +1289,7 @@ function AskPageContent() {
                 </div>
               </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-4 sm:py-3">
+              <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 pb-36 sm:px-4 sm:py-3">
                 <div className="flex w-full max-w-none flex-col gap-3">
                   {order.message &&
                   order.status !== "rejected" &&
@@ -1417,6 +1457,17 @@ function AskPageContent() {
               </div>
             </>
           )}
+          <FloatingComposer
+            value={speech.transcript}
+            onChange={speech.setTranscript}
+            onSubmit={onComposerSubmit}
+            busy={busy || order?.status === "running"}
+            listening={listening}
+            canUseVoice={speech.canUseVoice}
+            onMicToggle={() => (listening ? speech.stop() : speech.start())}
+            showFallbackHint={showFallbackHint}
+            contextBits={composerContextBits}
+          />
         </section>
       </div>
     </main>

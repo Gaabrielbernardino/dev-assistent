@@ -7,7 +7,6 @@ import { statusLabel, statusTone } from "./ask-labels";
 
 const PROVIDER_LABEL: Record<AgentBackendId, string> = {
   cursor: "Cursor",
-  stub: "Stub",
   antigravity: "Antigravity",
   "claude-code": "Claude Code",
   codex: "Codex",

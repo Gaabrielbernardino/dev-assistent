@@ -21,6 +21,8 @@ import {
   stallAbortMessage,
   STALL_CHECK_EVERY_MS,
 } from './stall-watchdog.js';
+import { formatAttachmentsPromptBlock } from '../orders/order-attachments.js';
+import type { AgentRunAttachment } from './backend.js';
 
 export type CursorRunInput = {
   utterance: string;
@@ -33,6 +35,7 @@ export type CursorRunInput = {
   priorSummaries?: string[];
   /** Modelo escolhido na mesa (Auto ou ID fixo). */
   modelSelection?: ModelSelection | null;
+  attachments?: AgentRunAttachment[];
   /** Atualiza o pedido com o progresso live do stream. */
   onProgress?: (progress: AgentProgress) => void | Promise<void>;
 };
@@ -68,6 +71,8 @@ function buildPrompt(
     ? `Intenção detectada pelo controlador: ${input.intent}.`
     : 'Intenção não classificada; interprete o pedido.';
 
+  const attachmentLines = formatAttachmentsPromptBlock(input.attachments);
+
   if (opts.resumed) {
     return [
       'Continuação da conversa no Dev Assistant (mesmo projeto).',
@@ -76,6 +81,7 @@ function buildPrompt(
       'Execute o pedido do usuário. Não peça confirmação de novo salvo risco grave não previsto.',
       'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',
       FOLLOWUPS_PROMPT_HINT,
+      ...attachmentLines,
       '',
       `Pedido do usuário: ${input.utterance}`,
     ].join('\n');
@@ -98,6 +104,7 @@ function buildPrompt(
     'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',
     FOLLOWUPS_PROMPT_HINT,
     ...prior,
+    ...attachmentLines,
     `Pedido do usuário: ${input.utterance}`,
   ].join('\n');
 }

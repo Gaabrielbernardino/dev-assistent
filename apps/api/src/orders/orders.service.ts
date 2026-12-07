@@ -6,7 +6,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import type { AgentProgress } from '../agent/agent-progress.js';
 import type { AgentBackendId } from '../agent/backend.js';
+import {
+  resolveCliLoginFromUtterance,
+  runDirectCliLogin,
+} from '../agent/backends/cli-login.js';
+import { cancelCliBackend } from '../agent/backends/cli-process.js';
 import { listAgentBackendStatuses } from '../agent/backends/cli-status.js';
 import { getAgentBackend } from '../agent/backends/registry.js';
 import {
@@ -17,6 +23,7 @@ import { interpretUtterance } from '../orchestrator/orchestrator.client.js';
 import { ProjectsService } from '../projects/projects.service.js';
 import { SessionService } from '../session/session.service.js';
 import { WorkSessionsService } from '../work-sessions/work-sessions.service.js';
+import { saveOrderAttachments } from './order-attachments.js';
 import type { CreateOrderDto, ListOrdersQuery, Order } from './order.types.js';
 import { OrdersStore } from './orders.store.js';
 
@@ -58,13 +65,17 @@ export class OrdersService {
   }
 
   async create(dto: CreateOrderDto): Promise<Order> {
-    const utterance = dto.utterance?.trim() ?? '';
+    const attachmentInputs = Array.isArray(dto.attachments)
+      ? dto.attachments
+      : [];
+    let utterance = dto.utterance?.trim() ?? '';
     const source = dto.source ?? 'text';
     const now = new Date().toISOString();
+    const orderId = randomUUID();
 
-    if (!utterance) {
+    if (!utterance && attachmentInputs.length === 0) {
       const order = this.normalize({
-        id: randomUUID(),
+        id: orderId,
         utterance: '',
         source,
         projectSlug: null,
@@ -84,6 +95,7 @@ export class OrdersService {
         agentId: null,
         workSessionId: null,
         undoBaseline: null,
+        attachments: [],
         createdAt: now,
         updatedAt: now,
       });
@@ -93,6 +105,12 @@ export class OrdersService {
       });
       return order;
     }
+
+    if (!utterance && attachmentInputs.length > 0) {
+      utterance = 'Analise os arquivos anexados a este pedido.';
+    }
+
+    const attachments = await saveOrderAttachments(orderId, attachmentInputs);
 
     const projects = await this.projectsService.list();
     const explicitProjectSlug = dto.projectSlug?.trim() || null;
@@ -156,7 +174,7 @@ export class OrdersService {
     }
 
     let order = this.normalize({
-      id: randomUUID(),
+      id: orderId,
       utterance,
       source: interpreted.source,
       projectSlug: interpreted.projectSlug,
@@ -176,6 +194,7 @@ export class OrdersService {
       agentId: null,
       workSessionId,
       undoBaseline: null,
+      attachments,
       createdAt: now,
       updatedAt: now,
     });
@@ -275,6 +294,12 @@ export class OrdersService {
         `Falha ao cancelar run ${backend.id} do pedido ${id}`,
         error as Error,
       );
+    }
+    // Login CLI direto (e qualquer spawn em cli-process) usa o mesmo mapa.
+    try {
+      await cancelCliBackend(id);
+    } catch {
+      // best-effort
     }
 
     // Sessão do provider inchada após cancel → próximo pedido começa limpo.
@@ -428,7 +453,18 @@ export class OrdersService {
 
     const { backends: backendStatuses } = await listAgentBackendStatuses();
     const status = backendStatuses.find((item) => item.id === backend.id);
-    if (status && !status.ready) {
+    const loginRequest = resolveCliLoginFromUtterance(
+      normalized.utterance,
+      backend.id,
+    );
+    // Login CLI: permitir mesmo com ready=false no agente da mesa
+    // (bin do alvo instalado; falta só auth).
+    const loginTargetStatus = loginRequest
+      ? backendStatuses.find((item) => item.id === loginRequest.target)
+      : null;
+    const allowLoginWhileUnready =
+      Boolean(loginRequest) && Boolean(loginTargetStatus?.installed);
+    if (status && !status.ready && !allowLoginWhileUnready) {
       const steps = status.installSteps.map((step, i) => `${i + 1}. ${step}`).join('\n');
       return this.patchOrder(orderId, {
         status: 'failed',
@@ -496,6 +532,7 @@ export class OrdersService {
       priorSummaries,
       modelSelection,
       agentProvider: backend.id,
+      attachments: normalized.attachments,
     });
 
     return running;
@@ -590,11 +627,17 @@ export class OrdersService {
       priorSummaries: string[];
       modelSelection?: { id: string; params?: { id: string; value: string }[] } | null;
       agentProvider: AgentBackendId;
+      attachments?: Order['attachments'];
     },
   ): Promise<void> {
     const backend = getAgentBackend(input.agentProvider);
+    const loginRequest = resolveCliLoginFromUtterance(
+      input.utterance,
+      input.agentProvider,
+    );
+    const effectiveProvider = loginRequest?.target ?? backend.id;
     try {
-      const result = await backend.run(orderId, {
+      const runInput = {
         utterance: input.utterance,
         intent: input.intent,
         projectName: input.projectName,
@@ -602,19 +645,25 @@ export class OrdersService {
         agentId: input.agentId,
         priorSummaries: input.priorSummaries,
         modelSelection: input.modelSelection,
-        onProgress: (progress) => this.reportProgress(orderId, progress),
-      });
+        attachments: input.attachments ?? [],
+        onProgress: (progress: AgentProgress) =>
+          this.reportProgress(orderId, progress),
+      };
+      // Login OAuth dos CLIs: processo direto (servidor :1455 vivo até o callback).
+      const result = loginRequest
+        ? await runDirectCliLogin(orderId, runInput, loginRequest)
+        : await backend.run(orderId, runInput);
       if (result.cancelled || result.stalled || !result.ok) {
         await this.workSessionsService.setProviderSession(
           input.workSessionId,
           null,
-          backend.id,
+          effectiveProvider,
         );
       } else if (result.agentId) {
         await this.workSessionsService.setProviderSession(
           input.workSessionId,
           result.agentId,
-          backend.id,
+          effectiveProvider,
         );
         await this.projectsService.setProviderSessionId(
           input.projectSlug,
@@ -623,13 +672,13 @@ export class OrdersService {
       }
       await this.finishExecution(orderId, {
         ...result,
-        agentProvider: backend.id,
+        agentProvider: effectiveProvider,
       });
     } catch (error) {
       this.logger.error(`Falha no runner do pedido ${orderId}`, error as Error);
       await this.finishExecution(orderId, {
         ok: false,
-        agentProvider: backend.id,
+        agentProvider: effectiveProvider,
         summary:
           error instanceof Error
             ? error.message
@@ -765,6 +814,7 @@ export class OrdersService {
       agentId: order.agentId ?? null,
       workSessionId: order.workSessionId ?? null,
       undoBaseline: order.undoBaseline ?? null,
+      attachments: Array.isArray(order.attachments) ? order.attachments : [],
     };
   }
 }

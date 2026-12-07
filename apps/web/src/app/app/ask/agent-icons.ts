@@ -2,7 +2,6 @@ import type { AgentBackendId } from "@/lib/api";
 
 const PROVIDER_ICON: Record<AgentBackendId, string> = {
   cursor: "/agent-icons/cursor.svg",
-  stub: "/agent-icons/cursor.svg",
   antigravity: "/agent-icons/antigravity-color.svg",
   "claude-code": "/agent-icons/claude-color.svg",
   codex: "/agent-icons/codex-color.svg",

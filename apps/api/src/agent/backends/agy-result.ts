@@ -1,3 +1,4 @@
+import type { AgentProgress } from '../agent-progress.js';
 import type { RunTokenUsage } from '../run-usage.js';
 
 export type AgyUsageRaw = {
@@ -19,8 +20,32 @@ export type AgyJsonResult = {
   error?: string;
 };
 
+type AgyStreamEvent = {
+  event?: string;
+  result?: AgyJsonResult;
+  step_update?: {
+    state?: string;
+    step_type?: string;
+    tool_name?: string;
+    text_delta?: string;
+    tool_info?: {
+      name?: string;
+      parameters?: Record<string, unknown>;
+      output?: string;
+    };
+  };
+};
+
 function asNumber(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function tryParseJson(text: string): unknown | null {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
 }
 
 /** Extrai o último objeto JSON de stdout (agy --output-format json). */
@@ -28,27 +53,35 @@ export function parseAgyJson(stdout: string): AgyJsonResult | null {
   const text = stdout.trim();
   if (!text) return null;
 
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    if (parsed && typeof parsed === 'object') {
-      return parsed as AgyJsonResult;
-    }
-  } catch {
-    // tenta último bloco {...} se houver ruído
+  const direct = tryParseJson(text);
+  if (direct && typeof direct === 'object') {
+    return direct as AgyJsonResult;
   }
 
   const start = text.lastIndexOf('{');
   const end = text.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
-  try {
-    const parsed = JSON.parse(text.slice(start, end + 1)) as unknown;
-    if (parsed && typeof parsed === 'object') {
-      return parsed as AgyJsonResult;
-    }
-  } catch {
-    return null;
+  const sliced = tryParseJson(text.slice(start, end + 1));
+  if (sliced && typeof sliced === 'object') {
+    return sliced as AgyJsonResult;
   }
   return null;
+}
+
+/** Último evento `result` do NDJSON (agy --output-format stream-json). */
+export function parseAgyStreamResult(stdout: string): AgyJsonResult | null {
+  let latest: AgyJsonResult | null = null;
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('{')) continue;
+    const parsed = tryParseJson(trimmed);
+    if (!parsed || typeof parsed !== 'object') continue;
+    const event = parsed as AgyStreamEvent;
+    if (event.event === 'result' && event.result) {
+      latest = event.result;
+    }
+  }
+  return latest;
 }
 
 export function mapAgyUsage(raw: AgyUsageRaw | null | undefined): RunTokenUsage | null {
@@ -60,7 +93,11 @@ export function mapAgyUsage(raw: AgyUsageRaw | null | undefined): RunTokenUsage 
   const reasoningTokens = asNumber(raw.thinking_tokens);
   const totalTokens =
     asNumber(raw.total_tokens) ||
-    inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens + reasoningTokens;
+    inputTokens +
+      outputTokens +
+      cacheReadTokens +
+      cacheWriteTokens +
+      reasoningTokens;
   if (totalTokens <= 0) return null;
   return {
     inputTokens,
@@ -72,10 +109,10 @@ export function mapAgyUsage(raw: AgyUsageRaw | null | undefined): RunTokenUsage 
   };
 }
 
-export function extractAgySummary(stdout: string, stderr: string): string | null {
-  const parsed = parseAgyJson(stdout) || parseAgyJson(stderr);
+function summaryFromResult(parsed: AgyJsonResult | null): string | null {
   if (!parsed) return null;
-  const response = typeof parsed.response === 'string' ? parsed.response.trim() : '';
+  const response =
+    typeof parsed.response === 'string' ? parsed.response.trim() : '';
   if (response) return response;
   if (typeof parsed.error === 'string' && parsed.error.trim()) {
     return parsed.error.trim();
@@ -83,7 +120,142 @@ export function extractAgySummary(stdout: string, stderr: string): string | null
   return null;
 }
 
+export function extractAgySummary(stdout: string, stderr: string): string | null {
+  return (
+    summaryFromResult(parseAgyStreamResult(stdout)) ||
+    summaryFromResult(parseAgyJson(stdout)) ||
+    summaryFromResult(parseAgyJson(stderr))
+  );
+}
+
 export function extractAgyUsage(stdout: string, stderr: string): RunTokenUsage | null {
+  const fromStream = parseAgyStreamResult(stdout);
+  if (fromStream?.usage) return mapAgyUsage(fromStream.usage);
   const parsed = parseAgyJson(stdout) || parseAgyJson(stderr);
   return mapAgyUsage(parsed?.usage);
+}
+
+function commandFromToolInfo(
+  toolInfo: { parameters?: Record<string, unknown> } | undefined,
+): string | null {
+  const params = toolInfo?.parameters;
+  if (!params) return null;
+  for (const key of ['CommandLine', 'command', 'cmd', 'Command']) {
+    const value = params[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+/** Mensagens de stderr do agy sobre background tasks → texto claro na mesa. */
+export function mapAgyIdleBackgroundLine(line: string): AgentProgress | null {
+  const lower = line.toLowerCase();
+  if (
+    !lower.includes('background task') &&
+    !lower.includes('print timeout') &&
+    !lower.includes('agy_error')
+  ) {
+    return null;
+  }
+
+  const taskMatch =
+    line.match(/\(([^)]+),\s*running\s+\d+s\)/i) ||
+    line.match(/description":"([^"]+)"/i);
+  const task = taskMatch?.[1]?.trim();
+
+  if (lower.includes('print timeout') || lower.includes('deadline')) {
+    return {
+      phase: 'Antigravity: tempo esgotado aguardando ação do usuário',
+      detail: task
+        ? `Tarefa: ${task}. Se o navegador não abriu, rode o comando no terminal.`
+        : 'Login/OAuth não concluído a tempo. Reenvie ou autentique no terminal.',
+      toolName: 'antigravity',
+      lastEventAt: new Date().toISOString(),
+      eventCount: 0,
+    };
+  }
+
+  return {
+    phase: task
+      ? `Aguardando você: ${task}`
+      : 'Aguardando ação do usuário (login / background)',
+    detail:
+      'A mesa tenta abrir o navegador automaticamente. Conclua o login e o agente segue.',
+    toolName: task || 'background',
+    lastEventAt: new Date().toISOString(),
+    eventCount: 0,
+  };
+}
+
+export function mapAgyProgressLine(
+  stream: 'stdout' | 'stderr',
+  line: string,
+  previous: AgentProgress | null,
+): AgentProgress | null {
+  const idle = mapAgyIdleBackgroundLine(line);
+  if (idle) {
+    return {
+      ...idle,
+      eventCount: (previous?.eventCount ?? 0) + 1,
+    };
+  }
+
+  if (stream !== 'stdout' || !line.startsWith('{')) return null;
+  const parsed = tryParseJson(line);
+  if (!parsed || typeof parsed !== 'object') return null;
+  const event = parsed as AgyStreamEvent;
+
+  if (event.event === 'step_update' && event.step_update) {
+    const step = event.step_update;
+    const toolName = step.tool_name || step.tool_info?.name || null;
+    const command = commandFromToolInfo(step.tool_info);
+    if (step.step_type === 'tool' && step.state === 'ACTIVE') {
+      return {
+        phase: toolName
+          ? `Antigravity: ${toolName}`
+          : 'Antigravity: ferramenta…',
+        detail: command,
+        toolName,
+        lastEventAt: new Date().toISOString(),
+        eventCount: (previous?.eventCount ?? 0) + 1,
+      };
+    }
+    if (step.step_type === 'tool' && step.state === 'DONE') {
+      return {
+        phase: toolName
+          ? `Antigravity: ${toolName} ok`
+          : 'Antigravity: ferramenta ok',
+        detail: command,
+        toolName,
+        lastEventAt: new Date().toISOString(),
+        eventCount: (previous?.eventCount ?? 0) + 1,
+      };
+    }
+    if (step.step_type === 'agent_response' && step.state === 'ACTIVE') {
+      const delta = step.text_delta?.trim();
+      return {
+        phase: 'Antigravity respondendo…',
+        detail: delta ? delta.slice(0, 200) : previous?.detail ?? null,
+        toolName: previous?.toolName ?? null,
+        lastEventAt: new Date().toISOString(),
+        eventCount: (previous?.eventCount ?? 0) + 1,
+      };
+    }
+  }
+
+  if (event.event === 'result' && event.result) {
+    const status = event.result.status || 'done';
+    return {
+      phase:
+        status === 'SUCCESS'
+          ? 'Antigravity concluiu'
+          : `Antigravity: ${status}`,
+      detail: event.result.error?.slice(0, 240) || null,
+      toolName: 'antigravity',
+      lastEventAt: new Date().toISOString(),
+      eventCount: (previous?.eventCount ?? 0) + 1,
+    };
+  }
+
+  return null;
 }

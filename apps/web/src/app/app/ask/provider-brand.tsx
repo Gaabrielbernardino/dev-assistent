@@ -5,7 +5,6 @@ import { providerIconSrc } from "./agent-icons";
 
 const LABEL: Record<AgentBackendId, string> = {
   cursor: "Cursor",
-  stub: "Stub (demo)",
   antigravity: "Antigravity",
   "claude-code": "Claude Code",
   codex: "Codex",

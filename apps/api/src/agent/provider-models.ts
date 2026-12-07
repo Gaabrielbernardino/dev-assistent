@@ -48,19 +48,14 @@ const CLAUDE_FALLBACK: AgentModelInfo[] = [
   ]),
 ];
 
+/**
+ * Conta ChatGPT (OAuth) do Codex só aceita o modelo padrão da conta —
+ * `--model gpt-5.1-codex` etc. falha com "not supported when using Codex
+ * with a ChatGPT account". A mesa oferece `auto` (sem --model) + effort.
+ * Contas API Key podem listar modelos live via `codex models`.
+ */
 const CODEX_FALLBACK: AgentModelInfo[] = [
-  withEffortLevels('gpt-5.1-codex', 'GPT-5.1 Codex', [
-    'low',
-    'medium',
-    'high',
-  ]),
-  withEffortLevels('gpt-5.1', 'GPT-5.1', ['low', 'medium', 'high']),
-  withEffortLevels('o3', 'o3', ['low', 'medium', 'high']),
-  {
-    id: 'gpt-4.1',
-    displayName: 'GPT-4.1',
-    description: 'Modelo Codex clássico (sem níveis de effort).',
-  },
+  withEffortLevels('auto', 'Padrão da conta', ['low', 'medium', 'high']),
 ];
 
 const ANTIGRAVITY_FALLBACK: AgentModelInfo[] = [
@@ -289,9 +284,6 @@ async function listCodexModels(): Promise<ProviderModelsResult> {
 export async function listProviderModels(
   provider: AgentBackendId,
 ): Promise<ProviderModelsResult> {
-  if (provider === 'stub') {
-    return { provider, models: [], source: 'none' };
-  }
   if (provider === 'cursor') {
     const apiKey =
       process.env.CURSOR_API_KEY?.trim() ||
