@@ -9,9 +9,21 @@ import {
 
 type LogLine = {
   id: string;
-  kind: "cmd" | "out" | "err" | "meta";
+  kind: "cmd" | "out" | "warn" | "err" | "meta";
   text: string;
 };
+
+function classifyStderrKind(
+  text: string,
+  ok: boolean,
+): "warn" | "err" {
+  const lower = text.toLowerCase();
+  if (/\bwarning\b|warn:/.test(lower)) return "warn";
+  if (/\bfatal\b|\berror\b/.test(lower)) return "err";
+  // git costuma mandar info/progress em stderr mesmo com sucesso
+  if (ok) return "warn";
+  return "err";
+}
 
 const QUICK_ACTIONS: Array<{ id: GitActionId; label: string }> = [
   { id: "status", label: "status" },
@@ -25,6 +37,8 @@ const QUICK_ACTIONS: Array<{ id: GitActionId; label: string }> = [
   { id: "stash-push", label: "stash" },
   { id: "stash-pop", label: "pop" },
 ];
+
+const COMMIT_BUTTON_AFTER = "add";
 
 function TerminalIcon({ className }: { className?: string }) {
   return (
@@ -73,11 +87,14 @@ export function GitTerminalPanel({
 }) {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
+  const [commitOpen, setCommitOpen] = useState(false);
+  const [commitMessage, setCommitMessage] = useState("");
   const [running, setRunning] = useState(false);
   const [lines, setLines] = useState<LogLine[]>([]);
   const rootRef = useRef<HTMLSpanElement | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const commitInputRef = useRef<HTMLInputElement | null>(null);
   const panelId = useId();
 
   useEffect(() => {
@@ -85,10 +102,16 @@ export function GitTerminalPanel({
     function onPointerDown(event: MouseEvent) {
       if (!rootRef.current?.contains(event.target as Node)) {
         setOpen(false);
+        setCommitOpen(false);
       }
     }
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key !== "Escape") return;
+      if (commitOpen) {
+        setCommitOpen(false);
+        return;
+      }
+      setOpen(false);
     }
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKey);
@@ -96,13 +119,23 @@ export function GitTerminalPanel({
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, commitOpen]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setCommitOpen(false);
+      return;
+    }
+    if (commitOpen) return;
     const timer = window.setTimeout(() => inputRef.current?.focus(), 40);
     return () => window.clearTimeout(timer);
-  }, [open]);
+  }, [open, commitOpen]);
+
+  useEffect(() => {
+    if (!commitOpen) return;
+    const timer = window.setTimeout(() => commitInputRef.current?.focus(), 40);
+    return () => window.clearTimeout(timer);
+  }, [commitOpen]);
 
   useEffect(() => {
     const el = logRef.current;
@@ -127,8 +160,8 @@ export function GitTerminalPanel({
     }
     if (result.stderr) {
       batch.push({
-        id: `${Date.now()}-err`,
-        kind: "err",
+        id: `${Date.now()}-stderr`,
+        kind: classifyStderrKind(result.stderr, result.ok),
         text: result.stderr,
       });
     }
@@ -148,11 +181,15 @@ export function GitTerminalPanel({
     setLines((prev) => [...prev.slice(-80), ...batch]);
   }
 
-  async function runAction(action: GitActionId) {
+  async function runGitCall(body: {
+    action?: GitActionId;
+    input?: string;
+    argv?: string[];
+  }) {
     if (!enabled || disabled || running) return;
     setRunning(true);
     try {
-      appendResult(await runSessionGit({ action }));
+      appendResult(await runSessionGit(body));
     } catch (err) {
       setLines((prev) => [
         ...prev,
@@ -167,26 +204,27 @@ export function GitTerminalPanel({
     }
   }
 
+  async function runAction(action: GitActionId) {
+    setCommitOpen(false);
+    await runGitCall({ action });
+  }
+
+  async function onCommitSubmit(event: FormEvent) {
+    event.preventDefault();
+    const message = commitMessage.trim();
+    if (!message || !enabled || disabled || running) return;
+    setCommitMessage("");
+    setCommitOpen(false);
+    await runGitCall({ argv: ["commit", "-m", message] });
+  }
+
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     const line = input.trim();
     if (!line || !enabled || disabled || running) return;
-    setRunning(true);
     setInput("");
-    try {
-      appendResult(await runSessionGit({ input: line }));
-    } catch (err) {
-      setLines((prev) => [
-        ...prev,
-        {
-          id: `${Date.now()}-err`,
-          kind: "err",
-          text: err instanceof Error ? err.message : "Falha ao executar git",
-        },
-      ]);
-    } finally {
-      setRunning(false);
-    }
+    setCommitOpen(false);
+    await runGitCall({ input: line });
   }
 
   return (
@@ -221,7 +259,7 @@ export function GitTerminalPanel({
           id={panelId}
           role="dialog"
           aria-label="Terminal git"
-          className="absolute left-0 top-[calc(100%+0.4rem)] z-40 flex w-[min(28rem,calc(100vw-1.5rem))] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[#1a1b1a] shadow-[0_20px_48px_-28px_rgba(17,17,17,0.7)]"
+          className="absolute left-0 top-[calc(100%+0.4rem)] z-40 flex w-[min(36rem,calc(100vw-1.5rem))] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[#1a1b1a] shadow-[0_20px_48px_-28px_rgba(17,17,17,0.7)]"
         >
           <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
             <div className="min-w-0">
@@ -243,21 +281,76 @@ export function GitTerminalPanel({
 
           <div className="flex flex-wrap gap-1.5 border-b border-white/10 px-2.5 py-2">
             {QUICK_ACTIONS.map((action) => (
-              <button
-                key={action.id}
-                type="button"
-                disabled={running || disabled}
-                onClick={() => void runAction(action.id)}
-                className="rounded-md border border-white/12 bg-white/5 px-2 py-1 font-[family-name:var(--font-mono)] text-[11px] text-[#d7f5e8] transition hover:border-white/25 hover:bg-white/10 disabled:opacity-45"
-              >
-                {action.label}
-              </button>
+              <span key={action.id} className="contents">
+                <button
+                  type="button"
+                  disabled={running || disabled}
+                  onClick={() => void runAction(action.id)}
+                  className="rounded-md border border-white/12 bg-white/5 px-2 py-1 font-[family-name:var(--font-mono)] text-[11px] text-[#d7f5e8] transition hover:border-white/25 hover:bg-white/10 disabled:opacity-45"
+                >
+                  {action.label}
+                </button>
+                {action.id === COMMIT_BUTTON_AFTER ? (
+                  <button
+                    type="button"
+                    disabled={running || disabled}
+                    aria-expanded={commitOpen}
+                    onClick={() => setCommitOpen((prev) => !prev)}
+                    className={`rounded-md border px-2 py-1 font-[family-name:var(--font-mono)] text-[11px] transition disabled:opacity-45 ${
+                      commitOpen
+                        ? "border-[#9be7c4]/45 bg-[#9be7c4]/15 text-[#9be7c4]"
+                        : "border-white/12 bg-white/5 text-[#d7f5e8] hover:border-white/25 hover:bg-white/10"
+                    }`}
+                  >
+                    commit
+                  </button>
+                ) : null}
+              </span>
             ))}
           </div>
 
+          {commitOpen ? (
+            <form
+              onSubmit={(event) => void onCommitSubmit(event)}
+              className="flex items-center gap-2 border-b border-white/10 bg-white/[0.03] px-2.5 py-2"
+            >
+              <span className="shrink-0 font-[family-name:var(--font-mono)] text-[11px] text-white/45">
+                -m
+              </span>
+              <input
+                ref={commitInputRef}
+                value={commitMessage}
+                onChange={(event) => setCommitMessage(event.target.value)}
+                disabled={running || disabled}
+                spellCheck={false}
+                autoComplete="off"
+                placeholder="mensagem do commit"
+                className="min-w-0 flex-1 rounded-md border border-white/12 bg-black/25 px-2 py-1.5 font-[family-name:var(--font-mono)] text-[12px] text-[#e7e5e0] outline-none placeholder:text-white/25 focus:border-[#9be7c4]/40 disabled:opacity-45"
+              />
+              <button
+                type="button"
+                disabled={running}
+                onClick={() => {
+                  setCommitOpen(false);
+                  setCommitMessage("");
+                }}
+                className="rounded-md px-2 py-1 text-[11px] text-white/45 transition hover:bg-white/10 hover:text-white/80 disabled:opacity-45"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={running || disabled || !commitMessage.trim()}
+                className="rounded-md bg-[#0b6f66] px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-[#0a5f58] disabled:opacity-45"
+              >
+                Commit
+              </button>
+            </form>
+          ) : null}
+
           <div
             ref={logRef}
-            className="max-h-64 min-h-[10rem] overflow-y-auto px-3 py-2 font-[family-name:var(--font-mono)] text-[11px] leading-relaxed"
+            className="git-terminal-scroll max-h-64 min-h-[10rem] overflow-y-auto px-3 py-2 font-[family-name:var(--font-mono)] text-[11px] leading-relaxed"
           >
             {lines.length === 0 ? (
               <p className="text-white/35">
@@ -271,11 +364,13 @@ export function GitTerminalPanel({
                   className={`mb-2 whitespace-pre-wrap break-words last:mb-0 ${
                     line.kind === "cmd"
                       ? "text-[#7dd3fc]"
-                      : line.kind === "err"
-                        ? "text-[#fca5a5]"
-                        : line.kind === "meta"
-                          ? "text-white/40"
-                          : "text-[#e7e5e0]"
+                      : line.kind === "warn"
+                        ? "text-[#fbbf24]"
+                        : line.kind === "err"
+                          ? "text-[#fca5a5]"
+                          : line.kind === "meta"
+                            ? "text-white/40"
+                            : "text-[#e7e5e0]"
                   }`}
                 >
                   {line.text}
