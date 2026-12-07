@@ -1,0 +1,253 @@
+"use client";
+
+import { useEffect, useId, useRef, useState } from "react";
+import {
+  listSessionBranches,
+  type GitBranchInfo,
+  type GitBranchList,
+} from "@/lib/api";
+
+export function BranchPicker({
+  currentBranch,
+  disabled,
+  onChange,
+}: {
+  currentBranch: string | null | undefined;
+  disabled?: boolean;
+  onChange: (branch: string) => void | Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [payload, setPayload] = useState<GitBranchList | null>(null);
+  const rootRef = useRef<HTMLSpanElement | null>(null);
+  const listId = useId();
+
+  const summary = currentBranch?.trim() || "Branch";
+  const locals =
+    payload?.branches.filter((branch) => branch.scope === "local") ?? [];
+  const remotes =
+    payload?.branches.filter((branch) => branch.scope === "remote") ?? [];
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: MouseEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    void listSessionBranches()
+      .then((next) => {
+        if (!cancelled) setPayload(next);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setPayload(null);
+          setError(
+            err instanceof Error ? err.message : "Falha ao listar branches",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, currentBranch]);
+
+  async function onRefresh() {
+    setRefreshing(true);
+    setError(null);
+    try {
+      setPayload(await listSessionBranches({ refresh: true }));
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao atualizar remotas",
+      );
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  async function pickBranch(branch: GitBranchInfo) {
+    if (disabled || switching || branch.current) {
+      if (branch.current) setOpen(false);
+      return;
+    }
+    const label =
+      branch.scope === "remote"
+        ? `${branch.name} (de ${branch.remoteRef ?? "remota"})`
+        : branch.name;
+    const ok = window.confirm(
+      `Trocar para a branch “${label}”?${
+        payload?.dirty
+          ? "\n\nHá mudanças locais — a API deve recusar até commit/stash."
+          : ""
+      }`,
+    );
+    if (!ok) return;
+    setSwitching(true);
+    setError(null);
+    try {
+      await onChange(branch.name);
+      setOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao trocar branch");
+    } finally {
+      setSwitching(false);
+    }
+  }
+
+  function renderGroup(title: string, items: GitBranchInfo[]) {
+    if (items.length === 0) return null;
+    return (
+      <div className="px-1.5 pb-1.5">
+        <p className="px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.1em] text-[#111]/40">
+          {title}
+        </p>
+        <ul role="listbox" aria-label={title}>
+          {items.map((branch) => {
+            const active = branch.current || branch.name === currentBranch;
+            return (
+              <li key={`${branch.scope}:${branch.remoteRef ?? branch.name}`}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  disabled={disabled || switching}
+                  onClick={() => void pickBranch(branch)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition duration-150 disabled:opacity-45 ${
+                    active
+                      ? "bg-[#0b6f66]/12 text-[var(--ink)] ring-1 ring-[#0b6f66]/25"
+                      : "text-[var(--ink)] hover:bg-[#0b6f66]/08 hover:ring-1 hover:ring-[#0b6f66]/18"
+                  }`}
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate font-[family-name:var(--font-mono)] font-medium">
+                      {branch.name}
+                    </span>
+                    {branch.scope === "remote" && branch.remoteRef ? (
+                      <span className="block truncate text-[10px] text-[var(--muted)]">
+                        {branch.remoteRef}
+                      </span>
+                    ) : null}
+                  </span>
+                  {active ? (
+                    <span className="shrink-0 text-[10px] text-[#0b6f66]">
+                      atual
+                    </span>
+                  ) : branch.scope === "remote" ? (
+                    <span className="shrink-0 text-[10px] text-[var(--muted)]">
+                      remota
+                    </span>
+                  ) : null}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    );
+  }
+
+  return (
+    <span ref={rootRef} className="relative inline-flex items-center">
+      <button
+        type="button"
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={listId}
+        onClick={() => setOpen((prev) => !prev)}
+        title={
+          currentBranch
+            ? `Branch atual: ${currentBranch}`
+            : "Escolher branch do projeto"
+        }
+        className={`inline-flex max-w-[14rem] items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium text-[var(--ink)] transition disabled:opacity-45 ${
+          open
+            ? "border-[#111]/40 bg-white"
+            : "border-[#111]/18 bg-white/80 hover:border-[#111]/40"
+        }`}
+      >
+        <span
+          aria-hidden
+          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+            currentBranch ? "bg-[#0b6f66]" : "bg-[#111]/25"
+          }`}
+        />
+        <span className="truncate font-[family-name:var(--font-mono)]">
+          {summary}
+        </span>
+      </button>
+
+      {open ? (
+        <div
+          id={listId}
+          className="absolute left-0 top-[calc(100%+0.4rem)] z-30 w-[min(22rem,calc(100vw-2rem))] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] overflow-hidden rounded-2xl border border-[var(--line)] bg-[#f4f3ef] shadow-[0_20px_48px_-28px_rgba(17,17,17,0.6)]"
+        >
+          <div className="flex items-center justify-between gap-2 px-3.5 pb-1.5 pt-3">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[#111]/40">
+              Branches
+            </p>
+            <button
+              type="button"
+              disabled={disabled || loading || refreshing || switching}
+              onClick={() => void onRefresh()}
+              className="rounded-md px-1.5 py-0.5 text-[11px] text-[var(--muted)] transition hover:bg-[#111]/06 hover:text-[var(--ink)] disabled:opacity-45"
+              title="git fetch --all --prune e relistar"
+            >
+              {refreshing ? "Atualizando…" : "Atualizar remotas"}
+            </button>
+          </div>
+
+          {payload?.dirty ? (
+            <p className="mx-3.5 mb-1.5 rounded-lg bg-[#9a6b16]/12 px-2.5 py-1.5 text-[11px] text-[#7a5512]">
+              Working tree sujo — commit ou stash antes de trocar.
+            </p>
+          ) : null}
+
+          <div className="max-h-72 overflow-y-auto bg-white/70">
+            {loading && !payload ? (
+              <p className="px-3.5 py-3 text-xs text-[var(--muted)]">
+                Lendo git…
+              </p>
+            ) : null}
+            {!loading && locals.length === 0 && remotes.length === 0 ? (
+              <p className="px-3.5 py-3 text-xs text-[var(--muted)]">
+                Nenhuma branch encontrada. Confira o caminho local do projeto.
+              </p>
+            ) : null}
+            {renderGroup("Locais", locals)}
+            {renderGroup("Remotas", remotes)}
+          </div>
+
+          {error ? (
+            <p className="border-t border-[var(--line)] px-3.5 py-2 text-[11px] text-[#9a3b2f]">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </span>
+  );
+}

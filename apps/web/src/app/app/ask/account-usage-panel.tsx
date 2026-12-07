@@ -174,19 +174,25 @@ export function AccountUsageMenu() {
   const providers = snapshot?.providers ?? [];
 
   return (
-    <span ref={rootRef} className="relative inline-flex">
+    <span ref={rootRef} className="relative inline-flex items-center">
       <button
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}
-        className={`rounded-full border px-3.5 py-1.5 text-sm font-medium transition ${
+        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium text-[var(--ink)] transition ${
           open
-            ? "border-[#111]/40 bg-white text-[var(--ink)]"
-            : "border-[#111]/22 text-[#111]/70 hover:border-[#111]/55 hover:text-[var(--ink)]"
+            ? "border-[#111]/40 bg-white"
+            : "border-[#111]/18 bg-white/80 hover:border-[#111]/40"
         }`}
       >
+        <span
+          aria-hidden
+          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+            open ? "bg-[#0b6f66]" : "bg-[#111]/25"
+          }`}
+        />
         Uso
       </button>
 
@@ -195,7 +201,7 @@ export function AccountUsageMenu() {
           id={panelId}
           role="dialog"
           aria-label="Uso das contas"
-          className="absolute right-0 top-[calc(100%+0.45rem)] z-40 flex w-[min(22rem,calc(100vw-1.5rem))] max-h-[min(32rem,75vh)] origin-top-right animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[#f4f3ef] shadow-[0_20px_48px_-28px_rgba(17,17,17,0.6)]"
+          className="absolute left-0 top-[calc(100%+0.4rem)] z-40 flex w-[min(22rem,calc(100vw-1.5rem))] max-h-[min(32rem,75vh)] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[#f4f3ef] shadow-[0_20px_48px_-28px_rgba(17,17,17,0.6)]"
         >
           <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pb-2.5 pt-3">
             <div>

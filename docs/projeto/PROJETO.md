@@ -1,7 +1,7 @@
 # Dev Assistant (assistente de mesa por voz)
 
 **Etapa atual:** 5 Implementação — Fatia 6 (Landing)
-**Última atualização:** 2026-12-06
+**Última atualização:** 2026-12-07
 
 ## Progresso
 - [x] 0 Concepção
@@ -40,6 +40,8 @@
 - 2026-12-06: Backends CLI headless — Antigravity (`agy -p`), Claude Code (`claude -p`), Codex (`codex exec`); helper `cli-process.ts`; bins/flags via env (`AGY_BIN`, `CLAUDE_CODE_*`, `CODEX_*`).
 - 2026-12-06: Mesa escolhe executor (`session.agentProvider` + `ProviderPicker`); `GET /agent/backends` traz ready/installSteps; pedido falha cedo com guia se CLI ausente.
 - 2026-12-06: Config unificada por agente — `authMode` apiKey|cli|none; `PUT /agent/backends/:id/config` (key mascarada / binPath) em `provider-config.json`; Claude/Codex/Antigravity com ready-check de PATH+caminhos comuns.
+- 2026-12-07: Chip de projeto na Ask (estilo ModelPicker) — lista cadastrados + adicionar/remover inline; voz por alias segue. Rota `/app/projects` removida. Seletor nativo de pasta (`pickDirectory` / bridge) só no app instalável Windows/macOS; web não finge Explorer com path confiável.
+- 2026-12-07: Chip de branch na Ask — `GET/PUT /session/branches|branch` lista locais+remotas (`git for-each-ref` / fetch opcional) e faz `git checkout` (tracking se só remota); recusa com working tree sujo.
 
 ## Riscos e etapas puladas (com confirmação do usuário)
 - STT/mic: fallback texto (T8).

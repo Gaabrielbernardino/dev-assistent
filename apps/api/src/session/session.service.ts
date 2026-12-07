@@ -1,4 +1,14 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  checkoutGitBranch,
+  listGitBranches,
+  type GitBranchList,
+} from '../agent/git-branches.js';
 import { isAgentBackendId, type AgentBackendId } from '../agent/backend.js';
 import { getCurrentBranch } from '../agent/git-undo.js';
 import { ProjectsService } from '../projects/projects.service.js';
@@ -109,6 +119,44 @@ export class SessionService {
     };
     await this.store.write(session);
     return this.toView(session);
+  }
+
+  async listBranches(options: { fetch?: boolean } = {}): Promise<GitBranchList> {
+    const cwd = await this.requireActiveProjectPath();
+    return listGitBranches(cwd, options);
+  }
+
+  async checkoutBranch(branchName: string): Promise<DeskSessionView> {
+    const name = branchName?.trim();
+    if (!name) {
+      throw new BadRequestException('branch é obrigatório');
+    }
+    const cwd = await this.requireActiveProjectPath();
+    const result = await checkoutGitBranch(cwd, name);
+    if (!result.ok) {
+      if (/não commitadas/i.test(result.summary)) {
+        throw new ConflictException(result.summary);
+      }
+      throw new BadRequestException(result.summary);
+    }
+    return this.getView();
+  }
+
+  private async requireActiveProjectPath(): Promise<string> {
+    const slug = await this.getActiveProjectSlug();
+    if (!slug) {
+      throw new BadRequestException('Nenhum projeto ativo na mesa.');
+    }
+    const project = await this.projectsService.getBySlug(slug);
+    if (!project) {
+      throw new NotFoundException(`Projeto "${slug}" não encontrado.`);
+    }
+    if (!project.localPath?.trim()) {
+      throw new BadRequestException(
+        'Projeto sem caminho local. Informe localPath no chip de projetos.',
+      );
+    }
+    return project.localPath.trim();
   }
 
   private async resolveActiveBranch(

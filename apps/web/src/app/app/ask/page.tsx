@@ -1,7 +1,6 @@
 "use client";
 
 import { AnimatedMascot, type MascotMood } from "./animated-mascot";
-import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Suspense,
@@ -27,6 +26,7 @@ import {
   listWorkSessions,
   rejectOrder,
   retryOrder,
+  setSessionBranch,
   setSessionModel,
   setSessionProvider,
   startAgentBackendLogin,
@@ -45,7 +45,6 @@ import {
   AgentMarkdown,
   markdownPlainText,
 } from "@/components/AgentMarkdown";
-import { BrandMark } from "@/components/CharacterMark";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import {
   bucketFor,
@@ -60,7 +59,9 @@ import {
   readAskContextQuery,
 } from "./ask-context-url";
 import { modelBrandIconSrc, providerIconSrc } from "./agent-icons";
+import { BranchPicker } from "./branch-picker";
 import { formatModelSelectionLabel, ModelPicker } from "./model-picker";
+import { ProjectPicker } from "./project-picker";
 import { ProviderPicker } from "./provider-picker";
 import { AccountUsageMenu } from "./account-usage-panel";
 import { AgentUsagePanel } from "./agent-usage-ui";
@@ -588,6 +589,68 @@ function AskPageContent() {
     }
   }
 
+  async function onSelectProject(slug: string) {
+    if (!slug.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const listed = await listWorkSessions(slug);
+      if (listed.length > 0) {
+        await activateWorkSession(listed[listed.length - 1].id);
+      } else {
+        await createWorkSession({ projectSlug: slug });
+      }
+      await refreshSession();
+      await refreshWorkSessions(slug);
+      setOrder(null);
+      void refreshHistory();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao ativar projeto",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onProjectCreated(project: Project) {
+    setProjects((prev) => {
+      if (prev.some((item) => item.id === project.id)) return prev;
+      return [...prev, project].sort((a, b) =>
+        a.name.localeCompare(b.name, "pt-BR"),
+      );
+    });
+  }
+
+  async function onProjectDeleted(project: Project) {
+    setProjects((prev) => prev.filter((item) => item.id !== project.id));
+    if (session?.activeProjectSlug === project.slug) {
+      try {
+        const next = await clearSession();
+        setSession(next);
+        setWorkSessions([]);
+        setOrder(null);
+        router.replace(pathname, { scroll: false });
+      } catch {
+        await refreshSession();
+      }
+    }
+  }
+
+  async function onBranchChange(branch: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await setSessionBranch(branch);
+      setSession(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao trocar branch");
+      throw err;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function onRemoveWorkSession(id: string, title: string) {
     if (
       !window.confirm(
@@ -854,32 +917,8 @@ function AskPageContent() {
 
   return (
     <main className="page-grid flex h-dvh max-h-dvh flex-col overflow-hidden bg-[var(--paper)] text-[var(--ink)]">
-      <header className="mx-auto flex h-14 w-full shrink-0 items-center justify-between px-4 sm:h-16 sm:px-6 lg:px-8">
-        <Link href="/" className="flex items-center gap-2.5">
-          <BrandMark className="h-7 w-6 text-[var(--ink)]" />
-          <span className="text-[16px] font-semibold tracking-tight">
-            Dev Assistant
-          </span>
-        </Link>
-        <div className="flex items-center gap-3 text-sm text-[#111]/70">
-          <span className="hidden font-[family-name:var(--font-mono)] text-[11px] uppercase tracking-[0.06em] text-[#111]/45 sm:inline">
-            Mesa de pedidos
-          </span>
-          <AccountUsageMenu />
-          <Link href="/app/projects" className="hover:text-[var(--ink)]">
-            Projetos
-          </Link>
-          <Link
-            href="/"
-            className="rounded-full border border-[#111]/22 px-3.5 py-1.5 font-medium transition hover:border-[#111]/55"
-          >
-            Início
-          </Link>
-        </div>
-      </header>
-
       {/* Status da sessão (sem composer) */}
-      <section className="mx-auto w-full shrink-0 border-y border-[var(--line)] bg-white/45 px-4 py-2.5 sm:px-6 lg:px-8">
+      <section className="mx-auto w-full shrink-0 border-b border-[var(--line)] bg-white/45 px-4 py-2.5 sm:px-6 lg:px-8">
         <div className="flex items-center gap-3">
           <div className="relative h-[88px] w-[88px] shrink-0">
             <AnimatedMascot mood={mascotMood} className="h-full w-full" />
@@ -892,80 +931,57 @@ function AskPageContent() {
               {stageHint}
             </p>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--muted)]">
+              <ProjectPicker
+                projects={projects}
+                activeSlug={session?.activeProjectSlug}
+                disabled={busy || order?.status === "running"}
+                onSelect={(slug) => onSelectProject(slug)}
+                onCreated={(project) => onProjectCreated(project)}
+                onDeleted={(project) => onProjectDeleted(project)}
+              />
               {session?.active && session.activeProjectSlug ? (
-                <>
-                  <span>
-                    Projeto ativo:{" "}
-                    <strong className="font-medium text-[var(--ink)]">
-                      {session.activeProjectSlug}
-                    </strong>
-                  </span>
-                  {session.activeBranch ? (
-                    <span>
-                      Branch:{" "}
-                      <strong className="font-[family-name:var(--font-mono)] font-medium text-[var(--ink)]">
-                        {session.activeBranch}
-                      </strong>
-                    </span>
-                  ) : null}
-                  {agentBackends.length > 0 ? (
-                    <ProviderPicker
-                      backends={agentBackends}
-                      selectedId={effectiveProvider}
-                      disabled={busy || order?.status === "running"}
-                      onChange={(next) => void onProviderChange(next)}
-                      onRefresh={() => void refreshAgentBackends()}
-                      onLogin={(backend, opts) => onAgentLogin(backend, opts)}
-                    />
-                  ) : null}
-                  {showModelPicker ? (
-                    <ModelPicker
-                      models={agentModels}
-                      selection={modelSelection}
-                      disabled={busy || order?.status === "running"}
-                      onChange={(next) => void onModelChange(next)}
-                      label="Modelos"
-                    />
-                  ) : null}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void clearSession()
-                        .then((next) => {
-                          setSession(next);
-                          router.replace(pathname, { scroll: false });
-                        })
-                        .catch(() => undefined);
-                    }}
-                    className="underline-offset-2 hover:underline"
-                  >
-                    limpar sessão
-                  </button>
-                </>
-              ) : (
-                <>
-                  <span>Nenhum projeto ativo — cite o nome no próximo pedido.</span>
-                  {agentBackends.length > 0 ? (
-                    <ProviderPicker
-                      backends={agentBackends}
-                      selectedId={effectiveProvider}
-                      disabled={busy || order?.status === "running"}
-                      onChange={(next) => void onProviderChange(next)}
-                      onRefresh={() => void refreshAgentBackends()}
-                      onLogin={(backend, opts) => onAgentLogin(backend, opts)}
-                    />
-                  ) : null}
-                  {showModelPicker ? (
-                    <ModelPicker
-                      models={agentModels}
-                      selection={modelSelection}
-                      disabled={busy || order?.status === "running"}
-                      onChange={(next) => void onModelChange(next)}
-                      label="Modelos"
-                    />
-                  ) : null}
-                </>
-              )}
+                <BranchPicker
+                  currentBranch={session.activeBranch}
+                  disabled={busy || order?.status === "running"}
+                  onChange={(branch) => onBranchChange(branch)}
+                />
+              ) : null}
+              {agentBackends.length > 0 ? (
+                <ProviderPicker
+                  backends={agentBackends}
+                  selectedId={effectiveProvider}
+                  disabled={busy || order?.status === "running"}
+                  onChange={(next) => void onProviderChange(next)}
+                  onRefresh={() => void refreshAgentBackends()}
+                  onLogin={(backend, opts) => onAgentLogin(backend, opts)}
+                />
+              ) : null}
+              {showModelPicker ? (
+                <ModelPicker
+                  models={agentModels}
+                  selection={modelSelection}
+                  disabled={busy || order?.status === "running"}
+                  onChange={(next) => void onModelChange(next)}
+                  label="Modelos"
+                />
+              ) : null}
+              <AccountUsageMenu />
+              {session?.active && session.activeProjectSlug ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void clearSession()
+                      .then((next) => {
+                        setSession(next);
+                        router.replace(pathname, { scroll: false });
+                      })
+                      .catch(() => undefined);
+                  }}
+                  className="underline-offset-2 hover:underline"
+                >
+                  limpar sessão
+                </button>
+              ) : null}
               {attentionCount > 0 ? (
                 <span className="rounded-full bg-[#111]/08 px-2 py-0.5 font-medium text-[var(--ink)]">
                   {attentionCount} aguardando você

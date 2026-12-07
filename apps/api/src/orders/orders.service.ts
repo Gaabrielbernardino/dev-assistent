@@ -463,7 +463,7 @@ export class OrdersService {
       return this.patchOrder(orderId, {
         status: 'accepted_stub',
         message:
-          'Pedido aceito, mas o projeto não tem caminho local. Configure localPath em Projetos para executar no Cursor.',
+          'Pedido aceito, mas o projeto não tem caminho local. Edite o projeto na mesa (chip Projetos) e informe localPath.',
       });
     }
 

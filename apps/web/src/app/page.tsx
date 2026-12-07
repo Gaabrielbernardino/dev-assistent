@@ -37,9 +37,6 @@ export default function HomePage() {
             <a href="#como-funciona" className="hover:text-[var(--ink)]">
               About
             </a>
-            <Link href="/app/projects" className="hover:text-[var(--ink)]">
-              Specs
-            </Link>
             <Link href="/app/ask" className="hover:text-[var(--ink)]">
               Order ↗
             </Link>
@@ -140,10 +137,10 @@ export default function HomePage() {
               Hoje você já pede por voz no navegador.
             </p>
             <Link
-              href="/app/projects"
+              href="/app/ask"
               className="w-fit rounded-full border border-[#111]/22 px-5 py-2.5 text-sm font-medium transition hover:border-[#111]/55"
             >
-              Configurar projetos
+              Abrir a mesa
             </Link>
           </div>
         </div>

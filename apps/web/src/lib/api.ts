@@ -310,6 +310,31 @@ export function clearSession() {
   return request<DeskSession>("/session", { method: "DELETE" });
 }
 
+export type GitBranchInfo = {
+  name: string;
+  current: boolean;
+  scope: "local" | "remote";
+  remoteRef?: string;
+};
+
+export type GitBranchList = {
+  current: string | null;
+  branches: GitBranchInfo[];
+  dirty: boolean;
+};
+
+export function listSessionBranches(options: { refresh?: boolean } = {}) {
+  const q = options.refresh ? "?refresh=1" : "";
+  return request<GitBranchList>(`/session/branches${q}`);
+}
+
+export function setSessionBranch(name: string) {
+  return request<DeskSession>("/session/branch", {
+    method: "PUT",
+    body: JSON.stringify({ name }),
+  });
+}
+
 export function listCursorModels() {
   return request<{ models: CursorModelInfo[]; source: "live" | "fallback" }>(
     "/cursor/models",

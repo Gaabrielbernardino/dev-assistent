@@ -5,7 +5,9 @@ import {
   Delete,
   Get,
   Put,
+  Query,
 } from '@nestjs/common';
+import type { GitBranchList } from '../agent/git-branches.js';
 import { isAgentBackendId } from '../agent/backend.js';
 import { resolveModelSelection } from '../agent/cursor-models.js';
 import {
@@ -23,6 +25,24 @@ export class SessionController {
   @Get()
   get(): Promise<DeskSessionView> {
     return this.sessionService.getView();
+  }
+
+  @Get('branches')
+  listBranches(
+    @Query('refresh') refresh?: string,
+  ): Promise<GitBranchList> {
+    const fetch =
+      refresh === '1' ||
+      refresh === 'true' ||
+      refresh === 'yes';
+    return this.sessionService.listBranches({ fetch });
+  }
+
+  @Put('branch')
+  checkoutBranch(
+    @Body() body: { name?: string } = {},
+  ): Promise<DeskSessionView> {
+    return this.sessionService.checkoutBranch(String(body?.name ?? ''));
   }
 
   @Put('model')

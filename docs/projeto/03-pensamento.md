@@ -28,7 +28,7 @@ Em ambiente local, o usuário cadastra ao menos um projeto com alias falável e 
                     (futuro) [Robô de mesa] ──mesmo contrato de Order──► NestJS API
 ```
 
-- **Web (`apps/web`):** `/` landing; `/app/projects`; `/app/ask` com **captura de voz primeiro** (Web Speech API ou equivalente), fallback texto, painel de confirmação.
+- **Web (`apps/web`):** `/` landing; `/app/ask` com **captura de voz primeiro** (Web Speech API ou equivalente), fallback texto, painel de confirmação; projetos via chip na Ask (sem rota `/app/projects`).
 - **API (`apps/api`):** NestJS; persistência leve (SQLite/JSON); CRUD projetos; `POST /orders` aceita `utterance` + `source`; confirm/reject.
 - **Orchestrator (`apps/orchestrator`):** Python; texto + lista de projetos → `{ projectSlug, intent, confidence, highImpact, status, confirmationPrompt? }`. LLM se houver chave; senão heurísticas.
 - **Hardware (fase posterior):** robô assistente de mesa (referência de produto: companheiro tipo Eilik) — mic/alto-falante/presença física. **Só depois** da interface completa. Software já expõe o **mesmo contrato de pedidos** para o device plugar sem redesenhar o núcleo.
