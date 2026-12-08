@@ -866,7 +866,7 @@ export class OrdersService implements OnModuleInit {
         : continuing
           ? `Continuando no ${input.backendLabel} (mesma sessão)…`
           : `Executando no ${input.backendLabel}…`,
-      agentProvider: skipAgentReadyCheck ? null : input.backendId,
+      agentProvider: skipAgentReadyCheck ? 'local' : input.backendId,
       agentId: skipAgentReadyCheck ? null : resumeAgentId,
       undoBaseline,
       changesBaseTree,
@@ -1013,15 +1013,15 @@ export class OrdersService implements OnModuleInit {
       const directGit = resolveDirectGitPlan(input.intent, input.utterance);
       const hasAttachments = (input.attachments?.length ?? 0) > 0;
       let result;
-      let resultProvider: AgentBackendId | null = effectiveProvider;
+      let resultProvider: AgentBackendId | 'local' | null = effectiveProvider;
       if (loginRequest) {
         // Login OAuth dos CLIs: processo direto (servidor :1455 vivo até o callback).
         result = await runDirectCliLogin(orderId, runInput, loginRequest);
       } else if (directGit && !hasAttachments) {
-        resultProvider = null;
+        resultProvider = 'local';
         await this.patchOrder(orderId, {
-          message: 'Executando git na mesa (sem agente)…',
-          agentProvider: null,
+          message: 'Executando no agente local (git na mesa)…',
+          agentProvider: 'local',
         });
         result = await runDirectGit({
           localPath: input.localPath,
@@ -1033,14 +1033,14 @@ export class OrdersService implements OnModuleInit {
         result = await backend.run(orderId, runInput);
       }
       if (result.cancelled || result.stalled || !result.ok) {
-        if (resultProvider) {
+        if (resultProvider && resultProvider !== 'local') {
           await this.workSessionsService.setProviderSession(
             input.workSessionId,
             null,
             resultProvider,
           );
         }
-      } else if (result.agentId && resultProvider) {
+      } else if (result.agentId && resultProvider && resultProvider !== 'local') {
         await this.workSessionsService.setProviderSession(
           input.workSessionId,
           result.agentId,
@@ -1080,7 +1080,7 @@ export class OrdersService implements OnModuleInit {
       followUps?: { label: string; utterance: string }[];
       runId?: string;
       agentId?: string | null;
-      agentProvider?: AgentBackendId | null;
+      agentProvider?: AgentBackendId | 'local' | null;
       runUsage?: Order['agentUsage'];
       changesResultTree?: string | null;
     },
@@ -1131,9 +1131,12 @@ export class OrdersService implements OnModuleInit {
         return orders;
       }
 
-      const providerLabel = result.agentProvider
-        ? getAgentBackend(result.agentProvider).label
-        : 'agente';
+      const providerLabel =
+        result.agentProvider === 'local'
+          ? 'agente local'
+          : result.agentProvider
+            ? getAgentBackend(result.agentProvider).label
+            : 'agente';
       orders[index] = {
         ...current,
         changesResultTree: changesResultTree ?? current.changesResultTree,

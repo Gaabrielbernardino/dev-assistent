@@ -24,8 +24,11 @@ const PROVIDER_LABEL: Record<AgentBackendId, string> = {
   codex: "Codex",
 };
 
-function providerLabel(id: AgentBackendId | null | undefined): string {
+function providerLabel(
+  id: AgentBackendId | "local" | null | undefined,
+): string {
   if (!id) return "Agente";
+  if (id === "local") return "Agente local";
   return PROVIDER_LABEL[id] ?? id;
 }
 

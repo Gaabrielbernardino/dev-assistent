@@ -192,7 +192,7 @@ export type Order = {
   agentProgress?: OrderAgentProgress | null;
   agentUsage?: OrderAgentUsage | null;
   executionStartedAt?: string | null;
-  agentProvider?: AgentBackendId | null;
+  agentProvider?: AgentBackendId | "local" | null;
   agentRunId: string | null;
   agentId: string | null;
   workSessionId: string | null;

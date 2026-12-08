@@ -54,6 +54,8 @@ export type OrderAgentProvider =
   | 'antigravity'
   | 'claude-code'
   | 'codex'
+  /** Git/commit/push direto na mesa, sem CLI de coding agent. */
+  | 'local'
   /** @deprecated removido do seletor; pedidos antigos podem ainda trazer. */
   | 'stub';
 

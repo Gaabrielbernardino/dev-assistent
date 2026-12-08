@@ -2174,7 +2174,29 @@ function AskPageContent() {
                         {intentLabel(order.intent)}
                       </DetailItem>
                       <DetailItem label="Agente">
-                        {effectiveProvider ? (
+                        {order.agentProvider === "local" ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span
+                              aria-hidden
+                              className="grid h-3.5 w-3.5 place-items-center rounded-[3px] border border-line bg-subtle text-[9px] font-bold text-fg-muted"
+                            >
+                              L
+                            </span>
+                            Agente local
+                          </span>
+                        ) : order.agentProvider ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={providerIconSrc(order.agentProvider)}
+                              alt=""
+                              width={14}
+                              height={14}
+                              className="h-3.5 w-3.5 object-contain"
+                            />
+                            {providerLabel(order.agentProvider)}
+                          </span>
+                        ) : effectiveProvider ? (
                           <span className="inline-flex items-center gap-1.5">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
@@ -2191,7 +2213,9 @@ function AskPageContent() {
                         )}
                       </DetailItem>
                       <DetailItem label="Modelo">
-                        {modelFocusLabel ? (
+                        {order.agentProvider === "local" ? (
+                          <span className="text-fg-muted">git na mesa</span>
+                        ) : modelFocusLabel ? (
                           <span
                             className="inline-flex min-w-0 items-center gap-1.5"
                             title="Modelo e nível (effort) do agente ativo"
