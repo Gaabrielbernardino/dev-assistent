@@ -19,6 +19,7 @@ import {
   getDeskLoginStatus,
   isCliLoginTarget,
   startDeskCliLogin,
+  submitDeskCliLoginCode,
 } from './backends/desk-cli-login.js';
 import { providerConfigStore } from './backends/provider-config.store.js';
 import {
@@ -63,6 +64,25 @@ export class AgentController {
       throw new BadRequestException('Provider sem login CLI');
     }
     return { ok: true, login: cancelDeskCliLogin(providerId) };
+  }
+
+  @Post('backends/:id/login/code')
+  submitLoginCode(
+    @Param('id') id: string,
+    @Body() body: { code?: string } = {},
+  ) {
+    const providerId = id.trim().toLowerCase();
+    if (!isCliLoginTarget(providerId)) {
+      throw new BadRequestException('Provider sem login CLI');
+    }
+    try {
+      const login = submitDeskCliLoginCode(providerId, body.code ?? '');
+      return { ok: true, login };
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'Falha ao enviar código',
+      );
+    }
   }
 
   @Get('usage')

@@ -50,6 +50,7 @@ Ou no projeto (JSON / PATCH): `"agentProvider": "claude-code"`.
   - `authMode=apiKey` (Cursor): cola a key (salva em `apps/data/provider-config.json`, mascarada na API)
   - `authMode=cli` (Antigravity / Claude / Codex): caminho opcional do bin + **login verificado** (`claude auth status` / `codex doctor` / `agy usage`); só `pronto` com auth real
   - Botão **Fazer login** no seletor: `POST /agent/backends/:id/login` (CLI + browser, **sem** criar pedido). Pedido por voz “login no Claude” também funciona.
+  - **Claude Code:** a página OAuth mostra um código (“Cole isso em Claude Code”). A mesa abre um diálogo para colar o código (`POST /agent/backends/claude-code/login/code` → stdin do CLI). Sem esse passo o login fica preso.
 - Botão **Atualizar** re-sonda PATH/caminhos comuns/registro User PATH (Windows)
 - Preferência salva em `PUT /session/provider`
 - Config: `PUT /agent/backends/:id/config`

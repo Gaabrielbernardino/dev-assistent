@@ -461,6 +461,7 @@ export type DeskLoginPhase =
   | "idle"
   | "starting"
   | "awaiting_browser"
+  | "awaiting_code"
   | "succeeded"
   | "failed"
   | "cancelled";
@@ -471,6 +472,7 @@ export type DeskLoginStatus = {
   phase: DeskLoginPhase;
   detail: string | null;
   openedUrl: string | null;
+  needsAuthCode?: boolean;
   startedAt: string | null;
   finishedAt: string | null;
 };
@@ -493,6 +495,19 @@ export function cancelAgentBackendLogin(id: AgentBackendId) {
   return request<{ ok: boolean; login: DeskLoginStatus }>(
     `/agent/backends/${encodeURIComponent(id)}/login`,
     { method: "DELETE" },
+  );
+}
+
+export function submitAgentBackendLoginCode(
+  id: AgentBackendId,
+  code: string,
+) {
+  return request<{ ok: boolean; login: DeskLoginStatus }>(
+    `/agent/backends/${encodeURIComponent(id)}/login/code`,
+    {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    },
   );
 }
 

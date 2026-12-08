@@ -33,6 +33,8 @@ import {
   setSessionProvider,
   startAgentBackendLogin,
   getAgentBackendLogin,
+  submitAgentBackendLoginCode,
+  cancelAgentBackendLogin,
   undoOrder,
   type AgentBackendId,
   type AgentBackendStatus,
@@ -47,6 +49,7 @@ import {
   AgentMarkdown,
   markdownPlainText,
 } from "@/components/AgentMarkdown";
+import { AuthCodeDialog } from "@/components/AuthCodeDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import {
@@ -98,6 +101,7 @@ function AskPageContent() {
   const searchParams = useSearchParams();
   const contextQueryKey = searchParams.toString();
   const skipUrlSyncRef = useRef(false);
+  const loginCancelledByUserRef = useRef(false);
   const speech = useSpeechRecognition("pt-BR");
   const [order, setOrder] = useState<Order | null>(null);
   const [history, setHistory] = useState<Order[]>([]);
@@ -114,6 +118,13 @@ function AskPageContent() {
     id: string;
     title: string;
   } | null>(null);
+  const [loginAuthPrompt, setLoginAuthPrompt] = useState<{
+    id: AgentBackendId;
+    label: string;
+  } | null>(null);
+  const [authCode, setAuthCode] = useState("");
+  const [authCodeBusy, setAuthCodeBusy] = useState(false);
+  const [authCodeError, setAuthCodeError] = useState<string | null>(null);
   const [newSessionTitle, setNewSessionTitle] = useState("");
   const [agentModels, setAgentModels] = useState<CursorModelInfo[]>([]);
   const [modelSelection, setModelSelection] = useState<ModelSelection | null>(
@@ -467,6 +478,10 @@ function AskPageContent() {
     };
 
     await onProviderChange(backend.id);
+    loginCancelledByUserRef.current = false;
+    setLoginAuthPrompt(null);
+    setAuthCode("");
+    setAuthCodeError(null);
     const started = await startAgentBackendLogin(backend.id);
     if (started.login.phase === "failed") {
       try {
@@ -477,6 +492,13 @@ function AskPageContent() {
       throw new Error(started.login.detail || "Falha ao iniciar login");
     }
     openCapturedUrl(started.login.openedUrl);
+    if (
+      started.login.needsAuthCode ||
+      started.login.phase === "awaiting_code" ||
+      backend.id === "claude-code"
+    ) {
+      setLoginAuthPrompt({ id: backend.id, label: started.login.label });
+    }
 
     // Antigravity: login é numa janela do `agy` (sem URL pra mesa).
     if (backend.id === "antigravity") {
@@ -491,6 +513,7 @@ function AskPageContent() {
           } catch {
             // ignore
           }
+          setLoginAuthPrompt(null);
           return;
         }
       }
@@ -505,20 +528,86 @@ function AskPageContent() {
       await new Promise((r) => setTimeout(r, 1500));
       const { login } = await getAgentBackendLogin(backend.id);
       openCapturedUrl(login.openedUrl);
+      if (
+        login.needsAuthCode ||
+        login.phase === "awaiting_code"
+      ) {
+        setLoginAuthPrompt({ id: backend.id, label: login.label });
+      }
       if (login.phase === "succeeded") {
+        setLoginAuthPrompt(null);
+        setAuthCode("");
         await refreshAgentBackends();
+        try {
+          popup?.close();
+        } catch {
+          // ignore
+        }
         return;
       }
       if (login.phase === "failed" || login.phase === "cancelled") {
+        setLoginAuthPrompt(null);
+        if (
+          login.phase === "cancelled" &&
+          loginCancelledByUserRef.current
+        ) {
+          return;
+        }
         throw new Error(login.detail || "Login não concluído");
       }
       const fresh = await listAgentBackends();
       setAgentBackends(fresh.backends);
       if (fresh.backends.find((item) => item.id === backend.id)?.ready) {
+        setLoginAuthPrompt(null);
+        setAuthCode("");
+        try {
+          popup?.close();
+        } catch {
+          // ignore
+        }
         return;
       }
     }
+    setLoginAuthPrompt(null);
     throw new Error("Login expirou — tente de novo.");
+  }
+
+  async function onSubmitLoginAuthCode() {
+    if (!loginAuthPrompt) return;
+    const code = authCode.trim();
+    if (!code) {
+      setAuthCodeError("Cole o código da página de autenticação.");
+      return;
+    }
+    setAuthCodeBusy(true);
+    setAuthCodeError(null);
+    try {
+      await submitAgentBackendLoginCode(loginAuthPrompt.id, code);
+      setAuthCode("");
+      // Mantém o diálogo aberto até o poll confirmar sucesso;
+      // só esconde o erro/busy.
+    } catch (err) {
+      setAuthCodeError(
+        err instanceof Error ? err.message : "Falha ao enviar código",
+      );
+    } finally {
+      setAuthCodeBusy(false);
+    }
+  }
+
+  async function onCancelLoginAuthCode() {
+    if (!loginAuthPrompt) return;
+    const id = loginAuthPrompt.id;
+    loginCancelledByUserRef.current = true;
+    setLoginAuthPrompt(null);
+    setAuthCode("");
+    setAuthCodeError(null);
+    try {
+      await cancelAgentBackendLogin(id);
+    } catch {
+      // ignore
+    }
+    await refreshAgentBackends();
   }
 
   const effectiveProvider =
@@ -1802,6 +1891,21 @@ function AskPageContent() {
         tone="danger"
         onConfirm={() => void confirmRemoveWorkSession()}
         onCancel={() => setSessionToRemove(null)}
+      />
+      <AuthCodeDialog
+        open={Boolean(loginAuthPrompt)}
+        title={
+          loginAuthPrompt
+            ? `Autenticar ${loginAuthPrompt.label}`
+            : "Código de autenticação"
+        }
+        description="A página do navegador mostra um código. Copie e cole aqui para concluir o login no CLI."
+        value={authCode}
+        busy={authCodeBusy}
+        error={authCodeError}
+        onChange={setAuthCode}
+        onSubmit={() => void onSubmitLoginAuthCode()}
+        onCancel={() => void onCancelLoginAuthCode()}
       />
     </main>
   );

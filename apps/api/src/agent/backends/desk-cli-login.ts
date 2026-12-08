@@ -14,6 +14,7 @@ export type DeskLoginPhase =
   | 'idle'
   | 'starting'
   | 'awaiting_browser'
+  | 'awaiting_code'
   | 'succeeded'
   | 'failed'
   | 'cancelled';
@@ -24,6 +25,8 @@ export type DeskLoginStatus = {
   phase: DeskLoginPhase;
   detail: string | null;
   openedUrl: string | null;
+  /** CLI pediu (ou o fluxo exige) colar o código da página no stdin. */
+  needsAuthCode: boolean;
   startedAt: string | null;
   finishedAt: string | null;
 };
@@ -32,7 +35,11 @@ type Session = {
   child: ChildProcessWithoutNullStreams;
   status: DeskLoginStatus;
   timeout: ReturnType<typeof setTimeout>;
+  codeSubmitted: boolean;
 };
+
+const PASTE_CODE_HINT =
+  /paste code|paste the code|cole o c[oó]digo|enter code|verification code|auth(?:entication)? code/i;
 
 const LOGIN_MAX_MS = 15 * 60_000;
 const OPEN_WAIT_MS = 12_000;
@@ -55,8 +62,23 @@ function idleStatus(target: CliLoginTarget): DeskLoginStatus {
     phase: 'idle',
     detail: null,
     openedUrl: null,
+    needsAuthCode: false,
     startedAt: null,
     finishedAt: null,
+  };
+}
+
+function markNeedsAuthCode(
+  session: Session,
+  detail: string,
+  openedUrl?: string | null,
+) {
+  session.status = {
+    ...session.status,
+    phase: 'awaiting_code',
+    needsAuthCode: true,
+    openedUrl: openedUrl ?? session.status.openedUrl,
+    detail,
   };
 }
 
@@ -84,10 +106,56 @@ export function cancelDeskCliLogin(target: CliLoginTarget): DeskLoginStatus {
   session.status = {
     ...session.status,
     phase: 'cancelled',
+    needsAuthCode: false,
     detail: 'Login cancelado.',
     finishedAt: new Date().toISOString(),
   };
   sessions.delete(target);
+  lastResults.set(target, session.status);
+  return session.status;
+}
+
+/**
+ * Envia o código da página OAuth para o stdin do CLI
+ * (Claude Code: "Cole isso em Claude Code").
+ */
+export function submitDeskCliLoginCode(
+  target: CliLoginTarget,
+  rawCode: string,
+): DeskLoginStatus {
+  const code = rawCode.trim();
+  if (!code) {
+    throw new Error('Cole o código de autenticação.');
+  }
+  const session = sessions.get(target);
+  if (!session) {
+    throw new Error(
+      'Nenhum login em andamento. Clique em Fazer login e abra o navegador de novo.',
+    );
+  }
+  if (
+    session.status.phase !== 'awaiting_browser' &&
+    session.status.phase !== 'awaiting_code' &&
+    session.status.phase !== 'starting'
+  ) {
+    throw new Error(
+      `Login não está aguardando código (fase: ${session.status.phase}).`,
+    );
+  }
+  try {
+    session.child.stdin.write(`${code}\n`);
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : 'Falha ao enviar código';
+    throw new Error(message);
+  }
+  session.codeSubmitted = true;
+  session.status = {
+    ...session.status,
+    phase: 'awaiting_browser',
+    needsAuthCode: false,
+    detail: 'Código enviado — aguardando o CLI concluir…',
+  };
   return session.status;
 }
 
@@ -136,6 +204,7 @@ export async function startDeskCliLogin(
     phase: 'starting',
     detail: `${resolved} ${request.args.join(' ')}`.trim(),
     openedUrl: null,
+    needsAuthCode: false,
     startedAt,
     finishedAt: null,
   };
@@ -177,6 +246,7 @@ export async function startDeskCliLogin(
       const waiting: DeskLoginStatus = {
         ...status,
         phase: 'awaiting_browser',
+        needsAuthCode: false,
         detail:
           'Janela do agy aberta — conclua o Google sign-in lá. Depois volte e clique Atualizar.',
       };
@@ -223,25 +293,57 @@ export async function startDeskCliLogin(
     }
   }, LOGIN_MAX_MS);
 
-  const session: Session = { child, status, timeout };
+  const session: Session = {
+    child,
+    status,
+    timeout,
+    codeSubmitted: false,
+  };
   sessions.set(target, session);
 
   const userActions = createUserActionOpener();
   const chunks: string[] = [];
   let buffer = '';
 
+  const onBrowserReady = (url: string | null, detail: string) => {
+    // Claude Code: a página mostra o código e pede para colar no CLI.
+    if (target === 'claude-code') {
+      markNeedsAuthCode(
+        session,
+        'Copie o código da página e cole aqui na mesa para concluir o login.',
+        url,
+      );
+      return;
+    }
+    session.status = {
+      ...session.status,
+      phase: 'awaiting_browser',
+      openedUrl: url ?? session.status.openedUrl,
+      needsAuthCode: false,
+      detail,
+    };
+  };
+
   const onChunk = (chunk: string) => {
     chunks.push(chunk);
     buffer += chunk;
+    if (
+      PASTE_CODE_HINT.test(chunk) &&
+      !session.codeSubmitted &&
+      !session.status.needsAuthCode
+    ) {
+      markNeedsAuthCode(
+        session,
+        'O CLI pediu o código — cole abaixo o valor da página de autenticação.',
+      );
+    }
     // Acumula: a URL do Claude às vezes chega em outro chunk que "Opening browser".
     const opened = userActions.openFromText(buffer);
     if (opened.length > 0 && !session.status.openedUrl) {
-      session.status = {
-        ...session.status,
-        phase: 'awaiting_browser',
-        openedUrl: opened[0] ?? null,
-        detail: 'Navegador aberto — conclua o login e volte à mesa.',
-      };
+      onBrowserReady(
+        opened[0] ?? null,
+        'Navegador aberto — conclua o login e volte à mesa.',
+      );
       return;
     }
     // Guarda URL mesmo se o open local falhar (UI pode abrir no browser do usuário).
@@ -252,12 +354,10 @@ export async function startDeskCliLogin(
       if (match?.[0]) {
         const url = match[0].replace(/[.,;:!?)]+$/g, '');
         const forced = userActions.openFromText(url);
-        session.status = {
-          ...session.status,
-          phase: 'awaiting_browser',
-          openedUrl: forced[0] ?? url,
-          detail: 'Abra/conclua o login no navegador.',
-        };
+        onBrowserReady(
+          forced[0] ?? url,
+          'Abra/conclua o login no navegador.',
+        );
       }
     }
   };
@@ -311,24 +411,36 @@ export async function startDeskCliLogin(
   if (!latest.openedUrl && buffer) {
     const opened = userActions.openFromText(buffer);
     if (opened[0]) {
-      const withUrl: DeskLoginStatus = {
-        ...latest,
-        phase: 'awaiting_browser',
-        openedUrl: opened[0],
-        detail: 'Navegador aberto — conclua o login e volte à mesa.',
-      };
       const live = sessions.get(target);
-      if (live) live.status = withUrl;
-      return withUrl;
+      if (live) {
+        onBrowserReady(
+          opened[0],
+          'Navegador aberto — conclua o login e volte à mesa.',
+        );
+        return live.status;
+      }
     }
   }
-  if (latest.phase === 'starting' || !latest.openedUrl) {
+  if (
+    latest.phase === 'starting' ||
+    latest.phase === 'awaiting_code' ||
+    !latest.openedUrl
+  ) {
+    const needsCode =
+      latest.needsAuthCode ||
+      target === 'claude-code' ||
+      PASTE_CODE_HINT.test(buffer);
     const updated: DeskLoginStatus = {
       ...latest,
-      phase: 'awaiting_browser',
+      phase: needsCode ? 'awaiting_code' : 'awaiting_browser',
+      needsAuthCode: needsCode,
       detail: latest.openedUrl
-        ? 'Conclua o login no navegador.'
-        : `Login em andamento, mas a URL não apareceu. Tente de novo ou rode o login do ${request.label} no terminal.`,
+        ? needsCode
+          ? 'Copie o código da página e cole aqui na mesa para concluir o login.'
+          : 'Conclua o login no navegador.'
+        : needsCode
+          ? `Login do ${request.label} em andamento. Se o navegador abriu com um código, cole-o na mesa.`
+          : `Login em andamento, mas a URL não apareceu. Tente de novo ou rode o login do ${request.label} no terminal.`,
     };
     const live = sessions.get(target);
     if (live) live.status = updated;
