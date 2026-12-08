@@ -14,7 +14,11 @@ export type InterpretRequest = {
 export type InterpretResponse = {
   projectSlug: string | null;
   intent: string;
+  interpretedAction: string;
   confidence: number;
+  risk: 'low' | 'medium' | 'high';
+  reason?: string | null;
+  alternatives?: string[];
   highImpact: boolean;
   status: 'accepted_stub' | 'needs_confirmation' | 'error';
   confirmationPrompt?: string | null;

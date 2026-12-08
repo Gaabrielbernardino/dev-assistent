@@ -7,6 +7,7 @@ import {
   Query,
 } from '@nestjs/common';
 import type {
+  ConfirmOrderDto,
   CreateOrderDto,
   FileDiff,
   Order,
@@ -55,7 +56,7 @@ export class OrdersController {
   @Post(':id/confirm')
   confirm(
     @Param('id') id: string,
-    @Body() body: { projectSlug?: string | null } = {},
+    @Body() body: ConfirmOrderDto = {},
   ): Promise<Order> {
     return this.ordersService.confirm(id, body);
   }

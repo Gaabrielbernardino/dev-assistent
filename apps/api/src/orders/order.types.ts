@@ -13,6 +13,32 @@ export type OrderStatus =
   | 'error'
   | 'rejected';
 
+export type OrderRisk = 'low' | 'medium' | 'high';
+export type OrderExecutionState =
+  | 'idle'
+  | 'processing'
+  | 'waiting_confirmation'
+  | 'retrying'
+  | 'running'
+  | 'finished';
+
+export type OrderDecisionAction = 'confirm' | 'reject';
+
+/** Trilha de decisão de confirmação (auditoria). */
+export type OrderDecisionAudit = {
+  action: OrderDecisionAction;
+  /** Ator local da mesa (single-user por enquanto). */
+  actor: string;
+  decidedAt: string;
+  projectSlug: string | null;
+  workSessionId: string | null;
+  risk: OrderRisk;
+  reason: string | null;
+  interpretedAction: string | null;
+  confirmationPrompt: string | null;
+  utteranceSummary: string | null;
+};
+
 /** Status em que dá para reenviar o mesmo pedido. */
 export const RETRYABLE_ORDER_STATUSES: OrderStatus[] = [
   'failed',
@@ -90,9 +116,14 @@ export type Order = {
   source: OrderSource;
   projectSlug: string | null;
   intent: string | null;
+  interpretedAction: string | null;
   confidence: number;
+  risk: OrderRisk;
+  reason: string | null;
+  alternatives: string[];
   highImpact: boolean;
   status: OrderStatus;
+  executionState: OrderExecutionState;
   confirmationPrompt: string | null;
   message: string | null;
   agentSummary: string | null;
@@ -119,6 +150,8 @@ export type Order = {
   changesResultTree?: string | null;
   /** Arquivos/imagens enviados com o pedido. */
   attachments: OrderAttachment[];
+  /** Última decisão de confirmação/rejeição (se houver). */
+  decisionAudit: OrderDecisionAudit | null;
   createdAt: string;
   updatedAt: string;
 };

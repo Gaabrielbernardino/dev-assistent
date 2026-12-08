@@ -36,7 +36,11 @@ const { interpretUtteranceMock } = vi.hoisted(() => ({
         return {
           projectSlug: 'dev-assistent',
           intent: 'commit',
+          interpretedAction: 'commit e push',
           confidence: 0.9,
+          risk: 'high' as const,
+          reason: 'Ação classificada como alto impacto',
+          alternatives: [],
           highImpact: true,
           status: 'needs_confirmation',
           confirmationPrompt: 'Confirma commit?',
@@ -47,7 +51,11 @@ const { interpretUtteranceMock } = vi.hoisted(() => ({
       return {
         projectSlug: body.activeProjectSlug ?? 'dev-assistent',
         intent: 'review',
+        interpretedAction: 'review',
         confidence: 0.9,
+        risk: 'low' as const,
+        reason: 'Intenção e projeto identificados com confiança suficiente',
+        alternatives: [],
         highImpact: false,
         status: 'accepted_stub',
         confirmationPrompt: null,
@@ -289,4 +297,47 @@ describe('OrdersService', () => {
 
     await expect(service.retry(again.id)).rejects.toThrow(/Só é possível/);
   });
+
+  it('persists decisionAudit on confirm and reject', async () => {
+    const { projectsService, sessionService, workSessionsService } =
+      makeDeps();
+    const service = new OrdersService(
+      projectsService as never,
+      sessionService as never,
+      workSessionsService as never,
+    );
+
+    const created = await service.create({
+      utterance: 'faça commit e push no projeto dev-assistent',
+      source: 'voice',
+    });
+    expect(created.status).toBe('needs_confirmation');
+    expect(created.decisionAudit).toBeNull();
+
+    const confirmed = await service.confirm(created.id);
+    expect(confirmed.decisionAudit).toEqual(
+      expect.objectContaining({
+        action: 'confirm',
+        actor: 'desk-user',
+        projectSlug: 'dev-assistent',
+        risk: 'high',
+      }),
+    );
+    expect(confirmed.decisionAudit?.decidedAt).toBeTruthy();
+
+    const pending = await service.create({
+      utterance: 'faça commit e push no projeto dev-assistent',
+      source: 'text',
+    });
+    const rejected = await service.reject(pending.id);
+    expect(rejected.status).toBe('rejected');
+    expect(rejected.decisionAudit).toEqual(
+      expect.objectContaining({
+        action: 'reject',
+        actor: 'desk-user',
+        risk: 'high',
+      }),
+    );
+  });
+
 });

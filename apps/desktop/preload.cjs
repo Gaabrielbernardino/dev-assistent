@@ -14,4 +14,9 @@ contextBridge.exposeInMainWorld('deskAssistant', {
     ipcRenderer.on('desk:window-state', handler);
     return () => ipcRenderer.removeListener('desk:window-state', handler);
   },
+  showDecisionPrompt: (payload) =>
+    ipcRenderer.invoke('desk:show-decision-prompt', payload),
+  closeDecisionPrompt: () => ipcRenderer.invoke('desk:close-decision-prompt'),
+  notifyAttention: (payload) =>
+    ipcRenderer.invoke('desk:notify-attention', payload),
 });

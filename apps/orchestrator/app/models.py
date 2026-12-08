@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 
 
 OrderStatus = Literal["accepted_stub", "needs_confirmation", "error"]
+RiskLevel = Literal["low", "medium", "high"]
 Intent = Literal[
     "review",
     "implement",
@@ -33,7 +34,11 @@ class InterpretRequest(BaseModel):
 class InterpretResponse(BaseModel):
     projectSlug: str | None = None
     intent: Intent = "unknown"
+    interpretedAction: str = "unknown"
     confidence: float = 0.0
+    risk: RiskLevel = "low"
+    reason: str | None = None
+    alternatives: list[str] = Field(default_factory=list)
     highImpact: bool = False
     status: OrderStatus
     confirmationPrompt: str | None = None

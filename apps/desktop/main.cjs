@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, Notification, dialog, ipcMain, screen } = require('electron');
 const { spawn } = require('node:child_process');
 const http = require('node:http');
 const path = require('node:path');
@@ -23,6 +23,134 @@ const HEALTH_TIMEOUT_MS = Number(process.env.DESKTOP_HEALTH_TIMEOUT_MS || 90_000
 /** @type {import('node:child_process').ChildProcess[]} */
 const children = [];
 let quitting = false;
+
+/** @type {BrowserWindow | null} */
+let mainWindow = null;
+/** @type {BrowserWindow | null} */
+let confirmWindow = null;
+/** @type {{ payload: any, resolve: (value: any) => void } | null} */
+let pendingConfirm = null;
+
+function clearMainFlash() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.flashFrame(false);
+  }
+}
+
+function settleConfirm(result) {
+  const pending = pendingConfirm;
+  pendingConfirm = null;
+  clearMainFlash();
+  const win = confirmWindow;
+  confirmWindow = null;
+  if (win && !win.isDestroyed()) {
+    win.removeAllListeners('closed');
+    win.close();
+  }
+  if (pending) pending.resolve(result ?? null);
+}
+
+function showOsNotification(title, body) {
+  try {
+    if (!Notification.isSupported()) return;
+    const note = new Notification({
+      title: title || 'Dev Assistant',
+      body: body || 'Há uma decisão pendente.',
+      urgency: 'critical',
+      timeoutType: 'never',
+    });
+    note.on('click', () => {
+      if (confirmWindow && !confirmWindow.isDestroyed()) {
+        confirmWindow.show();
+        confirmWindow.focus();
+        return;
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    });
+    note.show();
+  } catch (error) {
+    log('notify', error?.message || String(error));
+  }
+}
+
+function openConfirmPopup(payload) {
+  if (confirmWindow && !confirmWindow.isDestroyed()) {
+    try {
+      confirmWindow.show();
+      confirmWindow.moveTop();
+      confirmWindow.focus();
+    } catch (error) {
+      log('confirm', error?.message || String(error));
+    }
+    return;
+  }
+
+  const display = screen.getPrimaryDisplay();
+  const work = display.workArea;
+  const width = 420;
+  const height = 318;
+  const x = Math.round(work.x + work.width - width - 24);
+  const y = Math.round(work.y + 24);
+  const htmlPath = path.join(__dirname, 'confirm-popup.html');
+
+  log('confirm', `opening popup payload=${Boolean(payload)} file=${htmlPath}`);
+
+  confirmWindow = new BrowserWindow({
+    width,
+    height,
+    x,
+    y,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    frame: false,
+    show: true,
+    alwaysOnTop: true,
+    skipTaskbar: false,
+    focusable: true,
+    backgroundColor: '#161719',
+    title: 'Confirmação — Dev Assistant',
+    webPreferences: {
+      preload: path.join(__dirname, 'confirm-preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  try {
+    confirmWindow.setAlwaysOnTop(true, 'screen-saver');
+    confirmWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    confirmWindow.moveTop();
+    confirmWindow.focus();
+  } catch (error) {
+    log('confirm', `topmost failed: ${error?.message || error}`);
+  }
+
+  confirmWindow.webContents.on('did-fail-load', (_e, code, desc) => {
+    log('confirm', `did-fail-load code=${code} desc=${desc}`);
+  });
+
+  confirmWindow.on('closed', () => {
+    confirmWindow = null;
+    if (pendingConfirm) {
+      const pending = pendingConfirm;
+      pendingConfirm = null;
+      clearMainFlash();
+      pending.resolve(null);
+    }
+  });
+
+  void confirmWindow.loadFile(htmlPath).catch((error) => {
+    log('confirm', `loadFile failed: ${error?.message || error}`);
+    settleConfirm(null);
+  });
+}
 
 function log(scope, message) {
   const line = String(message).replace(/\r?\n$/, '');
@@ -257,6 +385,7 @@ async function createWindow() {
   } else {
     await win.loadURL(START_URL);
   }
+  mainWindow = win;
   return win;
 }
 
@@ -292,6 +421,54 @@ ipcMain.handle('desk:window-close', (event) => {
 ipcMain.handle('desk:window-is-maximized', (event) => {
   return Boolean(BrowserWindow.fromWebContents(event.sender)?.isMaximized());
 });
+
+
+ipcMain.handle('confirm-popup:get-payload', () => {
+  return pendingConfirm?.payload ?? null;
+});
+
+ipcMain.on('confirm-popup:resolve', (_event, result) => {
+  settleConfirm(result ?? null);
+});
+
+ipcMain.handle('desk:show-decision-prompt', async (_event, payload) => {
+  if (pendingConfirm) {
+    settleConfirm(null);
+  }
+
+  showOsNotification(
+    payload?.title || 'Decisão necessária',
+    payload?.body || 'Há uma ação aguardando sua confirmação.',
+  );
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.flashFrame(true);
+  }
+
+  return await new Promise((resolve) => {
+    pendingConfirm = { payload: payload || {}, resolve };
+    openConfirmPopup(payload || {});
+  });
+});
+
+ipcMain.handle('desk:close-decision-prompt', () => {
+  settleConfirm(null);
+  return null;
+});
+
+ipcMain.handle('desk:notify-attention', (_event, payload) => {
+  showOsNotification(payload?.title, payload?.body);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.flashFrame(true);
+    setTimeout(() => clearMainFlash(), 5000);
+  }
+  return null;
+});
+
+
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.devassistent.desktop');
+}
 
 app.whenReady().then(async () => {
   try {

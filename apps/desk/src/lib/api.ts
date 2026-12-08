@@ -98,6 +98,30 @@ export type OrderStatus =
   | "error"
   | "rejected";
 
+export type OrderRisk = "low" | "medium" | "high";
+export type OrderExecutionState =
+  | "idle"
+  | "processing"
+  | "waiting_confirmation"
+  | "retrying"
+  | "running"
+  | "finished";
+
+export type OrderDecisionAction = "confirm" | "reject";
+
+export type OrderDecisionAudit = {
+  action: OrderDecisionAction;
+  actor: string;
+  decidedAt: string;
+  projectSlug: string | null;
+  workSessionId: string | null;
+  risk: OrderRisk;
+  reason: string | null;
+  interpretedAction: string | null;
+  confirmationPrompt: string | null;
+  utteranceSummary: string | null;
+};
+
 export type OrderFollowUp = {
   label: string;
   utterance: string;
@@ -153,9 +177,14 @@ export type Order = {
   source: "voice" | "text" | "device";
   projectSlug: string | null;
   intent: string | null;
+  interpretedAction?: string | null;
   confidence: number;
+  risk?: OrderRisk;
+  reason?: string | null;
+  alternatives?: string[];
   highImpact: boolean;
   status: OrderStatus;
+  executionState?: OrderExecutionState;
   confirmationPrompt: string | null;
   message: string | null;
   agentSummary: string | null;
@@ -169,6 +198,7 @@ export type Order = {
   workSessionId: string | null;
   undoBaseline: string | null;
   attachments?: OrderAttachment[];
+  decisionAudit?: OrderDecisionAudit | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -233,7 +263,7 @@ export function getOrder(id: string) {
 
 export function confirmOrder(
   id: string,
-  body: { projectSlug?: string | null } = {},
+  body: { projectSlug?: string | null; confirmed?: boolean } = {},
 ) {
   return request<Order>(`/orders/${id}/confirm`, {
     method: "POST",

@@ -39,6 +39,7 @@ import {
   saveOrderAttachments,
 } from './order-attachments.js';
 import type {
+  ConfirmOrderDto,
   CreateOrderDto,
   FileDiff,
   ListOrdersQuery,
@@ -82,6 +83,7 @@ export class OrdersService implements OnModuleInit {
         return {
           ...order,
           status: 'failed' as const,
+          executionState: 'finished' as const,
           message: ORPHANED_RUN_MESSAGE,
           agentSummary: ORPHANED_RUN_MESSAGE,
           agentProgress: null,
@@ -140,9 +142,14 @@ export class OrdersService implements OnModuleInit {
         source,
         projectSlug: null,
         intent: null,
+        interpretedAction: null,
         confidence: 0,
+        risk: 'low',
+        reason: 'Pedido sem conteúdo',
+        alternatives: [],
         highImpact: false,
         status: 'error',
+        executionState: 'finished',
         confirmationPrompt: null,
         message: 'Pedido vazio',
         agentSummary: null,
@@ -156,6 +163,7 @@ export class OrdersService implements OnModuleInit {
         workSessionId: null,
         undoBaseline: null,
         attachments: [],
+        decisionAudit: null,
         createdAt: now,
         updatedAt: now,
       });
@@ -239,9 +247,14 @@ export class OrdersService implements OnModuleInit {
       source: interpreted.source,
       projectSlug: interpreted.projectSlug,
       intent: interpreted.intent,
+      interpretedAction: interpreted.interpretedAction ?? interpreted.intent,
       confidence: interpreted.confidence,
+      risk: interpreted.risk ?? (interpreted.highImpact ? 'high' : 'medium'),
+      reason: interpreted.reason ?? null,
+      alternatives: interpreted.alternatives ?? [],
       highImpact: interpreted.highImpact,
       status: interpreted.status,
+      executionState: this.executionStateForStatus(interpreted.status),
       confirmationPrompt: interpreted.confirmationPrompt ?? null,
       message: interpreted.message ?? null,
       agentSummary: null,
@@ -255,6 +268,7 @@ export class OrdersService implements OnModuleInit {
       workSessionId,
       undoBaseline: null,
       attachments,
+      decisionAudit: null,
       createdAt: now,
       updatedAt: now,
     });
@@ -300,8 +314,11 @@ export class OrdersService implements OnModuleInit {
 
   async confirm(
     id: string,
-    body: { projectSlug?: string | null } = {},
+    body: ConfirmOrderDto = {},
   ): Promise<Order> {
+    if (body.confirmed === false) {
+      return this.reject(id);
+    }
     const overrideSlug = body.projectSlug?.trim() || null;
 
     await this.store.update(async (orders) => {
@@ -336,14 +353,23 @@ export class OrdersService implements OnModuleInit {
         current.projectSlug === projectSlug ? current.workSessionId : null,
       );
 
+      const decidedAt = new Date().toISOString();
       orders[index] = {
         ...current,
         projectSlug,
         workSessionId,
         status: 'accepted_stub',
+        executionState: 'processing',
         confirmationPrompt: null,
         message: `Confirmado pelo usuário (${projectSlug})`,
-        updatedAt: new Date().toISOString(),
+        decisionAudit: this.buildDecisionAudit({
+          action: 'confirm',
+          decidedAt,
+          order: current,
+          projectSlug,
+          workSessionId,
+        }),
+        updatedAt: decidedAt,
       };
       return orders;
     });
@@ -368,6 +394,7 @@ export class OrdersService implements OnModuleInit {
 
     const cancelled = await this.patchOrder(id, {
       status: 'cancelled',
+      executionState: 'finished',
       message: 'Execução interrompida pelo usuário.',
       agentSummary: 'Parado pelo usuário.',
       agentProgress: null,
@@ -611,12 +638,21 @@ export class OrdersService implements OnModuleInit {
         );
       }
 
+      const decidedAt = new Date().toISOString();
       orders[index] = {
         ...current,
         status: 'rejected',
+        executionState: 'finished',
         confirmationPrompt: null,
         message: 'Rejeitado pelo usuário',
-        updatedAt: new Date().toISOString(),
+        decisionAudit: this.buildDecisionAudit({
+          action: 'reject',
+          decidedAt,
+          order: current,
+          projectSlug: current.projectSlug,
+          workSessionId: current.workSessionId,
+        }),
+        updatedAt: decidedAt,
       };
       return orders;
     });
@@ -636,6 +672,7 @@ export class OrdersService implements OnModuleInit {
     if (!normalized.projectSlug) {
       return this.patchOrder(orderId, {
         status: 'failed',
+        executionState: 'finished',
         message: 'Pedido sem projeto — não é possível executar no Cursor.',
       });
     }
@@ -644,6 +681,7 @@ export class OrdersService implements OnModuleInit {
     if (!project?.localPath) {
       return this.patchOrder(orderId, {
         status: 'accepted_stub',
+        executionState: 'processing',
         message:
           'Pedido aceito, mas o projeto não tem caminho local. Edite o projeto na mesa (chip Projetos) e informe localPath.',
       });
@@ -727,6 +765,7 @@ export class OrdersService implements OnModuleInit {
     const startedAt = new Date().toISOString();
     const running = await this.patchOrder(orderId, {
       status: 'running',
+      executionState: 'running',
       message: skipAgentReadyCheck
         ? 'Executando git na mesa (sem agente)…'
         : continuing
@@ -976,6 +1015,7 @@ export class OrdersService implements OnModuleInit {
           followUps:
             followUps.length > 0 ? followUps : current.followUps,
           agentProgress: null,
+          executionState: 'finished',
           agentUsage: agentUsage ?? current.agentUsage,
           agentRunId: result.runId ?? current.agentRunId,
           agentId: result.agentId ?? current.agentId,
@@ -991,6 +1031,7 @@ export class OrdersService implements OnModuleInit {
           ...current,
           changesResultTree: changesResultTree ?? current.changesResultTree,
           status: 'cancelled',
+          executionState: 'finished',
           message: 'Execução interrompida pelo usuário.',
           agentSummary: result.summary,
           followUps: [],
@@ -1010,6 +1051,7 @@ export class OrdersService implements OnModuleInit {
         ...current,
         changesResultTree: changesResultTree ?? current.changesResultTree,
         status: result.ok ? 'done' : 'failed',
+        executionState: 'finished',
         message: result.ok
           ? `Pedido executado no ${providerLabel}.`
           : result.stalled
@@ -1066,6 +1108,12 @@ export class OrdersService implements OnModuleInit {
   private normalize(order: Order): Order {
     return {
       ...order,
+      interpretedAction: order.interpretedAction ?? order.intent ?? null,
+      risk: order.risk ?? (order.highImpact ? 'high' : 'low'),
+      reason: order.reason ?? null,
+      alternatives: Array.isArray(order.alternatives) ? order.alternatives : [],
+      executionState:
+        order.executionState ?? this.executionStateForStatus(order.status),
       agentSummary: order.agentSummary ?? null,
       followUps: Array.isArray(order.followUps) ? order.followUps : [],
       agentProgress: order.agentProgress ?? null,
@@ -1079,6 +1127,54 @@ export class OrdersService implements OnModuleInit {
       changesBaseTree: order.changesBaseTree ?? null,
       changesResultTree: order.changesResultTree ?? null,
       attachments: Array.isArray(order.attachments) ? order.attachments : [],
+      decisionAudit: order.decisionAudit ?? null,
     };
+  }
+
+  private buildDecisionAudit(input: {
+    action: 'confirm' | 'reject';
+    decidedAt: string;
+    order: Order;
+    projectSlug: string | null;
+    workSessionId: string | null;
+  }): NonNullable<Order['decisionAudit']> {
+    const utterance = input.order.utterance?.trim() || null;
+    return {
+      action: input.action,
+      actor: 'desk-user',
+      decidedAt: input.decidedAt,
+      projectSlug: input.projectSlug,
+      workSessionId: input.workSessionId,
+      risk: input.order.risk ?? (input.order.highImpact ? 'high' : 'low'),
+      reason: input.order.reason ?? null,
+      interpretedAction:
+        input.order.interpretedAction ?? input.order.intent ?? null,
+      confirmationPrompt: input.order.confirmationPrompt ?? null,
+      utteranceSummary: utterance
+        ? utterance.length > 180
+          ? `${utterance.slice(0, 177)}...`
+          : utterance
+        : null,
+    };
+  }
+
+  private executionStateForStatus(status: Order['status']): Order['executionState'] {
+    switch (status) {
+      case 'accepted_stub':
+        return 'processing';
+      case 'needs_confirmation':
+        return 'waiting_confirmation';
+      case 'running':
+        return 'running';
+      case 'done':
+      case 'failed':
+      case 'cancelled':
+      case 'undone':
+      case 'error':
+      case 'rejected':
+        return 'finished';
+      default:
+        return 'idle';
+    }
   }
 }

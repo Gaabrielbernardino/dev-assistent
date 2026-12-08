@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;"
+    />
+    <title>Confirmação</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #161719;
+        --subtle: #212225;
+        --line: #2b2d31;
+        --fg: #edeef0;
+        --muted: #a0a4ab;
+        --warning: #ffca16;
+        --danger: #ff9592;
+        --accent: #edeef0;
+        --on-accent: #111113;
+        font-family: "Segoe UI", system-ui, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--fg);
+        overflow: hidden;
+        user-select: none;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+      }
+      .chrome {
+        height: 28px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 10px 0 12px;
+        border-bottom: 1px solid var(--line);
+        -webkit-app-region: drag;
+        font-size: 11px;
+        color: var(--muted);
+        letter-spacing: 0.02em;
+      }
+      .chrome button {
+        -webkit-app-region: no-drag;
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        cursor: pointer;
+        font-size: 14px;
+        line-height: 1;
+      }
+      .chrome button:hover {
+        background: var(--subtle);
+        color: var(--fg);
+      }
+      main {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 14px 16px 16px;
+      }
+      .head {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+      }
+      .badge {
+        flex-shrink: 0;
+        margin-top: 2px;
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        display: grid;
+        place-items: center;
+        background: rgba(255, 202, 22, 0.12);
+        color: var(--warning);
+        font-size: 13px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 650;
+        line-height: 1.3;
+      }
+      .body {
+        margin: 4px 0 0;
+        font-size: 12.5px;
+        line-height: 1.45;
+        color: var(--muted);
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .chip {
+        font-size: 11px;
+        padding: 3px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        background: var(--subtle);
+        color: var(--muted);
+      }
+      .chip.risk-high {
+        border-color: rgba(255, 149, 146, 0.45);
+        color: var(--danger);
+        background: rgba(255, 149, 146, 0.08);
+      }
+      .chip.risk-medium {
+        border-color: rgba(255, 202, 22, 0.4);
+        color: var(--warning);
+        background: rgba(255, 202, 22, 0.08);
+      }
+      label {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        font-size: 11px;
+        color: var(--muted);
+      }
+      select {
+        height: 34px;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        background: var(--subtle);
+        color: var(--fg);
+        padding: 0 10px;
+        font: inherit;
+        outline: none;
+      }
+      select:focus {
+        border-color: #5a8fd4;
+      }
+      .actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: auto;
+      }
+      .btn {
+        height: 32px;
+        padding: 0 12px;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        background: transparent;
+        color: var(--fg);
+        font: inherit;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .btn:hover {
+        background: var(--subtle);
+      }
+      .btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .btn-primary {
+        background: var(--accent);
+        color: var(--on-accent);
+        border-color: transparent;
+      }
+      .btn-primary:hover:not(:disabled) {
+        filter: brightness(0.95);
+        background: var(--accent);
+      }
+      .empty {
+        font-size: 12px;
+        color: var(--danger);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="chrome">
+      <span>Dev Assistant · confirmação</span>
+      <button type="button" id="closeBtn" title="Fechar" aria-label="Fechar">
+        ×
+      </button>
+    </div>
+    <main>
+      <div class="head">
+        <div class="badge" aria-hidden="true">!</div>
+        <div>
+          <h1 id="title">Decisão necessária</h1>
+          <p class="body" id="body">Aguardando detalhes…</p>
+        </div>
+      </div>
+      <div class="meta" id="meta"></div>
+      <label>
+        Projeto
+        <select id="project"></select>
+      </label>
+      <p class="empty" id="empty" hidden>
+        Cadastre um projeto em Projetos antes de confirmar.
+      </p>
+      <div class="actions">
+        <button type="button" class="btn" id="rejectBtn">Recusar</button>
+        <button type="button" class="btn btn-primary" id="confirmBtn">
+          Confirmar
+        </button>
+      </div>
+    </main>
+    <script>
+      const bridge = window.confirmPopup;
+      const titleEl = document.getElementById("title");
+      const bodyEl = document.getElementById("body");
+      const metaEl = document.getElementById("meta");
+      const projectEl = document.getElementById("project");
+      const emptyEl = document.getElementById("empty");
+      const confirmBtn = document.getElementById("confirmBtn");
+      const rejectBtn = document.getElementById("rejectBtn");
+      const closeBtn = document.getElementById("closeBtn");
+
+      function riskClass(risk) {
+        if (risk === "high") return "chip risk-high";
+        if (risk === "medium") return "chip risk-medium";
+        return "chip";
+      }
+
+      function riskLabel(risk) {
+        if (risk === "high") return "Risco alto";
+        if (risk === "medium") return "Risco médio";
+        return "Risco baixo";
+      }
+
+      function syncConfirmEnabled() {
+        confirmBtn.disabled = !projectEl.value;
+      }
+
+      function resolve(action) {
+        const projectSlug = projectEl.value || null;
+        if (action === "confirm" && !projectSlug) return;
+        bridge.resolve({ action, projectSlug });
+      }
+
+      bridge.getPayload().then((payload) => {
+        titleEl.textContent = payload?.title || "Decisão necessária";
+        bodyEl.textContent =
+          payload?.body || "Confirma esta ação de alto impacto?";
+
+        const chips = [];
+        if (payload?.risk) {
+          chips.push(
+            `<span class="${riskClass(payload.risk)}">${riskLabel(
+              payload.risk,
+            )}</span>`,
+          );
+        }
+        if (payload?.interpretedAction) {
+          chips.push(
+            `<span class="chip">${String(payload.interpretedAction)}</span>`,
+          );
+        }
+        metaEl.innerHTML = chips.join("");
+
+        const projects = Array.isArray(payload?.projects)
+          ? payload.projects
+          : [];
+        projectEl.innerHTML = "";
+        if (!projects.length) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = "Nenhum projeto cadastrado";
+          projectEl.appendChild(opt);
+          projectEl.disabled = true;
+          emptyEl.hidden = false;
+        } else {
+          const placeholder = document.createElement("option");
+          placeholder.value = "";
+          placeholder.textContent = "Selecione o projeto…";
+          projectEl.appendChild(placeholder);
+          for (const project of projects) {
+            const opt = document.createElement("option");
+            opt.value = project.slug;
+            opt.textContent = project.name || project.slug;
+            projectEl.appendChild(opt);
+          }
+          const selected =
+            payload?.selectedSlug &&
+            projects.some((p) => p.slug === payload.selectedSlug)
+              ? payload.selectedSlug
+              : projects.length === 1
+                ? projects[0].slug
+                : "";
+          projectEl.value = selected;
+          emptyEl.hidden = true;
+        }
+        syncConfirmEnabled();
+      });
+
+      projectEl.addEventListener("change", syncConfirmEnabled);
+      confirmBtn.addEventListener("click", () => resolve("confirm"));
+      rejectBtn.addEventListener("click", () => resolve("reject"));
+      closeBtn.addEventListener("click", () => bridge.resolve(null));
+
+      window.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          bridge.resolve(null);
+        }
+        if (event.key === "Enter" && !confirmBtn.disabled) {
+          event.preventDefault();
+          resolve("confirm");
+        }
+      });
+    </script>
+  </body>
+</html>

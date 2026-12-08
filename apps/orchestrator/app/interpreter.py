@@ -221,6 +221,9 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
             status="error",
             message="Pedido vazio",
             confidence=0.0,
+            interpretedAction="unknown",
+            risk="low",
+            reason="Pedido sem conteúdo",
             source=source,
         )
 
@@ -240,7 +243,10 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
     if named_unknown:
         return InterpretResponse(
             intent=intent,
+            interpretedAction=intent,
             confidence=min(intent_confidence, project_confidence, 0.35),
+            risk="high" if high_impact else "medium",
+            reason="Projeto explicitamente mencionado não existe no catálogo",
             highImpact=high_impact,
             status="error",
             message="Projeto não encontrado",
@@ -260,9 +266,13 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
                 # Sessão aponta para um slug, mas o catálogo sumiu (ex.: apps/data apagado).
                 return InterpretResponse(
                     intent=intent if intent != "unknown" else "unknown",
+                    interpretedAction=intent if intent != "unknown" else "unknown",
                     confidence=min(intent_confidence, 0.4),
+                    risk="high" if high_impact else "medium",
+                    reason="Sessão ativa aponta para projeto ausente e catálogo vazio",
                     highImpact=high_impact,
                     status="needs_confirmation",
+                    alternatives=[],
                     confirmationPrompt=(
                         f"A sessão aponta para “{active}”, mas não há projetos cadastrados. "
                         "Recadastre o projeto em Projetos (com caminho local) e confirme de novo."
@@ -273,9 +283,13 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
             else:
                 return InterpretResponse(
                     intent=intent if intent != "unknown" else "unknown",
+                    interpretedAction=intent if intent != "unknown" else "unknown",
                     confidence=min(intent_confidence, 0.4),
+                    risk="high" if high_impact else "medium",
+                    reason="Projeto ativo da sessão não está mais no catálogo",
                     highImpact=high_impact,
                     status="needs_confirmation",
+                    alternatives=[],
                     confirmationPrompt=(
                         f"O projeto ativo “{active}” não está mais no cadastro. "
                         "Escolha outro na confirmação ou recadastre-o em Projetos."
@@ -295,6 +309,7 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
     # Ambiguous / missing project
     if project is None:
         names = ", ".join(p.name for p in candidates) if candidates else "nenhum cadastrado"
+        alternatives = [p.slug for p in candidates]
         prompt = (
             "Não entendi qual projeto. "
             + (f"Seria um destes: {names}? " if candidates else "")
@@ -302,7 +317,11 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
         )
         return InterpretResponse(
             intent=intent if intent != "unknown" else "unknown",
+            interpretedAction=intent if intent != "unknown" else "unknown",
             confidence=min(confidence, 0.45),
+            risk="high" if high_impact else "medium",
+            reason="Projeto não identificado com confiança suficiente",
+            alternatives=alternatives,
             highImpact=high_impact,
             status="needs_confirmation",
             confirmationPrompt=prompt,
@@ -314,9 +333,13 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
         return InterpretResponse(
             projectSlug=project.slug,
             intent="unknown",
+            interpretedAction="unknown",
             confidence=min(confidence, 0.4),
+            risk="medium",
+            reason="Ação do pedido não foi compreendida",
             highImpact=False,
             status="needs_confirmation",
+            alternatives=["review", "implement", "commit", "push"],
             confirmationPrompt=(
                 f"Entendi o projeto {project.name}, mas não a ação. "
                 "Quer revisão, implementação ou outra coisa?"
@@ -342,9 +365,13 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
         return InterpretResponse(
             projectSlug=project.slug,
             intent=intent,
+            interpretedAction=action,
             confidence=max(confidence, 0.8),
+            risk="high",
+            reason="Ação classificada como alto impacto",
             highImpact=True,
             status="needs_confirmation",
+            alternatives=[],
             confirmationPrompt=(
                 f"Vou executar '{action}' no projeto {project.name}. "
                 "Isso é uma ação de alto impacto. Confirma?"
@@ -356,9 +383,13 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
         return InterpretResponse(
             projectSlug=project.slug,
             intent=intent,
+            interpretedAction=intent,
             confidence=confidence,
+            risk="medium",
+            reason="Intenção detectada com baixa confiança",
             highImpact=False,
             status="needs_confirmation",
+            alternatives=[],
             confirmationPrompt=(
                 f"Entendi '{intent}' no projeto {project.name}, "
                 "mas com baixa confiança. Confirma?"
@@ -369,7 +400,10 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
     return InterpretResponse(
         projectSlug=project.slug,
         intent=intent,
+        interpretedAction=intent,
         confidence=confidence,
+        risk="low",
+        reason="Intenção e projeto identificados com confiança suficiente",
         highImpact=False,
         status="accepted_stub",
         message="Pedido aceito (stub)",

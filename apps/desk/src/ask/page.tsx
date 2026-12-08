@@ -52,6 +52,7 @@ import {
 } from "@/components/AgentMarkdown";
 import { AuthCodeDialog } from "@/components/AuthCodeDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { DecisionDialog } from "@/components/DecisionDialog";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { WindowChrome } from "@/components/WindowChrome";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
@@ -67,6 +68,11 @@ import {
   orderContextFromAsk,
   readAskContextQuery,
 } from "./ask-context-url";
+import {
+  canShowNativeDecisionPrompt,
+  closeNativeDecisionPrompt,
+  showNativeDecisionPrompt,
+} from "@/lib/native-decision";
 import { modelBrandIconSrc, providerIconSrc } from "./agent-icons";
 import { BranchPicker } from "./branch-picker";
 import { formatModelSelectionLabel, ModelPicker } from "./model-picker";
@@ -143,6 +149,8 @@ function AskPageContent() {
   );
   const [workSessions, setWorkSessions] = useState<WorkSession[]>([]);
   const [confirmProjectSlug, setConfirmProjectSlug] = useState("");
+  const [decisionDialogOpen, setDecisionDialogOpen] = useState(false);
+  const decisionPromptOrderIdRef = useRef<string | null>(null);
   const [namingSession, setNamingSession] = useState(false);
   const [sessionToRemove, setSessionToRemove] = useState<{
     id: string;
@@ -402,6 +410,11 @@ function AskPageContent() {
   useEffect(() => {
     if (!order || order.status !== "needs_confirmation") {
       setConfirmProjectSlug("");
+      setDecisionDialogOpen(false);
+      if (decisionPromptOrderIdRef.current) {
+        decisionPromptOrderIdRef.current = null;
+        void closeNativeDecisionPrompt();
+      }
       return;
     }
     setConfirmProjectSlug(
@@ -410,7 +423,27 @@ function AskPageContent() {
         projects[0]?.slug ??
         "",
     );
+    // Modal in-app como fallback; popup nativo cobre quando disponível.
+    setDecisionDialogOpen(!canShowNativeDecisionPrompt());
   }, [order, session?.activeProjectSlug, projects]);
+
+  useEffect(() => {
+    if (!order || order.status !== "needs_confirmation") return;
+    if (decisionPromptOrderIdRef.current === order.id) return;
+    const orderId = order.id;
+    decisionPromptOrderIdRef.current = orderId;
+
+    void (async () => {
+      if (!canShowNativeDecisionPrompt()) {
+        setDecisionDialogOpen(true);
+        return;
+      }
+      const result = await openNativeDecisionForOrder(order);
+      if (decisionPromptOrderIdRef.current !== orderId) return;
+      await applyNativeDecisionResult(result, order);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order?.id, order?.status]);
 
   useEffect(() => {
     if (!order || order.status !== "running") return;
@@ -965,6 +998,88 @@ function AskPageContent() {
     const source = speech.status === "listening" ? "voice" : "text";
     if (speech.status === "listening") speech.stop();
     await submitUtterance(payload.text, source, payload.attachments);
+  }
+
+
+  async function openNativeDecisionForOrder(current: Order) {
+    const body =
+      current.confirmationPrompt?.trim() ||
+      "Confirma esta ação antes de seguir?";
+    const selectedSlug =
+      confirmProjectSlug ||
+      current.projectSlug ||
+      session?.activeProjectSlug ||
+      projects[0]?.slug ||
+      "";
+    return showNativeDecisionPrompt({
+      title: "Decisão necessária",
+      body,
+      risk: current.risk ?? (current.highImpact ? "high" : "low"),
+      interpretedAction:
+        current.interpretedAction ?? current.intent ?? null,
+      projects: projects.map((project) => ({
+        slug: project.slug,
+        name: project.name,
+      })),
+      selectedSlug,
+    });
+  }
+
+  async function applyNativeDecisionResult(
+    result: Awaited<ReturnType<typeof showNativeDecisionPrompt>>,
+    current: Order,
+  ) {
+    if (result === undefined) {
+      // Preload antigo / falha IPC — não deixar o usuário sem UI.
+      setDecisionDialogOpen(true);
+      return;
+    }
+    if (!result) {
+      setDecisionDialogOpen(true);
+      return;
+    }
+    if (result.action === "reject") {
+      await onReject();
+      return;
+    }
+    if (result.projectSlug) {
+      setConfirmProjectSlug(result.projectSlug);
+    }
+    const projectSlug =
+      result.projectSlug?.trim() ||
+      confirmProjectSlug ||
+      current.projectSlug ||
+      session?.activeProjectSlug ||
+      null;
+    if (!projectSlug) {
+      setError("Escolha um projeto antes de confirmar.");
+      setDecisionDialogOpen(true);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      setOrder(await confirmOrder(current.id, { projectSlug }));
+      void refreshHistory();
+      void refreshSession();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao confirmar");
+      setDecisionDialogOpen(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reopenDecisionPrompt() {
+    if (!order || order.status !== "needs_confirmation") return;
+    if (!canShowNativeDecisionPrompt()) {
+      setDecisionDialogOpen(true);
+      return;
+    }
+    setDecisionDialogOpen(false);
+    decisionPromptOrderIdRef.current = order.id;
+    const result = await openNativeDecisionForOrder(order);
+    await applyNativeDecisionResult(result, order);
   }
 
   async function onConfirm() {
@@ -1849,80 +1964,23 @@ function AskPageContent() {
                   <OrderOutcomeHint order={order} />
 
                   {order.status === "needs_confirmation" ? (
-                    <div className="ui-card overflow-hidden border-warning/40">
-                      <div className="flex items-start gap-3 border-b border-line bg-warning/8 px-4 py-3">
-                        <span className="mt-0.5 text-warning">
-                          <AlertIcon />
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold text-fg">
-                            Sua decisão é necessária
-                          </p>
-                          <p className="mt-0.5 text-sm leading-relaxed text-fg">
-                            {order.confirmationPrompt ??
-                              "Confirma este pedido?"}
-                          </p>
-                        </div>
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/8 px-3.5 py-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-fg">
+                          Aguardando sua decisão
+                        </p>
+                        <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-fg-muted">
+                          {order.confirmationPrompt ??
+                            "Confirma este pedido de alto impacto?"}
+                        </p>
                       </div>
-                      <div className="space-y-3 p-4">
-                        <label className="block space-y-1.5">
-                          <span className="text-xs font-medium text-fg-muted">
-                            Projeto
-                          </span>
-                          <select
-                            value={confirmProjectSlug}
-                            onChange={(event) =>
-                              setConfirmProjectSlug(event.target.value)
-                            }
-                            disabled={busy || projects.length === 0}
-                            className="ui-field"
-                          >
-                            <option value="">
-                              {projects.length
-                                ? "Selecione o projeto…"
-                                : "Nenhum projeto cadastrado"}
-                            </option>
-                            {projects.map((project) => (
-                              <option key={project.id} value={project.slug}>
-                                {project.name}
-                                {session?.activeProjectSlug === project.slug
-                                  ? " (ativo)"
-                                  : ""}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <div className="flex flex-wrap justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void onReject()}
-                            disabled={busy}
-                            aria-busy={busy || undefined}
-                            className="ui-btn ui-btn-secondary"
-                          >
-                            <LoadingLabel
-                              loading={busy}
-                              loadingText="Recusando…"
-                            >
-                              Recusar
-                            </LoadingLabel>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void onConfirm()}
-                            disabled={busy || !confirmProjectSlug}
-                            aria-busy={busy || undefined}
-                            className="ui-btn ui-btn-primary"
-                          >
-                            <LoadingLabel
-                              loading={busy}
-                              loadingText="Confirmando…"
-                            >
-                              Confirmar e seguir
-                            </LoadingLabel>
-                          </button>
-                        </div>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void reopenDecisionPrompt()}
+                        className="ui-btn ui-btn-primary ui-btn-sm shrink-0"
+                      >
+                        Abrir
+                      </button>
                     </div>
                   ) : null}
 
@@ -2078,6 +2136,28 @@ function AskPageContent() {
                           "Não"
                         )}
                       </DetailItem>
+                      {order.decisionAudit ? (
+                        <DetailItem label="Decisão">
+                          <span className="flex flex-col gap-0.5">
+                            <span>
+                              {order.decisionAudit.action === "confirm"
+                                ? "Confirmado"
+                                : "Recusado"}{" "}
+                              por {order.decisionAudit.actor}
+                            </span>
+                            <span className="text-xs text-fg-muted tabular-nums">
+                              {new Date(
+                                order.decisionAudit.decidedAt,
+                              ).toLocaleString("pt-BR")}
+                            </span>
+                            {order.decisionAudit.reason ? (
+                              <span className="text-xs text-fg-muted">
+                                {order.decisionAudit.reason}
+                              </span>
+                            ) : null}
+                          </span>
+                        </DetailItem>
+                      ) : null}
                       <DetailItem label="Confiança">
                         <span className="flex items-center gap-2">
                           <span className="tabular-nums">
@@ -2119,6 +2199,31 @@ function AskPageContent() {
           )}
         </section>
       </div>
+      <DecisionDialog
+        open={
+          Boolean(order?.status === "needs_confirmation") && decisionDialogOpen
+        }
+        body={
+          order?.confirmationPrompt?.trim() ||
+          "Confirma esta ação antes de seguir?"
+        }
+        risk={order?.risk ?? (order?.highImpact ? "high" : "low")}
+        reason={order?.reason ?? null}
+        interpretedAction={
+          order?.interpretedAction ?? order?.intent ?? null
+        }
+        projects={projects.map((project) => ({
+          slug: project.slug,
+          name: project.name,
+          active: session?.activeProjectSlug === project.slug,
+        }))}
+        projectSlug={confirmProjectSlug}
+        busy={busy}
+        onProjectChange={setConfirmProjectSlug}
+        onConfirm={() => void onConfirm()}
+        onReject={() => void onReject()}
+        onDismiss={() => setDecisionDialogOpen(false)}
+      />
       <ConfirmDialog
         open={Boolean(sessionToRemove)}
         title={
