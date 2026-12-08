@@ -69,7 +69,7 @@
         flex: 1;
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        gap: 10px;
         padding: 14px 16px 16px;
       }
       .head {
@@ -120,7 +120,6 @@
       }
       .chip.project {
         color: var(--fg);
-        border-color: var(--line);
       }
       .chip.risk-high {
         border-color: rgba(255, 149, 146, 0.45);
@@ -138,6 +137,34 @@
         color: var(--fg);
       }
       .project-line span {
+        color: var(--muted);
+      }
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        font-size: 11px;
+        color: var(--muted);
+        -webkit-app-region: no-drag;
+      }
+      .field textarea {
+        min-height: 58px;
+        resize: none;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        background: var(--subtle);
+        color: var(--fg);
+        padding: 8px 10px;
+        font: inherit;
+        font-size: 12.5px;
+        outline: none;
+        user-select: text;
+      }
+      .field textarea:focus {
+        border-color: #5a8fd4;
+      }
+      .hint {
+        font-size: 10.5px;
         color: var(--muted);
       }
       .empty {
@@ -178,6 +205,9 @@
         filter: brightness(0.95);
         background: var(--accent);
       }
+      #commitField {
+        display: none;
+      }
     </style>
   </head>
   <body>
@@ -199,6 +229,15 @@
       <p class="project-line" id="projectLine">
         <span>Projeto:</span> —
       </p>
+      <label class="field" id="commitField">
+        Mensagem do commit
+        <textarea
+          id="commitMessage"
+          maxlength="72"
+          placeholder="ex.: feat: adiciona confirmação nativa"
+        ></textarea>
+        <span class="hint">Você ou o agente podem definir. Máx. 72 caracteres.</span>
+      </label>
       <p class="empty" id="empty" hidden>
         Nenhum projeto definido. Cadastre um em Projetos e tente de novo.
       </p>
@@ -216,11 +255,14 @@
       const metaEl = document.getElementById("meta");
       const projectLineEl = document.getElementById("projectLine");
       const emptyEl = document.getElementById("empty");
+      const commitField = document.getElementById("commitField");
+      const commitMessageEl = document.getElementById("commitMessage");
       const confirmBtn = document.getElementById("confirmBtn");
       const rejectBtn = document.getElementById("rejectBtn");
       const closeBtn = document.getElementById("closeBtn");
 
       let projectSlug = null;
+      let requireCommitMessage = false;
 
       function riskClass(risk) {
         if (risk === "high") return "chip risk-high";
@@ -234,9 +276,19 @@
         return "Risco baixo";
       }
 
+      function syncConfirmEnabled() {
+        const commitOk =
+          !requireCommitMessage || Boolean(commitMessageEl.value.trim());
+        confirmBtn.disabled = !projectSlug || !commitOk;
+      }
+
       function resolve(action) {
         if (action === "confirm" && !projectSlug) return;
-        bridge.resolve({ action, projectSlug });
+        const commitMessage = commitMessageEl.value.trim() || null;
+        if (action === "confirm" && requireCommitMessage && !commitMessage) {
+          return;
+        }
+        bridge.resolve({ action, projectSlug, commitMessage });
       }
 
       bridge.getPayload().then((payload) => {
@@ -251,6 +303,12 @@
             ? payload.projects.find((p) => p.slug === projectSlug)?.name
             : null) ||
           projectSlug;
+
+        requireCommitMessage = Boolean(payload?.requireCommitMessage);
+        if (requireCommitMessage) {
+          commitField.style.display = "flex";
+          commitMessageEl.value = payload?.commitMessage || "";
+        }
 
         const chips = [];
         if (payload?.risk) {
@@ -275,14 +333,18 @@
             projectName || projectSlug,
           )}`;
           emptyEl.hidden = true;
-          confirmBtn.disabled = false;
         } else {
           projectLineEl.innerHTML = `<span>Projeto:</span> não definido`;
           emptyEl.hidden = false;
-          confirmBtn.disabled = true;
+        }
+        syncConfirmEnabled();
+        if (requireCommitMessage) {
+          commitMessageEl.focus();
+          commitMessageEl.select();
         }
       });
 
+      commitMessageEl.addEventListener("input", syncConfirmEnabled);
       confirmBtn.addEventListener("click", () => resolve("confirm"));
       rejectBtn.addEventListener("click", () => resolve("reject"));
       closeBtn.addEventListener("click", () => bridge.resolve(null));
@@ -292,7 +354,11 @@
           event.preventDefault();
           bridge.resolve(null);
         }
-        if (event.key === "Enter" && !confirmBtn.disabled) {
+        if (
+          event.key === "Enter" &&
+          (event.ctrlKey || event.metaKey) &&
+          !confirmBtn.disabled
+        ) {
           event.preventDefault();
           resolve("confirm");
         }

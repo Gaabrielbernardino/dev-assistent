@@ -17,6 +17,7 @@ import { cancelCliBackend } from '../agent/backends/cli-process.js';
 import { listAgentBackendStatuses } from '../agent/backends/cli-status.js';
 import { getAgentBackend } from '../agent/backends/registry.js';
 import {
+  proposeCommitMessage,
   resolveDirectGitPlan,
   runDirectGit,
 } from '../agent/direct-git.js';
@@ -153,6 +154,7 @@ export class OrdersService implements OnModuleInit {
         status: 'error',
         executionState: 'finished',
         confirmationPrompt: null,
+        commitMessage: null,
         message: 'Pedido vazio',
         agentSummary: null,
         followUps: [],
@@ -261,6 +263,25 @@ export class OrdersService implements OnModuleInit {
       executionState = this.executionStateForStatus(status);
     }
 
+    const directGitPlan = resolveDirectGitPlan(
+      interpreted.intent,
+      utterance,
+    );
+    let commitMessage: string | null = null;
+    if (directGitPlan?.commit) {
+      let localPath: string | null = null;
+      if (interpreted.projectSlug) {
+        const project = await this.projectsService.getBySlug(
+          interpreted.projectSlug,
+        );
+        localPath = project?.localPath ?? null;
+      }
+      commitMessage = await proposeCommitMessage(localPath, utterance);
+      if (confirmationPrompt && commitMessage) {
+        confirmationPrompt = `${confirmationPrompt}\nMensagem: ${commitMessage}`;
+      }
+    }
+
     let order = this.normalize({
       id: orderId,
       utterance,
@@ -276,6 +297,7 @@ export class OrdersService implements OnModuleInit {
       status,
       executionState,
       confirmationPrompt,
+      commitMessage,
       message,
       agentSummary: null,
       followUps: [],
@@ -340,6 +362,7 @@ export class OrdersService implements OnModuleInit {
       return this.reject(id);
     }
     const overrideSlug = body.projectSlug?.trim() || null;
+    const overrideCommitMessage = body.commitMessage?.trim() || null;
     const settings = await this.settingsService.get();
 
     await this.store.update(async (orders) => {
@@ -382,6 +405,8 @@ export class OrdersService implements OnModuleInit {
         status: 'accepted_stub',
         executionState: 'processing',
         confirmationPrompt: null,
+        commitMessage:
+          overrideCommitMessage || current.commitMessage || null,
         message: `Confirmado pelo usuário (${projectSlug})`,
         decisionAudit: settings.recordDecisionAudit
           ? this.buildDecisionAudit({
@@ -883,6 +908,7 @@ export class OrdersService implements OnModuleInit {
       },
     });
 
+    const latest = this.normalize(await this.getById(orderId));
     void this.executeInBackground(orderId, {
       utterance: input.utterance,
       intent: input.intent,
@@ -895,6 +921,7 @@ export class OrdersService implements OnModuleInit {
       modelSelection,
       agentProvider: input.backendId,
       attachments: input.attachments,
+      commitMessage: latest.commitMessage,
     });
   }
 
@@ -988,6 +1015,7 @@ export class OrdersService implements OnModuleInit {
       modelSelection?: { id: string; params?: { id: string; value: string }[] } | null;
       agentProvider: AgentBackendId;
       attachments?: Order['attachments'];
+      commitMessage?: string | null;
     },
   ): Promise<void> {
     const backend = getAgentBackend(input.agentProvider);
@@ -1027,6 +1055,7 @@ export class OrdersService implements OnModuleInit {
           localPath: input.localPath,
           utterance: input.utterance,
           plan: directGit,
+          commitMessage: input.commitMessage,
           onProgress: runInput.onProgress,
         });
       } else {
@@ -1217,6 +1246,7 @@ export class OrdersService implements OnModuleInit {
       changesBaseTree: order.changesBaseTree ?? null,
       changesResultTree: order.changesResultTree ?? null,
       attachments: Array.isArray(order.attachments) ? order.attachments : [],
+      commitMessage: order.commitMessage ?? null,
       decisionAudit: order.decisionAudit ?? null,
     };
   }

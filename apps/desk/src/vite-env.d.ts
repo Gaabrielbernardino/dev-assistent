@@ -15,11 +15,14 @@ type DeskDecisionPayload = {
   interpretedAction?: string | null;
   projectSlug: string | null;
   projectName: string | null;
+  requireCommitMessage?: boolean;
+  commitMessage?: string | null;
 };
 
 type DeskDecisionResult = {
   action: "confirm" | "reject";
   projectSlug: string | null;
+  commitMessage?: string | null;
 } | null;
 
 interface DeskAssistantBridge {

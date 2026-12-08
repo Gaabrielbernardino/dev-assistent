@@ -151,6 +151,7 @@ function AskPageContent() {
   );
   const [workSessions, setWorkSessions] = useState<WorkSession[]>([]);
   const [confirmProjectSlug, setConfirmProjectSlug] = useState("");
+  const [confirmCommitMessage, setConfirmCommitMessage] = useState("");
   const [decisionDialogOpen, setDecisionDialogOpen] = useState(false);
   const decisionPromptOrderIdRef = useRef<string | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
@@ -425,6 +426,7 @@ function AskPageContent() {
   useEffect(() => {
     if (!order || order.status !== "needs_confirmation") {
       setConfirmProjectSlug("");
+      setConfirmCommitMessage("");
       setDecisionDialogOpen(false);
       if (decisionPromptOrderIdRef.current) {
         decisionPromptOrderIdRef.current = null;
@@ -438,6 +440,7 @@ function AskPageContent() {
         projects[0]?.slug ??
         "",
     );
+    setConfirmCommitMessage(order.commitMessage ?? "");
     const useNative =
       canShowNativeDecisionPrompt() &&
       (appSettings?.nativeDecisionPopup ?? true);
@@ -1021,6 +1024,18 @@ function AskPageContent() {
   }
 
 
+
+  function orderNeedsCommitMessage(current: Order | null | undefined) {
+    if (!current) return false;
+    if (current.commitMessage) return true;
+    const action = (
+      current.interpretedAction ||
+      current.intent ||
+      ""
+    ).toLowerCase();
+    return /\bcommit\b/.test(action) || /\bcommit\b/i.test(current.utterance || "");
+  }
+
   function resolveConfirmProject(current: Order) {
     const slug =
       confirmProjectSlug ||
@@ -1040,6 +1055,7 @@ function AskPageContent() {
       current.confirmationPrompt?.trim() ||
       "Confirma esta ação antes de seguir?";
     const project = resolveConfirmProject(current);
+    const requireCommitMessage = orderNeedsCommitMessage(current);
     return showNativeDecisionPrompt({
       title: "Decisão necessária",
       body,
@@ -1048,6 +1064,9 @@ function AskPageContent() {
         current.interpretedAction ?? current.intent ?? null,
       projectSlug: project.slug || null,
       projectName: project.name,
+      requireCommitMessage,
+      commitMessage:
+        confirmCommitMessage || current.commitMessage || null,
     });
   }
 
@@ -1072,6 +1091,9 @@ function AskPageContent() {
     if (result.projectSlug) {
       setConfirmProjectSlug(result.projectSlug);
     }
+    if (typeof result.commitMessage === "string") {
+      setConfirmCommitMessage(result.commitMessage);
+    }
     const projectSlug =
       result.projectSlug?.trim() ||
       confirmProjectSlug ||
@@ -1080,6 +1102,16 @@ function AskPageContent() {
       null;
     if (!projectSlug) {
       setError("Escolha um projeto antes de confirmar.");
+      setDecisionDialogOpen(true);
+      return;
+    }
+    const commitMessage =
+      result.commitMessage?.trim() ||
+      confirmCommitMessage.trim() ||
+      current.commitMessage ||
+      null;
+    if (orderNeedsCommitMessage(current) && !commitMessage) {
+      setError("Defina a mensagem do commit antes de confirmar.");
       setDecisionDialogOpen(true);
       return;
     }
@@ -1102,7 +1134,9 @@ function AskPageContent() {
       },
     });
     try {
-      setOrder(await confirmOrder(current.id, { projectSlug }));
+      setOrder(
+        await confirmOrder(current.id, { projectSlug, commitMessage }),
+      );
       void refreshHistory();
       void refreshSession();
     } catch (err) {
@@ -1140,12 +1174,19 @@ function AskPageContent() {
       setError("Escolha um projeto antes de confirmar.");
       return;
     }
+    const commitMessage =
+      confirmCommitMessage.trim() || order.commitMessage || null;
+    if (orderNeedsCommitMessage(order) && !commitMessage) {
+      setError("Defina a mensagem do commit antes de confirmar.");
+      return;
+    }
     const previous = order;
     setBusy(true);
     setError(null);
     setOrder({
       ...previous,
       projectSlug,
+      commitMessage,
       status: "running",
       executionState: "running",
       confirmationPrompt: null,
@@ -1159,7 +1200,9 @@ function AskPageContent() {
       },
     });
     try {
-      setOrder(await confirmOrder(previous.id, { projectSlug }));
+      setOrder(
+        await confirmOrder(previous.id, { projectSlug, commitMessage }),
+      );
       void refreshHistory();
       void refreshSession();
     } catch (err) {
@@ -2173,6 +2216,11 @@ function AskPageContent() {
                       <DetailItem label="Intenção">
                         {intentLabel(order.intent)}
                       </DetailItem>
+                      {order.commitMessage ? (
+                        <DetailItem label="Mensagem do commit">
+                          <span className="break-words">{order.commitMessage}</span>
+                        </DetailItem>
+                      ) : null}
                       <DetailItem label="Agente">
                         {order.agentProvider === "local" ? (
                           <span className="inline-flex items-center gap-1.5">
@@ -2326,6 +2374,9 @@ function AskPageContent() {
           projects.find((project) => project.slug === confirmProjectSlug)
             ?.name ?? confirmProjectSlug
         }
+        requireCommitMessage={orderNeedsCommitMessage(order)}
+        commitMessage={confirmCommitMessage}
+        onCommitMessageChange={setConfirmCommitMessage}
         busy={busy}
         onConfirm={() => void onConfirm()}
         onReject={() => void onReject()}

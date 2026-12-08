@@ -93,7 +93,7 @@ function openConfirmPopup(payload) {
   const display = screen.getPrimaryDisplay();
   const work = display.workArea;
   const width = 420;
-  const height = 260;
+  const height = payload?.requireCommitMessage ? 360 : 260;
   const x = Math.round(work.x + work.width - width - 24);
   const y = Math.round(work.y + 24);
   const htmlPath = path.join(__dirname, 'confirm-popup.html');

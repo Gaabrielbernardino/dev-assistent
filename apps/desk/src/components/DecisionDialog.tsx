@@ -9,6 +9,9 @@ export interface DecisionDialogProps {
   interpretedAction?: string | null;
   projectLabel: string | null;
   projectSlug: string;
+  requireCommitMessage?: boolean;
+  commitMessage?: string;
+  onCommitMessageChange?: (value: string) => void;
   busy?: boolean;
   onConfirm: () => void;
   onReject: () => void;
@@ -30,6 +33,9 @@ export function DecisionDialog({
   interpretedAction = null,
   projectLabel,
   projectSlug,
+  requireCommitMessage = false,
+  commitMessage = "",
+  onCommitMessageChange,
   busy = false,
   onConfirm,
   onReject,
@@ -38,10 +44,16 @@ export function DecisionDialog({
   const titleId = useId();
   const descriptionId = useId();
   const confirmRef = useRef<HTMLButtonElement | null>(null);
+  const commitRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    confirmRef.current?.focus();
+    if (requireCommitMessage) {
+      commitRef.current?.focus();
+      commitRef.current?.select();
+    } else {
+      confirmRef.current?.focus();
+    }
 
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape" && !busy) {
@@ -52,11 +64,12 @@ export function DecisionDialog({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, busy, onDismiss]);
+  }, [open, busy, onDismiss, requireCommitMessage]);
 
   if (!open) return null;
 
-  const canConfirm = Boolean(projectSlug) && !busy;
+  const commitOk = !requireCommitMessage || Boolean(commitMessage.trim());
+  const canConfirm = Boolean(projectSlug) && commitOk && !busy;
   const effectiveRisk = risk ?? "medium";
   const shownProject = projectLabel || projectSlug || "não definido";
 
@@ -131,6 +144,29 @@ export function DecisionDialog({
           <p className="text-sm text-fg">
             <span className="text-fg-muted">Projeto:</span> {shownProject}
           </p>
+
+          {requireCommitMessage ? (
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-fg-muted">
+                Mensagem do commit
+              </span>
+              <textarea
+                ref={commitRef}
+                value={commitMessage}
+                maxLength={72}
+                rows={2}
+                disabled={busy}
+                onChange={(event) =>
+                  onCommitMessageChange?.(event.target.value)
+                }
+                placeholder="ex.: feat: adiciona confirmação nativa"
+                className="ui-field min-h-[3.5rem] resize-none"
+              />
+              <span className="text-[11px] text-fg-muted">
+                Você ou o agente podem definir. Máx. 72 caracteres.
+              </span>
+            </label>
+          ) : null}
 
           {!projectSlug ? (
             <p className="text-xs text-danger">

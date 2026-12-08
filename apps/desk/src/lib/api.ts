@@ -186,6 +186,7 @@ export type Order = {
   status: OrderStatus;
   executionState?: OrderExecutionState;
   confirmationPrompt: string | null;
+  commitMessage?: string | null;
   message: string | null;
   agentSummary: string | null;
   followUps?: OrderFollowUp[];
@@ -263,7 +264,11 @@ export function getOrder(id: string) {
 
 export function confirmOrder(
   id: string,
-  body: { projectSlug?: string | null; confirmed?: boolean } = {},
+  body: {
+    projectSlug?: string | null;
+    confirmed?: boolean;
+    commitMessage?: string | null;
+  } = {},
 ) {
   return request<Order>(`/orders/${id}/confirm`, {
     method: "POST",

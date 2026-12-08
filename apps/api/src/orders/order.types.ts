@@ -127,6 +127,8 @@ export type Order = {
   status: OrderStatus;
   executionState: OrderExecutionState;
   confirmationPrompt: string | null;
+  /** Mensagem de commit proposta/confirmada (git local). */
+  commitMessage: string | null;
   message: string | null;
   agentSummary: string | null;
   /** Próximos passos sugeridos pelo agente (botões na Ask). */
@@ -177,6 +179,8 @@ export type ConfirmOrderDto = {
   confirmed?: boolean;
   /** Permite definir/corrigir o projeto na confirmação (ex.: sticky ausente). */
   projectSlug?: string | null;
+  /** Mensagem de commit definida/editada na confirmação. */
+  commitMessage?: string | null;
 };
 
 /** Arquivos alterados pelo agente (diff base → resultado, ou → agora se rodando). */

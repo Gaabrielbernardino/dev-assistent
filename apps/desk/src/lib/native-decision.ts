@@ -5,11 +5,14 @@ export type NativeDecisionPayload = {
   interpretedAction?: string | null;
   projectSlug: string | null;
   projectName: string | null;
+  requireCommitMessage?: boolean;
+  commitMessage?: string | null;
 };
 
 export type NativeDecisionResult = {
   action: "confirm" | "reject";
   projectSlug: string | null;
+  commitMessage?: string | null;
 } | null;
 
 type DeskAssistantDecisionBridge = {

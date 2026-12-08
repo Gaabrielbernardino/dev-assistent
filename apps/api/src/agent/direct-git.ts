@@ -40,10 +40,41 @@ export function resolveDirectGitPlan(
   return { commit, push };
 }
 
-function commitMessageFromUtterance(utterance: string): string {
+/** Mensagem explícita do usuário/agente na fala. */
+export function extractExplicitCommitMessage(
+  utterance: string,
+): string | null {
+  const text = utterance.trim();
+  if (!text) return null;
+
+  const patterns = [
+    /\bmensagem\s*[:=]\s*["“]?([^"”\n]+)["”]?/i,
+    /\bmessage\s*[:=]\s*["“]?([^"”\n]+)["”]?/i,
+    /\bcom(?:\s+a)?\s+mensagem\s+["“]([^"”]+)["”]/i,
+    /\bcommit(?:ar|a)?\s+(?:com\s+)?["“]([^"”]+)["”]/i,
+    /\b-m\s+["']([^"']+)["']/i,
+  ];
+  for (const pattern of patterns) {
+    const match = text.match(pattern);
+    const value = match?.[1]?.trim();
+    if (value && value.length >= 3) {
+      return value.slice(0, 72);
+    }
+  }
+  return null;
+}
+
+export function commitMessageFromUtterance(utterance: string): string {
+  const explicit = extractExplicitCommitMessage(utterance);
+  if (explicit) return explicit;
+
   const cleaned = utterance
     .replace(COMMIT_RE, ' ')
     .replace(PUSH_RE, ' ')
+    .replace(/\bno\s+projeto\b[\s\w-]*/gi, ' ')
+    .replace(/\bprojeto\b[\s\w-]*/gi, ' ')
+    .replace(/\bmensagem\b/gi, ' ')
+    .replace(/\bmessage\b/gi, ' ')
     .replace(/\be\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -51,6 +82,34 @@ function commitMessageFromUtterance(utterance: string): string {
     return cleaned.slice(0, 72);
   }
   return 'chore: atualizações via Dev Assistant';
+}
+
+/** Propõe mensagem: explícita > status curto > fallback da fala. */
+export async function proposeCommitMessage(
+  localPath: string | null | undefined,
+  utterance: string,
+): Promise<string> {
+  const explicit = extractExplicitCommitMessage(utterance);
+  if (explicit) return explicit;
+
+  if (localPath && (await isGitRepo(localPath))) {
+    const status = await git(localPath, ['status', '--short']);
+    const files = status.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => line.replace(/^[\sMADRCU?!]{1,2}\s+/, '').trim())
+      .filter(Boolean);
+    if (files.length === 1) {
+      const name = files[0].split(/[\\/]/).pop() || files[0];
+      return `chore: atualiza ${name}`.slice(0, 72);
+    }
+    if (files.length > 1) {
+      return `chore: atualiza ${files.length} arquivos`;
+    }
+  }
+
+  return commitMessageFromUtterance(utterance);
 }
 
 async function git(
@@ -114,6 +173,8 @@ export async function runDirectGit(input: {
   localPath: string;
   utterance: string;
   plan: DirectGitPlan;
+  /** Mensagem definida pelo usuário/agente na confirmação. */
+  commitMessage?: string | null;
   onProgress?: (progress: AgentProgress) => void | Promise<void>;
 }): Promise<AgentRunResult> {
   const events = { n: 0 };
@@ -161,7 +222,9 @@ export async function runDirectGit(input: {
         };
       }
 
-      const message = commitMessageFromUtterance(input.utterance);
+      const message =
+        input.commitMessage?.trim() ||
+        commitMessageFromUtterance(input.utterance);
       await report(input.onProgress, 'git commit', message, events);
       // Hooks (husky/vitest) em headless travam minutos — a mesa já confirmou
       // alto impacto. Desligue com AGENT_GIT_NO_VERIFY=0 se quiser hooks.

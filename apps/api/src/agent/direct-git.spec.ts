@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { resolveDirectGitPlan } from './direct-git.js';
+import {
+  extractExplicitCommitMessage,
+  resolveDirectGitPlan,
+} from './direct-git.js';
 
 describe('resolveDirectGitPlan', () => {
   it('detecta commit + subir/subas', () => {
@@ -25,5 +28,25 @@ describe('resolveDirectGitPlan', () => {
     expect(
       resolveDirectGitPlan('implement', 'adicione um botão'),
     ).toBeNull();
+  });
+});
+
+describe('extractExplicitCommitMessage', () => {
+  it('lê mensagem: …', () => {
+    expect(
+      extractExplicitCommitMessage(
+        'faça commit no projeto x mensagem: feat: popup nativo',
+      ),
+    ).toBe('feat: popup nativo');
+  });
+
+  it('lê aspas após commit', () => {
+    expect(
+      extractExplicitCommitMessage('commit "fix: confirmação de ações"'),
+    ).toBe('fix: confirmação de ações');
+  });
+
+  it('retorna null sem mensagem explícita', () => {
+    expect(extractExplicitCommitMessage('faça commit e push')).toBeNull();
   });
 });
