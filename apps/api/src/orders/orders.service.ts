@@ -33,6 +33,7 @@ import {
 import { interpretUtterance } from '../orchestrator/orchestrator.client.js';
 import { ProjectsService } from '../projects/projects.service.js';
 import { SessionService } from '../session/session.service.js';
+import { SettingsService } from '../settings/settings.service.js';
 import { WorkSessionsService } from '../work-sessions/work-sessions.service.js';
 import {
   attachmentsToCreateDto,
@@ -61,6 +62,7 @@ export class OrdersService implements OnModuleInit {
     private readonly projectsService: ProjectsService,
     private readonly sessionService: SessionService,
     private readonly workSessionsService: WorkSessionsService,
+    private readonly settingsService: SettingsService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -241,6 +243,24 @@ export class OrdersService implements OnModuleInit {
       );
     }
 
+    const settings = await this.settingsService.get();
+    let status = interpreted.status;
+    let confirmationPrompt = interpreted.confirmationPrompt ?? null;
+    let message = interpreted.message ?? null;
+    let executionState = this.executionStateForStatus(status);
+
+    if (
+      status === 'needs_confirmation' &&
+      !settings.requireHighImpactConfirmation &&
+      interpreted.projectSlug
+    ) {
+      status = 'accepted_stub';
+      confirmationPrompt = null;
+      message =
+        'Confirmação dispensada nas configurações (alto impacto).';
+      executionState = this.executionStateForStatus(status);
+    }
+
     let order = this.normalize({
       id: orderId,
       utterance,
@@ -253,10 +273,10 @@ export class OrdersService implements OnModuleInit {
       reason: interpreted.reason ?? null,
       alternatives: interpreted.alternatives ?? [],
       highImpact: interpreted.highImpact,
-      status: interpreted.status,
-      executionState: this.executionStateForStatus(interpreted.status),
-      confirmationPrompt: interpreted.confirmationPrompt ?? null,
-      message: interpreted.message ?? null,
+      status,
+      executionState,
+      confirmationPrompt,
+      message,
       agentSummary: null,
       followUps: [],
       agentProgress: null,
@@ -362,13 +382,15 @@ export class OrdersService implements OnModuleInit {
         executionState: 'processing',
         confirmationPrompt: null,
         message: `Confirmado pelo usuário (${projectSlug})`,
-        decisionAudit: this.buildDecisionAudit({
-          action: 'confirm',
-          decidedAt,
-          order: current,
-          projectSlug,
-          workSessionId,
-        }),
+        decisionAudit: (await this.settingsService.get()).recordDecisionAudit
+          ? this.buildDecisionAudit({
+              action: 'confirm',
+              decidedAt,
+              order: current,
+              projectSlug,
+              workSessionId,
+            })
+          : current.decisionAudit ?? null,
         updatedAt: decidedAt,
       };
       return orders;
@@ -625,7 +647,7 @@ export class OrdersService implements OnModuleInit {
   }
 
   async reject(id: string): Promise<Order> {
-    const updatedList = await this.store.update((orders) => {
+    const updatedList = await this.store.update(async (orders) => {
       const index = orders.findIndex((item) => item.id === id);
       if (index < 0) {
         throw new NotFoundException('Pedido não encontrado');
@@ -645,13 +667,15 @@ export class OrdersService implements OnModuleInit {
         executionState: 'finished',
         confirmationPrompt: null,
         message: 'Rejeitado pelo usuário',
-        decisionAudit: this.buildDecisionAudit({
-          action: 'reject',
-          decidedAt,
-          order: current,
-          projectSlug: current.projectSlug,
-          workSessionId: current.workSessionId,
-        }),
+        decisionAudit: (await this.settingsService.get()).recordDecisionAudit
+          ? this.buildDecisionAudit({
+              action: 'reject',
+              decidedAt,
+              order: current,
+              projectSlug: current.projectSlug,
+              workSessionId: current.workSessionId,
+            })
+          : current.decisionAudit ?? null,
         updatedAt: decidedAt,
       };
       return orders;

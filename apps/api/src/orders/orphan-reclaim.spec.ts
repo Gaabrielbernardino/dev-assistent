@@ -27,6 +27,14 @@ function makeDeps() {
       getById: async () => ({ id: 'ws-1' }),
       setProviderSession: async () => ({}),
     },
+    settingsService: {
+      get: async () => ({
+        requireHighImpactConfirmation: true,
+        nativeDecisionPopup: true,
+        recordDecisionAudit: true,
+        updatedAt: null,
+      }),
+    },
   };
 }
 
@@ -115,11 +123,7 @@ describe('OrdersService.reclaimOrphanedRuns', () => {
 
   it('marca running órfãos como failed no boot', async () => {
     const deps = makeDeps();
-    const service = new OrdersService(
-      deps.projectsService as never,
-      deps.sessionService as never,
-      deps.workSessionsService as never,
-    );
+    const service = new OrdersService(deps.projectsService as never, deps.sessionService as never, deps.workSessionsService as never, deps.settingsService as never);
 
     const count = await service.reclaimOrphanedRuns();
     expect(count).toBe(1);

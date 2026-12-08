@@ -612,3 +612,31 @@ export function setSessionModel(selection: ModelSelection) {
     body: JSON.stringify(selection),
   });
 }
+
+export type AppSettings = {
+  requireHighImpactConfirmation: boolean;
+  nativeDecisionPopup: boolean;
+  recordDecisionAudit: boolean;
+  updatedAt: string | null;
+};
+
+export type UpdateAppSettings = Partial<
+  Pick<
+    AppSettings,
+    | "requireHighImpactConfirmation"
+    | "nativeDecisionPopup"
+    | "recordDecisionAudit"
+  >
+>;
+
+export function getSettings() {
+  return request<AppSettings>("/settings");
+}
+
+export function updateSettings(patch: UpdateAppSettings) {
+  return request<AppSettings>("/settings", {
+    method: "PUT",
+    body: JSON.stringify(patch),
+  });
+}
+

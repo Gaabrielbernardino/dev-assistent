@@ -21,6 +21,7 @@ import {
   createWorkSession,
   deleteWorkSession,
   getOrder,
+  getSettings,
   getSession,
   listAgentBackends,
   listAgentModels,
@@ -40,6 +41,7 @@ import {
   type AgentBackendId,
   type AgentBackendStatus,
   type CursorModelInfo,
+  type AppSettings,
   type DeskSession,
   type ModelSelection,
   type Order,
@@ -151,6 +153,7 @@ function AskPageContent() {
   const [confirmProjectSlug, setConfirmProjectSlug] = useState("");
   const [decisionDialogOpen, setDecisionDialogOpen] = useState(false);
   const decisionPromptOrderIdRef = useRef<string | null>(null);
+  const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
   const [namingSession, setNamingSession] = useState(false);
   const [sessionToRemove, setSessionToRemove] = useState<{
     id: string;
@@ -253,6 +256,18 @@ function AskPageContent() {
       ]);
       if (!cancelled) setDeskBooting(false);
     })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getSettings()
+      .then((next) => {
+        if (!cancelled) setAppSettings(next);
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -423,8 +438,10 @@ function AskPageContent() {
         projects[0]?.slug ??
         "",
     );
-    // Modal in-app como fallback; popup nativo cobre quando disponível.
-    setDecisionDialogOpen(!canShowNativeDecisionPrompt());
+    const useNative =
+      canShowNativeDecisionPrompt() &&
+      (appSettings?.nativeDecisionPopup ?? true);
+    setDecisionDialogOpen(!useNative);
   }, [order, session?.activeProjectSlug, projects]);
 
   useEffect(() => {
@@ -434,7 +451,10 @@ function AskPageContent() {
     decisionPromptOrderIdRef.current = orderId;
 
     void (async () => {
-      if (!canShowNativeDecisionPrompt()) {
+      const useNative =
+        canShowNativeDecisionPrompt() &&
+        (appSettings?.nativeDecisionPopup ?? true);
+      if (!useNative) {
         setDecisionDialogOpen(true);
         return;
       }
@@ -1079,7 +1099,10 @@ function AskPageContent() {
 
   async function reopenDecisionPrompt() {
     if (!order || order.status !== "needs_confirmation") return;
-    if (!canShowNativeDecisionPrompt()) {
+    const useNative =
+      canShowNativeDecisionPrompt() &&
+      (appSettings?.nativeDecisionPopup ?? true);
+    if (!useNative) {
       setDecisionDialogOpen(true);
       return;
     }
@@ -1506,6 +1529,27 @@ function AskPageContent() {
                 <span className="hidden sm:inline"> em execução</span>
               </span>
             ) : null}
+            <button
+              type="button"
+              onClick={() => { window.location.hash = "#/settings"; }}
+              aria-label="Configurações"
+              title="Configurações"
+              className="ui-icon-btn"
+            >
+              <svg
+                aria-hidden
+                viewBox="0 0 16 16"
+                className="h-4 w-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M6.7 1.9h2.6l.3 1.2a4.8 4.8 0 0 1 1.1.6l1.2-.5 1.3 1.3-.5 1.2c.3.3.5.7.6 1.1l1.2.3v2.6l-1.2.3a4.8 4.8 0 0 1-.6 1.1l.5 1.2-1.3 1.3-1.2-.5a4.8 4.8 0 0 1-1.1.6l-.3 1.2H6.7l-.3-1.2a4.8 4.8 0 0 1-1.1-.6l-1.2.5L2.8 11l.5-1.2a4.8 4.8 0 0 1-.6-1.1L1.5 8.4V5.8l1.2-.3c.1-.4.3-.8.6-1.1l-.5-1.2L4.1 1.9l1.2.5c.3-.2.7-.5 1.1-.6l.3-1.2Z" />
+      <circle cx="8" cy="8" r="2.1" />
+              </svg>
+            </button>
             <ThemeToggle />
             <WindowChrome />
           </div>

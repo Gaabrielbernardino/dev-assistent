@@ -164,6 +164,21 @@ function makeDeps() {
         }),
       ),
     },
+    settingsService: {
+      get: vi.fn(async () => ({
+        requireHighImpactConfirmation: true,
+        nativeDecisionPopup: true,
+        recordDecisionAudit: true,
+        updatedAt: null,
+      })),
+      update: vi.fn(async (patch: Record<string, unknown>) => ({
+        requireHighImpactConfirmation: true,
+        nativeDecisionPopup: true,
+        recordDecisionAudit: true,
+        updatedAt: new Date().toISOString(),
+        ...patch,
+      })),
+    },
   };
 }
 
@@ -174,12 +189,13 @@ describe('OrdersService', () => {
   });
 
   it('T7: high impact needs confirmation then confirm advances to stub', async () => {
-    const { projectsService, sessionService, workSessionsService } =
+    const { projectsService, sessionService, workSessionsService, settingsService } =
       makeDeps();
     const service = new OrdersService(
       projectsService as never,
       sessionService as never,
       workSessionsService as never,
+      settingsService as never,
     );
 
     const created = await service.create({
@@ -194,12 +210,13 @@ describe('OrdersService', () => {
   });
 
   it('uses explicit projectSlug for interpret when session global is empty', async () => {
-    const { projectsService, sessionService, workSessionsService } =
+    const { projectsService, sessionService, workSessionsService, settingsService } =
       makeDeps();
     const service = new OrdersService(
       projectsService as never,
       sessionService as never,
       workSessionsService as never,
+      settingsService as never,
     );
 
     const created = await service.create({
@@ -217,12 +234,13 @@ describe('OrdersService', () => {
   });
 
   it('drops mismatched workSessionId and resolves another for the project', async () => {
-    const { projectsService, sessionService, workSessionsService } =
+    const { projectsService, sessionService, workSessionsService, settingsService } =
       makeDeps();
     const service = new OrdersService(
       projectsService as never,
       sessionService as never,
       workSessionsService as never,
+      settingsService as never,
     );
 
     const created = await service.create({
@@ -237,12 +255,13 @@ describe('OrdersService', () => {
   });
 
   it('filters list by workSessionId', async () => {
-    const { projectsService, sessionService, workSessionsService } =
+    const { projectsService, sessionService, workSessionsService, settingsService } =
       makeDeps();
     const service = new OrdersService(
       projectsService as never,
       sessionService as never,
       workSessionsService as never,
+      settingsService as never,
     );
 
     const a = await service.create({
@@ -255,12 +274,13 @@ describe('OrdersService', () => {
   });
 
   it('B2: confirm on accepted_stub returns conflict', async () => {
-    const { projectsService, sessionService, workSessionsService } =
+    const { projectsService, sessionService, workSessionsService, settingsService } =
       makeDeps();
     const service = new OrdersService(
       projectsService as never,
       sessionService as never,
       workSessionsService as never,
+      settingsService as never,
     );
 
     const created = await service.create({
@@ -274,12 +294,13 @@ describe('OrdersService', () => {
   });
 
   it('retry reenvia pedido rejeitado como novo order', async () => {
-    const { projectsService, sessionService, workSessionsService } =
+    const { projectsService, sessionService, workSessionsService, settingsService } =
       makeDeps();
     const service = new OrdersService(
       projectsService as never,
       sessionService as never,
       workSessionsService as never,
+      settingsService as never,
     );
 
     const created = await service.create({
@@ -299,12 +320,13 @@ describe('OrdersService', () => {
   });
 
   it('persists decisionAudit on confirm and reject', async () => {
-    const { projectsService, sessionService, workSessionsService } =
+    const { projectsService, sessionService, workSessionsService, settingsService } =
       makeDeps();
     const service = new OrdersService(
       projectsService as never,
       sessionService as never,
       workSessionsService as never,
+      settingsService as never,
     );
 
     const created = await service.create({
@@ -339,5 +361,31 @@ describe('OrdersService', () => {
       }),
     );
   });
+
+
+  it('skips confirmation when setting disabled', async () => {
+    const { projectsService, sessionService, workSessionsService, settingsService } =
+      makeDeps();
+    settingsService.get.mockResolvedValue({
+      requireHighImpactConfirmation: false,
+      nativeDecisionPopup: true,
+      recordDecisionAudit: true,
+      updatedAt: null,
+    });
+    const service = new OrdersService(
+      projectsService as never,
+      sessionService as never,
+      workSessionsService as never,
+      settingsService as never,
+    );
+
+    const created = await service.create({
+      utterance: 'faça commit e push no projeto dev-assistent',
+      source: 'text',
+    });
+    expect(created.status).not.toBe('needs_confirmation');
+    expect(created.confirmationPrompt).toBeNull();
+  });
+
 
 });

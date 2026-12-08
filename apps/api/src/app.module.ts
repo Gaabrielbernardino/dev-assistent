@@ -9,6 +9,7 @@ import { OrchestratorModule } from './orchestrator/orchestrator.module.js';
 import { ProjectsModule } from './projects/projects.module.js';
 import { SessionModule } from './session/session.module.js';
 import { WorkSessionsModule } from './work-sessions/work-sessions.module.js';
+import { SettingsModule } from './settings/settings.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -26,6 +27,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     OrchestratorModule,
     SessionModule,
     WorkSessionsModule,
+    SettingsModule,
     OrdersModule,
   ],
   controllers: [AppController, CursorController, AgentController],
