@@ -4,6 +4,7 @@ import {
   groupModelsByEffort,
   listProviderModels,
   parseAgyModelsOutput,
+  parseClaudeModelCatalog,
 } from './provider-models.js';
 
 describe('provider-models', () => {
@@ -47,16 +48,73 @@ Aguardando a sua resposta sobre o que 'models' significa aqui.
     expect(models.map((item) => item.id)).toEqual(['claude-sonnet-4-5']);
   });
 
-  it('claude-code usa catálogo curado — nunca chama o CLI models', async () => {
+  it('claude-code lista modelos do cache local ou do fallback curado', async () => {
     const result = await listProviderModels('claude-code');
-    expect(result.source).toBe('fallback');
-    expect(result.models.length).toBeGreaterThan(0);
+    expect(['live', 'fallback']).toContain(result.source);
+    expect(result.models.length).toBeGreaterThanOrEqual(3);
     expect(result.models.every((item) => item.id.startsWith('claude-'))).toBe(
       true,
     );
     expect(
+      result.models.some((item) =>
+        /opus-5-5|sonnet-5-5|fable-5-2|haiku-5-5|opus-4-5/i.test(item.id),
+      ),
+    ).toBe(true);
+    expect(
       result.models.some((item) => /significa|aguardando/i.test(item.displayName)),
     ).toBe(false);
+  });
+
+  it('parseia o model-catalog do Claude Code (main + overflow)', () => {
+    const models = parseClaudeModelCatalog(
+      JSON.stringify({
+        catalog: {
+          config: {
+            models: [
+              {
+                id: 'claude-opus-5-5',
+                name: 'Opus 5.5',
+                section: 'main',
+                thinking: {
+                  effort_options: [
+                    { id: 'low' },
+                    { id: 'medium' },
+                    { id: 'high' },
+                    { id: 'xhigh' },
+                    { id: 'max' },
+                  ],
+                },
+              },
+              {
+                id: 'claude-haiku-4-5-20251001',
+                name: 'Haiku 4.5',
+                section: 'overflow',
+              },
+              {
+                id: 'claude-sonnet-5-5',
+                name: 'Sonnet 5.5',
+                section: 'main',
+                runtime: { effort_levels: ['low', 'high', 'max'] },
+              },
+            ],
+          },
+        },
+      }),
+    );
+    expect(models.map((item) => item.id)).toEqual([
+      'claude-opus-5-5',
+      'claude-sonnet-5-5',
+      'claude-haiku-4-5-20251001',
+    ]);
+    expect(
+      models[0]?.parameters?.[0]?.values.map((item) => item.value),
+    ).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(
+      models[1]?.parameters?.[0]?.values.map((item) => item.value),
+    ).toEqual(['low', 'high', 'max']);
+    expect(
+      models[2]?.parameters?.[0]?.values.map((item) => item.value),
+    ).toEqual(['low', 'medium', 'high']);
   });
 
   it('groupModelsByEffort ordena níveis', () => {

@@ -62,7 +62,7 @@ Ou no projeto (JSON / PATCH): `"agentProvider": "claude-code"`.
 
 - **Cursor:** catálogo live do SDK (Auto / Composer / …)
 - **Antigravity:** `agy models` → famílias + nível `effort` (Low / Medium / High / XHigh)
-- **Claude Code:** catálogo curado (o CLI não tem `models` — chamar isso vira prompt e polui o chip)
+- **Claude Code:** lê `~/.claude/cache/model-catalog/` (cache do próprio CLI); se ausente, usa catálogo curado (Opus/Sonnet/Fable/Haiku 5.x + overflow). Não chama `claude models` — isso vira prompt.
 - **Codex:** live se o CLI listar; senão fallback (`auto` + effort)
 - A mesa mostra o picker do agente ativo; a seleção vai em `session.modelSelection` e vira `--model` / `--effort` no CLI
 

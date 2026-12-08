@@ -1,4 +1,7 @@
 import { execFile } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import type { AgentBackendId } from './backend.js';
 import {
@@ -30,22 +33,41 @@ const EFFORT_LABEL: Record<string, string> = {
   max: 'Max',
 };
 
+const DEFAULT_EFFORTS = ['low', 'medium', 'high'] as const;
+const FULL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+/**
+ * Catálogo curado (fallback). Preferimos o cache local do Claude Code
+ * em `~/.claude/cache/model-catalog/` quando existir.
+ */
 const CLAUDE_FALLBACK: AgentModelInfo[] = [
-  withEffortLevels('claude-opus-4-5', 'Claude Opus 4.5', [
+  withEffortLevels('claude-opus-5-5', 'Claude Opus 5.5', [...FULL_EFFORTS]),
+  withEffortLevels('claude-sonnet-5-5', 'Claude Sonnet 5.5', [...FULL_EFFORTS]),
+  withEffortLevels('claude-fable-5-2', 'Claude Fable 5.2', [...FULL_EFFORTS]),
+  withEffortLevels('claude-haiku-5-5', 'Claude Haiku 5.5', [...FULL_EFFORTS]),
+  withEffortLevels('claude-fable-5-1', 'Claude Fable 5.1', [...FULL_EFFORTS]),
+  withEffortLevels('claude-opus-5', 'Claude Opus 5', [...FULL_EFFORTS]),
+  withEffortLevels('claude-sonnet-5', 'Claude Sonnet 5', [...FULL_EFFORTS]),
+  withEffortLevels('claude-fable-5', 'Claude Fable 5', [...FULL_EFFORTS]),
+  withEffortLevels('claude-opus-4-8', 'Claude Opus 4.8', [...FULL_EFFORTS]),
+  withEffortLevels('claude-opus-4-7', 'Claude Opus 4.7', [...FULL_EFFORTS]),
+  withEffortLevels('claude-opus-4-6', 'Claude Opus 4.6', [
     'low',
     'medium',
     'high',
+    'max',
   ]),
+  withEffortLevels('claude-sonnet-4-6', 'Claude Sonnet 4.6', [
+    'low',
+    'medium',
+    'high',
+    'max',
+  ]),
+  withEffortLevels('claude-opus-4-5', 'Claude Opus 4.5', [...DEFAULT_EFFORTS]),
   withEffortLevels('claude-sonnet-4-5', 'Claude Sonnet 4.5', [
-    'low',
-    'medium',
-    'high',
+    ...DEFAULT_EFFORTS,
   ]),
-  withEffortLevels('claude-haiku-4-5', 'Claude Haiku 4.5', [
-    'low',
-    'medium',
-    'high',
-  ]),
+  withEffortLevels('claude-haiku-4-5', 'Claude Haiku 4.5', [...DEFAULT_EFFORTS]),
 ];
 
 /**
@@ -258,12 +280,124 @@ async function listAntigravityModels(): Promise<ProviderModelsResult> {
   }
 }
 
+type ClaudeCatalogModel = {
+  id?: string;
+  name?: string;
+  short_name?: string;
+  section?: string;
+  thinking?: {
+    effort_options?: Array<{ id?: string; name?: string }>;
+  };
+  runtime?: {
+    effort_levels?: string[];
+  };
+};
+
+type ClaudeCatalogFile = {
+  catalog?: {
+    config?: {
+      models?: ClaudeCatalogModel[];
+    };
+  };
+};
+
+function normalizeEffortLevels(raw: string[] | undefined): string[] {
+  const levels = (raw ?? [])
+    .map((item) => item.trim().toLowerCase())
+    .filter((item) => EFFORT_SUFFIX.test(item));
+  if (levels.length === 0) return [...DEFAULT_EFFORTS];
+  const order = ['low', 'medium', 'high', 'xhigh', 'max'];
+  return order.filter((level) => levels.includes(level));
+}
+
+function displayNameForClaude(model: ClaudeCatalogModel): string {
+  const name = model.name?.trim();
+  if (name) {
+    return name.toLowerCase().startsWith('claude') ? name : `Claude ${name}`;
+  }
+  const short = model.short_name?.trim();
+  if (short) return `Claude ${short}`;
+  return model.id?.trim() || 'Claude';
+}
+
+/** Lê o catálogo que o próprio Claude Code baixa em cache. */
+export function parseClaudeModelCatalog(
+  raw: string,
+): AgentModelInfo[] {
+  let parsed: ClaudeCatalogFile;
+  try {
+    parsed = JSON.parse(raw) as ClaudeCatalogFile;
+  } catch {
+    return [];
+  }
+  const rows = parsed.catalog?.config?.models ?? [];
+  const main: AgentModelInfo[] = [];
+  const overflow: AgentModelInfo[] = [];
+
+  for (const row of rows) {
+    const id = row.id?.trim();
+    if (!id) continue;
+    const fromOptions = row.thinking?.effort_options
+      ?.map((item) => item.id?.trim() || '')
+      .filter(Boolean);
+    const levels = normalizeEffortLevels(
+      fromOptions && fromOptions.length > 0
+        ? fromOptions
+        : row.runtime?.effort_levels,
+    );
+    const entry = withEffortLevels(id, displayNameForClaude(row), levels);
+    if (row.section === 'overflow') overflow.push(entry);
+    else main.push(entry);
+  }
+
+  return [...main, ...overflow];
+}
+
+async function readClaudeModelCatalogFromDisk(): Promise<AgentModelInfo[]> {
+  const dir = path.join(os.homedir(), '.claude', 'cache', 'model-catalog');
+  let files: string[];
+  try {
+    files = (await fs.readdir(dir))
+      .filter((name) => name.endsWith('.json'))
+      .map((name) => path.join(dir, name));
+  } catch {
+    return [];
+  }
+  if (files.length === 0) return [];
+
+  const withMtime = await Promise.all(
+    files.map(async (file) => {
+      try {
+        const stat = await fs.stat(file);
+        return { file, mtime: stat.mtimeMs };
+      } catch {
+        return null;
+      }
+    }),
+  );
+  const newest = withMtime
+    .filter((item): item is { file: string; mtime: number } => item !== null)
+    .sort((a, b) => b.mtime - a.mtime)[0];
+  if (!newest) return [];
+
+  try {
+    const raw = await fs.readFile(newest.file, 'utf8');
+    return parseClaudeModelCatalog(raw);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * O CLI do Claude Code (`claude`) não possui subcomando `models` — passar
- * `models` como argumento posicional dispara um prompt real e retorna texto
- * conversacional. Usa catálogo curado diretamente.
+ * `models` como argumento posicional dispara um prompt real. Preferimos o
+ * cache local `~/.claude/cache/model-catalog/` e caímos no catálogo curado.
  */
 async function listClaudeModels(): Promise<ProviderModelsResult> {
+  const live = await readClaudeModelCatalogFromDisk();
+  if (live.length > 0) {
+    return { provider: 'claude-code', models: live, source: 'live' };
+  }
   return {
     provider: 'claude-code',
     models: CLAUDE_FALLBACK,
