@@ -42,7 +42,12 @@ export function classifyActivity(
   const detail = progress.detail ?? "";
   const tool = (progress.toolName ?? "").toLowerCase();
 
-  if (tool === "user-action" || /ação do usuário|navegador/i.test(phase)) {
+  if (
+    tool === "user-action" ||
+    /ação do usuário|navegador|conclua no navegador|aguardando você:/i.test(
+      phase,
+    )
+  ) {
     return "user";
   }
   if (/falhou|erro|error|tempo esgotado|interrompendo/i.test(phase)) {
@@ -52,17 +57,26 @@ export function classifyActivity(
     return "boot";
   }
   if (/respondendo|escrevendo/i.test(phase)) return "writing";
-  if (/ainda sem saída/i.test(detail)) return "waiting";
+  if (
+    /ainda sem saída|sem novos sinais|último sinal|aprovação interativa|sem TTY/i.test(
+      `${phase} ${detail}`,
+    )
+  ) {
+    return "waiting";
+  }
   if (tool && !BACKEND_TOOL_IDS.has(tool)) return "tool";
   return "thinking";
 }
 
 // Tokens que parecem caminho/arquivo (src/a.ts, C:\x\y, foo.tsx).
 const PATH_TOKEN = /(?:[A-Za-z]:)?[\w.@~-]*[\\/][^\s·,;]*|\b[\w-]+\.[a-z0-9]{1,5}\b/gi;
-const HEADER_MAX = 64;
+const HEADER_MAX = 88;
+/** Detail operacional (silêncio/aprovação) — mostra no header para não parecer travado. */
+const STATUS_DETAIL_RE =
+  /ainda sem|sem novos|aguardando|aprovação|headless|interrompendo|último sinal|modelo \/ indexação/i;
 
 /**
- * Status curto e seguro para o cabeçalho: só a fase do agente, sem `detail`,
+ * Status curto e seguro para o cabeçalho: fase do agente (+ detail operacional),
  * sem JSON bruto e sem caminhos de arquivo (que quebram a linha da UI).
  */
 export function headerStatus(
@@ -82,6 +96,21 @@ export function headerStatus(
     .replace(/\s{2,}/g, " ")
     .trim();
   if (!phase) phase = fallback;
+
+  const detail = progress.detail?.trim() ?? "";
+  if (
+    detail &&
+    STATUS_DETAIL_RE.test(detail) &&
+    !phase.toLowerCase().includes(detail.toLowerCase().slice(0, 24))
+  ) {
+    const safeDetail = detail
+      .replace(PATH_TOKEN, "")
+      .replace(/\s{2,}/g, " ")
+      .trim()
+      .slice(0, 48);
+    if (safeDetail) phase = `${phase} — ${safeDetail}`;
+  }
+
   if (phase.length > HEADER_MAX) phase = `${phase.slice(0, HEADER_MAX - 1).trimEnd()}…`;
 
   const label = ACTIVITY_LABEL[kind];

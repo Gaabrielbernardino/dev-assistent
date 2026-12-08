@@ -8,7 +8,7 @@
   "scripts": {
     "dev:web": "npm run dev -w apps/web",
     "dev:api": "npm run start:dev -w apps/api",
-    "dev:orchestrator": "apps/orchestrator/.venv/Scripts/python.exe -m uvicorn app.main:app --reload --app-dir apps/orchestrator --port 8000",
+    "dev:orchestrator": "cd apps/orchestrator && .venv\\Scripts\\python.exe -m uvicorn app.main:app --reload --port 8000",
     "dev": "echo Run dev:web, dev:api and dev:orchestrator in separate terminals"
   }
 }

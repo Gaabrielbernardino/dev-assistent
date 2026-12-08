@@ -5,6 +5,7 @@ import {
   extractAgyUsage,
   mapAgyProgressLine,
 } from './agy-result.js';
+import { cliSkipPermissionsEnabled } from './cli-permissions.js';
 import { resolveBackendExecutable } from './cli-status.js';
 import {
   cancelCliBackend,
@@ -15,11 +16,11 @@ import {
 
 /** Headless mesa: skip prompts unless explicitly disabled with =0. */
 function skipPermissionsEnabled(): boolean {
-  const raw =
-    process.env.ANTIGRAVITY_SKIP_PERMISSIONS?.trim() ||
-    process.env.AGENT_CLI_SKIP_PERMISSIONS?.trim();
-  if (raw === undefined || raw === '') return true;
-  return raw !== '0' && raw.toLowerCase() !== 'false';
+  const raw = process.env.ANTIGRAVITY_SKIP_PERMISSIONS?.trim();
+  if (raw !== undefined && raw !== '') {
+    return raw !== '0' && raw.toLowerCase() !== 'false';
+  }
+  return cliSkipPermissionsEnabled();
 }
 
 /**

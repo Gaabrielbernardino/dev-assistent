@@ -1,5 +1,6 @@
 import type { AgentBackend, AgentRunInput, AgentRunResult } from '../backend.js';
 import { cliModelFlags } from '../provider-models.js';
+import { cliSkipPermissionsEnabled } from './cli-permissions.js';
 import { resolveBackendExecutable } from './cli-status.js';
 import {
   cancelCliBackend,
@@ -14,7 +15,7 @@ const CHATGPT_MODEL_BLOCKED =
 async function config(): Promise<CliBackendConfig> {
   const sandbox =
     process.env.CODEX_SANDBOX?.trim() ||
-    (process.env.AGENT_CLI_SKIP_PERMISSIONS === '1'
+    (cliSkipPermissionsEnabled()
       ? 'danger-full-access'
       : 'workspace-write');
   const resolved =

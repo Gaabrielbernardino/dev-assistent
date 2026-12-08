@@ -458,9 +458,9 @@ export function GitTerminalPanel({
             </form>
           ) : null}
 
-          <div className="grid min-h-[10rem] max-h-64 grid-cols-[13.5rem_minmax(0,1fr)] border-b border-white/10">
-            <aside className="git-terminal-scroll flex min-h-0 flex-col overflow-y-auto border-r border-white/10 bg-black/20 px-2.5 py-2">
-              <div className="mb-1.5 flex items-center justify-between gap-2">
+          <div className="grid min-h-[10rem] max-h-64 grid-cols-[13.5rem_minmax(0,1fr)] overflow-hidden border-b border-white/10">
+            <aside className="flex min-h-0 max-h-64 flex-col border-r border-white/10 bg-black/20 px-2.5 py-2">
+              <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2">
                 <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-white/40">
                   Worktree
                 </p>
@@ -473,7 +473,7 @@ export function GitTerminalPanel({
                   {worktreeLoading ? "lendo…" : "limpo"}
                 </p>
               ) : (
-                <ul className="space-y-1">
+                <ul className="git-terminal-scroll min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
                   {worktreeFiles.map((file) => (
                     <li
                       key={`${file.xy}:${file.path}`}
@@ -492,14 +492,14 @@ export function GitTerminalPanel({
                   ))}
                 </ul>
               )}
-              <p className="mt-auto pt-2 text-[9px] leading-tight text-white/25">
+              <p className="mt-auto shrink-0 pt-2 text-[9px] leading-tight text-white/25">
                 M staged · amarelo unstaged · ? untracked
               </p>
             </aside>
 
             <div
               ref={logRef}
-              className="git-terminal-scroll min-h-0 overflow-y-auto px-3 py-2 font-[family-name:var(--font-mono)] text-[11px] leading-relaxed"
+              className="git-terminal-scroll min-h-0 max-h-64 overflow-y-auto px-3 py-2 font-[family-name:var(--font-mono)] text-[11px] leading-relaxed"
             >
               {lines.length === 0 ? (
                 <p className="text-white/35">

@@ -19,7 +19,7 @@ Uso/contas: `GET http://127.0.0.1:3001/agent/usage` (UI: **Uso** no header da As
 |---|---|---|
 | `cursor` | `CURSOR_API_KEY` na mesa/`.env` (execução); cotas Pro leem a sessão do Cursor IDE nesta máquina | `@cursor/sdk` |
 | `antigravity` | instalar `agy`, rodar `agy` 1× e login | `agy -p … --mode=accept-edits --output-format=stream-json` + `--print-timeout` (browser abre em OAuth) |
-| `claude-code` | instalar Claude Code CLI e login | `claude -p … --permission-mode acceptEdits` |
+| `claude-code` | instalar Claude Code CLI e login | `claude -p … --permission-mode bypassPermissions` (headless) |
 | `codex` | instalar Codex CLI e login (ChatGPT OAuth ou API key) | `node …/codex.js exec …` — conta **ChatGPT** só aceita modelo padrão (`auto`, sem `--model`); API key pode listar outros |
 
 ## Ativar
@@ -38,7 +38,9 @@ Ou no projeto (JSON / PATCH): `"agentProvider": "claude-code"`.
 - `ANTIGRAVITY_OUTPUT_FORMAT=stream-json` (padrão; progresso por ferramenta)
 - `ANTIGRAVITY_PRINT_TIMEOUT=5m` (padrão; tempo para concluir login/OAuth em background)
 - Login/OAuth: pedidos como “codex login” / “autenticar Claude” rodam o CLI **direto** (não via agente intermediário), mantêm o servidor local (ex.: `:1455`) até o callback, e abrem só a URL `authorize` no navegador (`CI` não é forçado; `AGENT_CLI_FORCE_CI=1` só se precisar)
-- `CLAUDE_CODE_PERMISSION_MODE=acceptEdits` (headless; `dontAsk` nega o que pediria OK)
+- `CLAUDE_CODE_PERMISSION_MODE=bypassPermissions` (padrão headless; `acceptEdits` pede Bash e trava sem TTY; `dontAsk` nega o que pediria OK)
+- `CLI_STALL_ABORT_MS=180000` — interrompe CLI sem sinais e devolve fallback (status falhou + resumo); `0` desliga
+- Heartbeat de status continua após a 1ª saída (`sem novos sinais há Ns` / `aguardando aprovação`)
 - `CODEX_SANDBOX=workspace-write` e `CODEX_TRUST=1` na primeira vez no repo
 
 ## Mesa (Ask)
@@ -59,7 +61,8 @@ Ou no projeto (JSON / PATCH): `"agentProvider": "claude-code"`.
 
 - **Cursor:** catálogo live do SDK (Auto / Composer / …)
 - **Antigravity:** `agy models` → famílias + nível `effort` (Low / Medium / High / XHigh)
-- **Claude Code / Codex:** live se o CLI listar; senão fallback com níveis
+- **Claude Code:** catálogo curado (o CLI não tem `models` — chamar isso vira prompt e polui o chip)
+- **Codex:** live se o CLI listar; senão fallback (`auto` + effort)
 - A mesa mostra o picker do agente ativo; a seleção vai em `session.modelSelection` e vira `--model` / `--effort` no CLI
 
 ## Limitações atuais

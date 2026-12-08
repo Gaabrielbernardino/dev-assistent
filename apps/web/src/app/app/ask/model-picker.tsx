@@ -41,6 +41,11 @@ function effortSideParams(model: CursorModelInfo | null | undefined) {
   });
 }
 
+/** Só aceita ids de catálogo — evita chip com texto conversacional (ex.: saída de `claude models`). */
+function looksLikeModelId(id: string): boolean {
+  return /^[a-z0-9][a-z0-9._:/-]{1,79}$/i.test(id) && /[-._:/0-9]/.test(id);
+}
+
 export function formatModelSelectionLabel(
   selection: ModelSelection | null | undefined,
   models: CursorModelInfo[],
@@ -50,7 +55,9 @@ export function formatModelSelectionLabel(
   if (!selectedId) return null;
   const model =
     models.find((item) => item.id === selectedId) ?? models[0] ?? null;
-  if (!model) return selection?.id ?? null;
+  if (!model) {
+    return looksLikeModelId(selectedId) ? selectedId : null;
+  }
   const parts = [modelDisplayName(model)];
   for (const definition of model.parameters ?? []) {
     const chosen =
@@ -178,7 +185,7 @@ export function ModelPicker({
         aria-controls={listId}
         onClick={() => setOpen((prev) => !prev)}
         title={summary}
-        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium text-[var(--ink)] transition disabled:opacity-45 ${
+        className={`inline-flex max-w-[16rem] items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium text-[var(--ink)] transition disabled:opacity-45 ${
           open
             ? "border-[#111]/40 bg-white"
             : "border-[#111]/18 bg-white/80 hover:border-[#111]/40"
@@ -196,7 +203,7 @@ export function ModelPicker({
         ) : (
           <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[#0b6f66]" />
         )}
-        {summary}
+        <span className="truncate">{summary}</span>
       </button>
 
       {open ? (

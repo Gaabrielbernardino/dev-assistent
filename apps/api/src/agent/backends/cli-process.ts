@@ -12,6 +12,17 @@ import {
 } from '../follow-ups.js';
 import type { RunTokenUsage } from '../run-usage.js';
 import {
+  CLI_HEARTBEAT_EVERY_MS,
+  CLI_SILENCE_HINT_MS,
+  CLI_STALL_CHECK_EVERY_MS,
+  DEFAULT_CLI_PERMISSION_STALL_MS,
+  cliPermissionStallMessage,
+  cliStallAbortMessage,
+  resolveCliStallAbortMs,
+  shouldAbortForStall,
+} from '../stall-watchdog.js';
+import { looksLikeCliPermissionWait } from './cli-permissions.js';
+import {
   createUserActionOpener,
   looksLikeInteractiveLogin,
 } from './open-user-action.js';
@@ -51,7 +62,6 @@ type ActiveCli = {
 };
 
 const active = new Map<string, ActiveCli>();
-const HEARTBEAT_EVERY_MS = 8_000;
 
 /**
  * Evita hang de git/editor em spawn sem TTY.
@@ -156,10 +166,14 @@ export async function runCliBackend(
   let sawOutput = false;
   let conversationId: string | null = null;
   let waitingUserAction = false;
+  let waitingPermission = false;
+  let abortedForStall = false;
+  let lastActivityAt = Date.now();
   const stdoutChunks: string[] = [];
   const stderrChunks: string[] = [];
   const startedAt = Date.now();
   const userActions = createUserActionOpener();
+  const stallAbortMs = resolveCliStallAbortMs();
 
   const pushProgress = async (progress: AgentProgress) => {
     latestProgress = progress;
@@ -170,9 +184,22 @@ export async function runCliBackend(
     }
   };
 
+  const markActivity = () => {
+    lastActivityAt = Date.now();
+  };
+
+  const killChild = (signal: NodeJS.Signals = 'SIGTERM') => {
+    try {
+      child.kill(signal);
+    } catch {
+      // ignore
+    }
+  };
+
   const noteOpenedUrls = async (urls: string[]) => {
     if (urls.length === 0) return;
     waitingUserAction = true;
+    markActivity();
     eventCount += 1;
     await pushProgress({
       phase: 'Ação do usuário: navegador aberto',
@@ -194,19 +221,60 @@ export async function runCliBackend(
     eventCount,
   });
 
-  // Só UI: CLIs em json (agy) podem ficar mudos até o fim — não abortar por silêncio.
+  // Heartbeat contínuo: status real mesmo após a 1ª saída (evita “parece travado”).
   const heartbeatTimer = setInterval(() => {
-    if (handle.cancelled || sawOutput) return;
-    const waited = Math.round((Date.now() - startedAt) / 1000);
+    if (handle.cancelled || abortedForStall) return;
+    if (waitingUserAction) return;
+    const silentMs = Date.now() - lastActivityAt;
+    if (silentMs < CLI_SILENCE_HINT_MS && sawOutput) return;
+
+    const waited = Math.round(
+      (sawOutput ? silentMs : Date.now() - startedAt) / 1000,
+    );
     eventCount += 1;
+    const phase = waitingPermission
+      ? `${config.label}: CLI pediu aprovação interativa (sem TTY)`
+      : sawOutput
+        ? `${config.label}: sem novos sinais há ${waited}s`
+        : `${config.label} em execução…`;
+    const detail = waitingPermission
+      ? 'Sem prompt na mesa — a execução será interrompida automaticamente'
+      : sawOutput
+        ? `último sinal há ${waited}s · ainda rodando`
+        : `ainda sem saída · ${waited}s (modelo / indexação)`;
     void pushProgress({
-      phase: `${config.label} em execução…`,
-      detail: `ainda sem saída · ${waited}s (modelo / indexação)`,
+      phase,
+      detail,
       toolName: config.id,
       lastEventAt: new Date().toISOString(),
       eventCount,
     });
-  }, HEARTBEAT_EVERY_MS);
+  }, CLI_HEARTBEAT_EVERY_MS);
+
+  const stallTimer = setInterval(() => {
+    if (handle.cancelled || abortedForStall || waitingUserAction) return;
+    const limit = waitingPermission
+      ? Math.min(
+          stallAbortMs || DEFAULT_CLI_PERMISSION_STALL_MS,
+          DEFAULT_CLI_PERMISSION_STALL_MS,
+        )
+      : stallAbortMs;
+    if (!shouldAbortForStall(lastActivityAt, Date.now(), limit)) return;
+
+    abortedForStall = true;
+    handle.cancelled = true;
+    eventCount += 1;
+    void pushProgress({
+      phase: waitingPermission
+        ? `${config.label}: interrompido — CLI pediu OK sem TTY`
+        : `${config.label}: sem sinais — interrompendo…`,
+      detail: latestProgress?.detail ?? null,
+      toolName: config.id,
+      lastEventAt: new Date().toISOString(),
+      eventCount,
+    });
+    killChild();
+  }, CLI_STALL_CHECK_EVERY_MS);
 
   const taskLogPoller = setInterval(() => {
     if (handle.cancelled || !conversationId) return;
@@ -220,6 +288,7 @@ export async function runCliBackend(
     const trimmed = line.trim();
     if (!trimmed) return;
     sawOutput = true;
+    markActivity();
     eventCount += 1;
 
     const convMatch = trimmed.match(
@@ -243,12 +312,34 @@ export async function runCliBackend(
       }
     }
 
+    // Só texto humano (stderr/aviso). JSON de stream NÃO conta — evita falso
+    // “aguardando você” sem botão de aprovar na mesa.
+    if (looksLikeCliPermissionWait(trimmed)) {
+      waitingPermission = true;
+      await pushProgress({
+        phase: `${config.label}: CLI pediu aprovação interativa (sem TTY)`,
+        detail: trimmed.slice(0, 400),
+        toolName: config.id,
+        lastEventAt: new Date().toISOString(),
+        eventCount,
+      });
+      return;
+    }
+
     if (config.mapProgressLine) {
       const mapped = config.mapProgressLine(stream, trimmed, latestProgress);
       if (mapped) {
         const commandHint = mapped.detail || '';
         if (looksLikeInteractiveLogin(commandHint)) {
           waitingUserAction = true;
+        }
+        // Progresso real de ferramenta/resposta cancela falso positivo sticky.
+        if (
+          mapped.toolName &&
+          mapped.toolName !== 'user-action' &&
+          mapped.toolName !== 'background'
+        ) {
+          waitingPermission = false;
         }
         await pushProgress({
           ...mapped,
@@ -300,6 +391,7 @@ export async function runCliBackend(
       }
       if (buffer.trim() && parts.length === 0) {
         const peek = buffer.trim();
+        markActivity();
         eventCount += 1;
         void pushProgress({
           phase: `${config.label} em execução…`,
@@ -336,11 +428,22 @@ export async function runCliBackend(
   });
 
   clearInterval(heartbeatTimer);
+  clearInterval(stallTimer);
   clearInterval(taskLogPoller);
   const cancelled = unregisterActiveCli(orderId);
 
   // Última chance: URL só no resumo final.
   userActions.openFromText(stdoutChunks.join('') + '\n' + stderrChunks.join(''));
+
+  if (abortedForStall) {
+    return {
+      ok: false,
+      stalled: true,
+      summary: waitingPermission
+        ? cliPermissionStallMessage(config.label)
+        : cliStallAbortMessage(stallAbortMs || DEFAULT_CLI_PERMISSION_STALL_MS, config.label),
+    };
+  }
 
   if (cancelled || handle.cancelled) {
     return {

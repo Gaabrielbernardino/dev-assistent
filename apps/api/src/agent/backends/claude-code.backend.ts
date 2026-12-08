@@ -1,5 +1,6 @@
 import type { AgentBackend, AgentRunInput } from '../backend.js';
 import { cliModelFlags } from '../provider-models.js';
+import { cliSkipPermissionsEnabled } from './cli-permissions.js';
 import { resolveBackendExecutable } from './cli-status.js';
 import {
   cancelCliBackend,
@@ -9,11 +10,10 @@ import {
 } from './cli-process.js';
 
 async function config(): Promise<CliBackendConfig> {
+  // Padrão headless = bypass (igual agy/docs). acceptEdits pede Bash e trava sem TTY.
   const permissionMode =
     process.env.CLAUDE_CODE_PERMISSION_MODE?.trim() ||
-    (process.env.AGENT_CLI_SKIP_PERMISSIONS === '1'
-      ? 'bypassPermissions'
-      : 'acceptEdits');
+    (cliSkipPermissionsEnabled() ? 'bypassPermissions' : 'acceptEdits');
   const resolved =
     (await resolveBackendExecutable('claude-code')) ||
     resolveBin(['CLAUDE_CODE_BIN', 'CLAUDE_BIN'], 'claude');

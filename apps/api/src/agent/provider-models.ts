@@ -182,43 +182,56 @@ export function groupModelsByEffort(
   );
 }
 
+const VALID_MODEL_ID_RE = /^[a-z0-9][a-z0-9._:/-]{1,79}$/i;
+const MODEL_ID_HAS_STRUCTURE_RE = /[-._:/0-9]/;
+const SENTENCE_END_RE = /[.!?]$/;
+
+function isValidModelRow(id: string, displayName: string): boolean {
+  if (!id || !displayName) return false;
+  if (!VALID_MODEL_ID_RE.test(id)) return false;
+  if (!MODEL_ID_HAS_STRUCTURE_RE.test(id)) return false;
+  if (displayName.length > 80) return false;
+  if (SENTENCE_END_RE.test(displayName)) return false;
+  if (/["'“”]/.test(displayName)) return false;
+  return true;
+}
+
 export function parseAgyModelsOutput(text: string): AgentModelInfo[] {
   const rows: Array<{ id: string; displayName: string }> = [];
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || /^fetching/i.test(line) || /^usage:/i.test(line)) continue;
+    let id = '';
+    let displayName = '';
     const tab = line.indexOf('\t');
     if (tab >= 0) {
-      rows.push({
-        id: line.slice(0, tab).trim(),
-        displayName: line.slice(tab + 1).trim(),
-      });
-      continue;
+      id = line.slice(0, tab).trim();
+      displayName = line.slice(tab + 1).trim();
+    } else {
+      const parts = line.split(/\s{2,}/);
+      if (parts.length >= 2) {
+        id = parts[0]!.trim();
+        displayName = parts.slice(1).join(' ').trim();
+      }
     }
-    const parts = line.split(/\s{2,}/);
-    if (parts.length >= 2) {
-      rows.push({ id: parts[0]!.trim(), displayName: parts.slice(1).join(' ').trim() });
-      continue;
-    }
-    const spaced = line.match(/^(\S+)\s+(.+)$/);
-    if (spaced) {
-      rows.push({ id: spaced[1]!.trim(), displayName: spaced[2]!.trim() });
+    if (isValidModelRow(id, displayName)) {
+      rows.push({ id, displayName });
     }
   }
   return groupModelsByEffort(rows);
 }
 
-async function runCliText(
+async function runCliStdout(
   command: string,
   args: string[],
 ): Promise<string> {
-  const { stdout, stderr } = await execFileAsync(command, args, {
+  const { stdout } = await execFileAsync(command, args, {
     windowsHide: true,
     timeout: 25_000,
     maxBuffer: 2 * 1024 * 1024,
     encoding: 'utf8',
   });
-  return `${stdout ?? ''}\n${stderr ?? ''}`;
+  return stdout ?? '';
 }
 
 async function listAntigravityModels(): Promise<ProviderModelsResult> {
@@ -226,7 +239,7 @@ async function listAntigravityModels(): Promise<ProviderModelsResult> {
     (await resolveBackendExecutable('antigravity')) ||
     resolveBin(['ANTIGRAVITY_BIN', 'AGY_BIN'], 'agy');
   try {
-    const text = await runCliText(bin, ['models']);
+    const text = await runCliStdout(bin, ['models']);
     const models = parseAgyModelsOutput(text);
     if (models.length === 0) {
       return {
@@ -245,19 +258,12 @@ async function listAntigravityModels(): Promise<ProviderModelsResult> {
   }
 }
 
+/**
+ * O CLI do Claude Code (`claude`) não possui subcomando `models` — passar
+ * `models` como argumento posicional dispara um prompt real e retorna texto
+ * conversacional. Usa catálogo curado diretamente.
+ */
 async function listClaudeModels(): Promise<ProviderModelsResult> {
-  const bin =
-    (await resolveBackendExecutable('claude-code')) ||
-    resolveBin(['CLAUDE_CODE_BIN', 'CLAUDE_BIN'], 'claude');
-  try {
-    const text = await runCliText(bin, ['models']);
-    const models = parseAgyModelsOutput(text);
-    if (models.length > 0) {
-      return { provider: 'claude-code', models, source: 'live' };
-    }
-  } catch {
-    // CLI ausente ou sem subcomando models
-  }
   return {
     provider: 'claude-code',
     models: CLAUDE_FALLBACK,
@@ -270,13 +276,13 @@ async function listCodexModels(): Promise<ProviderModelsResult> {
     (await resolveBackendExecutable('codex')) ||
     resolveBin(['CODEX_BIN'], 'codex');
   try {
-    const text = await runCliText(bin, ['models']);
+    const text = await runCliStdout(bin, ['models']);
     const models = parseAgyModelsOutput(text);
     if (models.length > 0) {
       return { provider: 'codex', models, source: 'live' };
     }
   } catch {
-    // CLI ausente
+    // CLI ausente ou sem subcomando models
   }
   return { provider: 'codex', models: CODEX_FALLBACK, source: 'fallback' };
 }
