@@ -53,6 +53,7 @@ import {
 import { AuthCodeDialog } from "@/components/AuthCodeDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { WindowChrome } from "@/components/WindowChrome";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import {
   bucketFor,
@@ -97,6 +98,30 @@ function sourceLabel(source: Order["source"] | undefined): string {
   return "texto";
 }
 
+const OPEN_PROJECT_TABS_KEY = "desk.openProjectTabs";
+
+function readOpenProjectTabs(): string[] {
+  try {
+    const raw = localStorage.getItem(OPEN_PROJECT_TABS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+      .map((item) => item.trim());
+  } catch {
+    return [];
+  }
+}
+
+function writeOpenProjectTabs(slugs: string[]) {
+  try {
+    localStorage.setItem(OPEN_PROJECT_TABS_KEY, JSON.stringify(slugs));
+  } catch {
+    // ignore quota / private mode
+  }
+}
+
 function AskPageContent() {
   const router = useRouter();
   const pathname = usePathname();
@@ -113,6 +138,9 @@ function AskPageContent() {
   const [historyLoading, setHistoryLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [openProjectTabs, setOpenProjectTabs] = useState<string[]>(() =>
+    typeof window !== "undefined" ? readOpenProjectTabs() : [],
+  );
   const [workSessions, setWorkSessions] = useState<WorkSession[]>([]);
   const [confirmProjectSlug, setConfirmProjectSlug] = useState("");
   const [namingSession, setNamingSession] = useState(false);
@@ -145,8 +173,23 @@ function AskPageContent() {
     null,
   );
 
-  async function refreshHistory() {
-    const scope = orderContextFromAsk(searchParams, session);
+  async function refreshHistory(scopeOverride?: {
+    projectSlug?: string;
+    workSessionId?: string;
+  }) {
+    // Na mesa (abas), a sessão ativa manda; URL só como fallback.
+    const scope =
+      scopeOverride ??
+      (session?.active
+        ? {
+            ...(session.activeProjectSlug
+              ? { projectSlug: session.activeProjectSlug }
+              : {}),
+            ...(session.activeWorkSessionId
+              ? { workSessionId: session.activeWorkSessionId }
+              : {}),
+          }
+        : orderContextFromAsk(searchParams, session));
     setHistoryLoading(true);
     try {
       const items = await listOrders(
@@ -222,6 +265,26 @@ function AskPageContent() {
       setAgentProvider(defaultAgentProvider);
     }
   }, [session?.agentProvider, session, defaultAgentProvider]);
+
+  // Abas de projeto: ativa sempre entra na faixa; remove slugs órfãos.
+  useEffect(() => {
+    const active = session?.activeProjectSlug?.trim() || null;
+    const known = new Set(projects.map((project) => project.slug));
+    setOpenProjectTabs((prev) => {
+      let next = prev.filter((slug) => known.size === 0 || known.has(slug));
+      if (active && !next.includes(active)) {
+        next = [...next, active];
+      }
+      if (
+        next.length === prev.length &&
+        next.every((slug, i) => slug === prev[i])
+      ) {
+        return prev;
+      }
+      writeOpenProjectTabs(next);
+      return next;
+    });
+  }, [session?.activeProjectSlug, projects]);
 
   useEffect(() => {
     void refreshHistory();
@@ -726,10 +789,22 @@ function AskPageContent() {
     setBusy(true);
     setError(null);
     try {
-      await activateWorkSession(id);
-      await refreshSession();
+      const ws = await activateWorkSession(id);
+      const next = await getSession();
+      setSession(next);
       didInitialAutoFocusRef.current = true;
       setOrder(null);
+      const projectSlug =
+        ws.projectSlug || next.activeProjectSlug || undefined;
+      if (projectSlug) {
+        skipUrlSyncRef.current = true;
+        router.replace(askContextHref(pathname, projectSlug, id));
+        skipUrlSyncRef.current = false;
+      }
+      await refreshHistory({
+        ...(projectSlug ? { projectSlug } : {}),
+        workSessionId: id,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao trocar sessão");
     } finally {
@@ -737,22 +812,44 @@ function AskPageContent() {
     }
   }
 
+  function ensureProjectTab(slug: string) {
+    const nextSlug = slug.trim();
+    if (!nextSlug) return;
+    setOpenProjectTabs((prev) => {
+      if (prev.includes(nextSlug)) return prev;
+      const next = [...prev, nextSlug];
+      writeOpenProjectTabs(next);
+      return next;
+    });
+  }
+
   async function onSelectProject(slug: string) {
     if (!slug.trim()) return;
+    ensureProjectTab(slug);
     setBusy(true);
     setError(null);
     try {
       const listed = await listWorkSessions(slug);
+      let workSessionId: string;
       if (listed.length > 0) {
-        await activateWorkSession(listed[listed.length - 1].id);
+        workSessionId = listed[listed.length - 1]!.id;
+        await activateWorkSession(workSessionId);
       } else {
-        await createWorkSession({ projectSlug: slug });
+        const created = await createWorkSession({ projectSlug: slug });
+        workSessionId = created.id;
       }
-      await refreshSession();
+      const next = await getSession();
+      setSession(next);
       await refreshWorkSessions(slug);
       didInitialAutoFocusRef.current = true;
       setOrder(null);
-      void refreshHistory();
+      skipUrlSyncRef.current = true;
+      router.replace(askContextHref(pathname, slug, workSessionId));
+      skipUrlSyncRef.current = false;
+      await refreshHistory({
+        projectSlug: slug,
+        workSessionId,
+      });
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Falha ao ativar projeto",
@@ -762,43 +859,33 @@ function AskPageContent() {
     }
   }
 
+  /** Abre o projeto como aba irmã nesta janela (não cria BrowserWindow). */
   async function onOpenProjectInNewTab(slug: string) {
     if (!slug.trim()) return;
-    const previousSessionId = session?.activeWorkSessionId ?? null;
-    const previousProjectSlug = session?.activeProjectSlug ?? null;
-    setBusy(true);
-    setError(null);
+    ensureProjectTab(slug);
+    await onSelectProject(slug);
+  }
+
+  async function onCloseProjectTab(slug: string) {
+    const remaining = openProjectTabs.filter((item) => item !== slug);
+    writeOpenProjectTabs(remaining);
+    setOpenProjectTabs(remaining);
+
+    if (session?.activeProjectSlug !== slug) return;
+
+    if (remaining.length > 0) {
+      await onSelectProject(remaining[remaining.length - 1]!);
+      return;
+    }
+
     try {
-      // Outro projeto = nova aba; esta aba (e o pedido em curso) permanece.
-      const listed = await listWorkSessions(slug);
-      let targetId: string;
-      let deskChanged = false;
-      if (listed.length > 0) {
-        targetId = listed[listed.length - 1]!.id;
-      } else {
-        const created = await createWorkSession({ projectSlug: slug });
-        targetId = created.id;
-        deskChanged = true;
-      }
-      const href = askContextHref(pathname, slug, targetId);
-      window.open(href, "_blank", "noopener,noreferrer");
-      if (
-        deskChanged &&
-        previousSessionId &&
-        previousSessionId !== targetId
-      ) {
-        await activateWorkSession(previousSessionId);
-        await refreshSession();
-        await refreshWorkSessions(previousProjectSlug);
-      }
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Falha ao abrir projeto em nova aba",
-      );
-    } finally {
-      setBusy(false);
+      const next = await clearSession();
+      setSession(next);
+      setWorkSessions([]);
+      setOrder(null);
+      router.replace(pathname, { scroll: false });
+    } catch {
+      await refreshSession();
     }
   }
 
@@ -809,10 +896,16 @@ function AskPageContent() {
         a.name.localeCompare(b.name, "pt-BR"),
       );
     });
+    ensureProjectTab(project.slug);
   }
 
   async function onProjectDeleted(project: Project) {
     setProjects((prev) => prev.filter((item) => item.id !== project.id));
+    setOpenProjectTabs((prev) => {
+      const next = prev.filter((slug) => slug !== project.slug);
+      writeOpenProjectTabs(next);
+      return next;
+    });
     if (session?.activeProjectSlug === project.slug) {
       try {
         const next = await clearSession();
@@ -1099,15 +1192,22 @@ function AskPageContent() {
   })();
 
   const filteredQueue = useMemo(() => {
-    const scope = orderContextFromAsk(searchParams, session);
+    // Sessão ativa (troca de aba) tem prioridade sobre ?projeto=&sessao= atrasado.
+    const fromUrl = readAskContextQuery(searchParams);
+    const projectSlug = session?.active
+      ? (session.activeProjectSlug ?? undefined)
+      : (fromUrl.projeto ?? session?.activeProjectSlug ?? undefined);
+    const workSessionId = session?.active
+      ? (session.activeWorkSessionId ?? undefined)
+      : (fromUrl.sessao ?? session?.activeWorkSessionId ?? undefined);
     return history.filter((item) => {
-      if (scope.projectSlug && item.projectSlug !== scope.projectSlug) {
+      if (projectSlug && item.projectSlug !== projectSlug) {
         return false;
       }
       if (
-        scope.workSessionId &&
+        workSessionId &&
         item.workSessionId &&
-        item.workSessionId !== scope.workSessionId
+        item.workSessionId !== workSessionId
       ) {
         return false;
       }
@@ -1179,46 +1279,94 @@ function AskPageContent() {
 
   return (
     <main className="flex h-dvh max-h-dvh flex-col overflow-hidden bg-canvas text-fg">
-      {/* Barra superior: marca + breadcrumb (projeto / branch), estilo Expo */}
+      {/* Title bar personalizada (Electron frameless) + abas de projeto */}
       <header className="shrink-0 border-b border-line bg-surface">
-        <div className="flex h-14 items-center gap-1.5 px-3 sm:gap-2 sm:px-4">
-          <div
-            aria-label="Dev Assistant"
-            className="flex shrink-0 items-center gap-2 rounded-lg pr-1"
-          >
-            <span className="relative h-9 w-9 shrink-0">
+        <div className="desk-titlebar desk-titlebar-row flex h-10 items-center gap-2 px-2 sm:px-3">
+          <div className="desk-no-drag flex shrink-0 items-center gap-2">
+            <span className="relative h-6 w-6 shrink-0" aria-hidden>
               <AnimatedMascot mood={mascotMood} className="h-full w-full" />
             </span>
-            <span className="hidden text-[15px] font-semibold tracking-tight lowercase md:inline">
-              dev assistant
+            <span className="hidden select-none text-[13px] font-semibold tracking-tight text-fg sm:inline">
+              Dev <span className="font-normal text-fg-muted">Assistant</span>
             </span>
           </div>
-          <BreadcrumbSlash />
-          {deskBooting ? (
-            <SkeletonPill className="h-8 w-32" />
-          ) : (
+
+          <div className="desk-no-drag flex min-w-0 flex-1 items-center gap-1.5">
+            <div
+              role="tablist"
+              aria-label="Projetos abertos"
+              className="flex min-w-0 items-center gap-1 overflow-x-auto"
+            >
+              {deskBooting ? (
+                <SkeletonPill className="h-7 w-28" />
+              ) : (
+                openProjectTabs.map((slug) => {
+                  const project =
+                    projects.find((item) => item.slug === slug) ?? null;
+                  const label = project?.name ?? slug;
+                  const active = session?.activeProjectSlug === slug;
+                  return (
+                    <div
+                      key={slug}
+                      role="tab"
+                      aria-selected={active}
+                      className={`group inline-flex h-7 max-w-[11rem] shrink-0 items-center overflow-hidden rounded-md border text-[12px] font-medium transition ${
+                        active
+                          ? "border-line-strong bg-subtle text-fg"
+                          : "border-transparent text-fg-muted hover:border-line hover:bg-subtle hover:text-fg"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        disabled={deskLocked}
+                        onClick={() => void onSelectProject(slug)}
+                        title={
+                          project?.localPath
+                            ? `${label} — ${project.localPath}`
+                            : label
+                        }
+                        className="flex h-full min-w-0 items-center gap-1.5 px-2 disabled:opacity-45"
+                      >
+                        {active ? (
+                          <span
+                            aria-hidden
+                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-success"
+                          />
+                        ) : null}
+                        <span className="truncate">{label}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deskLocked}
+                        title={`Fechar ${label}`}
+                        aria-label={`Fechar ${label}`}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          void onCloseProjectTab(slug);
+                        }}
+                        className="flex h-full w-6 shrink-0 items-center justify-center text-fg-muted opacity-0 transition hover:bg-danger/10 hover:text-danger group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-45"
+                      >
+                        <CloseIcon />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
             <ProjectPicker
               projects={projects}
               activeSlug={session?.activeProjectSlug}
               disabled={deskLocked}
+              triggerMode="plus"
               onSelect={(slug) => onSelectProject(slug)}
               onOpenInNewTab={(slug) => onOpenProjectInNewTab(slug)}
               onCreated={(project) => onProjectCreated(project)}
               onDeleted={(project) => onProjectDeleted(project)}
             />
-          )}
-          {!deskBooting && session?.active && session.activeProjectSlug ? (
-            <>
-              <BreadcrumbSlash />
-              <BranchPicker
-                currentBranch={session.activeBranch}
-                disabled={deskLocked}
-                onChange={(branch) => onBranchChange(branch)}
-              />
-            </>
-          ) : null}
+          </div>
 
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          <div className="desk-no-drag ml-auto flex h-full shrink-0 items-center gap-1.5 pl-1">
             {attentionCount > 0 ? (
               <span className="ui-badge bg-warning/12 text-warning">
                 <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-warning" />
@@ -1237,20 +1385,34 @@ function AskPageContent() {
               </span>
             ) : null}
             <ThemeToggle />
+            <WindowChrome />
           </div>
         </div>
 
-        {/* Ferramentas do agente + status ao vivo */}
-        <div className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 sm:px-4">
+        {/* Branch + ferramentas do agente */}
+        <div className="desk-no-drag flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 sm:px-4">
           {deskBooting ? (
             <>
+              <SkeletonPill className="h-8 w-24" />
               <SkeletonPill className="h-8 w-28" />
               <SkeletonPill className="h-8 w-32" />
-              <SkeletonPill className="h-8 w-20" />
               <SkeletonPill className="h-8 w-20" />
             </>
           ) : (
             <>
+              {session?.active && session.activeProjectSlug ? (
+                <BranchPicker
+                  currentBranch={session.activeBranch}
+                  disabled={deskLocked}
+                  onChange={(branch) => onBranchChange(branch)}
+                />
+              ) : null}
+              {session?.active && session.activeProjectSlug ? (
+                <span
+                  aria-hidden
+                  className="ui-divider-v mx-0.5 hidden sm:block"
+                />
+              ) : null}
               {agentBackends.length > 0 ? (
                 <ProviderPicker
                   backends={agentBackends}
@@ -2037,22 +2199,6 @@ function Glyph({ children }: { children: React.ReactNode }) {
       strokeLinejoin="round"
     >
       {children}
-    </svg>
-  );
-}
-
-function BreadcrumbSlash() {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 16 16"
-      className="h-4 w-4 shrink-0 text-line-strong"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      strokeLinecap="round"
-    >
-      <path d="M10.5 2.5 5.5 13.5" />
     </svg>
   );
 }

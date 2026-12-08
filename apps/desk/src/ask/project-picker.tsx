@@ -1,4 +1,12 @@
-import { FormEvent, useEffect, useId, useRef, useState } from "react";
+import {
+  FormEvent,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 import { createProject, deleteProject, type Project } from "@/lib/api";
 import { canPickDirectory, pickDirectory } from "@/lib/pick-directory";
 import { LoadingLabel } from "./loading-ui";
@@ -11,6 +19,7 @@ export function ProjectPicker({
   onOpenInNewTab,
   onCreated,
   onDeleted,
+  triggerMode = "chip",
 }: {
   projects: Project[];
   activeSlug: string | null | undefined;
@@ -19,6 +28,8 @@ export function ProjectPicker({
   onOpenInNewTab?: (slug: string) => void | Promise<void>;
   onCreated?: (project: Project) => void | Promise<void>;
   onDeleted?: (project: Project) => void | Promise<void>;
+  /** chip = seletor clássico; plus = só botão + (abas no header). */
+  triggerMode?: "chip" | "plus";
 }) {
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -29,7 +40,11 @@ export function ProjectPicker({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [folderPickerAvailable, setFolderPickerAvailable] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(
+    null,
+  );
   const rootRef = useRef<HTMLSpanElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const listId = useId();
 
   const active =
@@ -40,6 +55,32 @@ export function ProjectPicker({
     setFolderPickerAvailable(canPickDirectory());
   }, [open]);
 
+  useLayoutEffect(() => {
+    if (!open || !rootRef.current) {
+      setMenuPos(null);
+      return;
+    }
+    const update = () => {
+      const rect = rootRef.current!.getBoundingClientRect();
+      const width = Math.min(352, window.innerWidth - 16);
+      let left = rect.left;
+      if (left + width > window.innerWidth - 8) {
+        left = Math.max(8, window.innerWidth - width - 8);
+      }
+      setMenuPos({
+        top: rect.bottom + 8,
+        left,
+      });
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) {
       setAdding(false);
@@ -47,9 +88,10 @@ export function ProjectPicker({
       return;
     }
     function onPointerDown(event: MouseEvent) {
-      if (!rootRef.current?.contains(event.target as Node)) {
-        setOpen(false);
-      }
+      const target = event.target as Node;
+      if (rootRef.current?.contains(target)) return;
+      if (menuRef.current?.contains(target)) return;
+      setOpen(false);
     }
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -86,7 +128,7 @@ export function ProjectPicker({
   async function onRemoveProject(project: Project) {
     if (disabled || saving || deletingId) return;
     const ok = window.confirm(
-      `Remover o projeto “${project.name}”? O cadastro some da mesa; pedidos antigos permanecem no histórico.`,
+      `Remover o projeto “${project.name}” do cadastro? Isso não apaga arquivos no disco.`,
     );
     if (!ok) return;
     setDeletingId(project.id);
@@ -94,6 +136,9 @@ export function ProjectPicker({
     try {
       await deleteProject(project.id);
       await onDeleted?.(project);
+      if (project.slug === activeSlug) {
+        setOpen(false);
+      }
     } catch (err) {
       setFormError(
         err instanceof Error ? err.message : "Falha ao remover projeto",
@@ -162,39 +207,15 @@ export function ProjectPicker({
     }
   }
 
-  return (
-    <span ref={rootRef} className="relative inline-flex items-center">
-      <button
-        type="button"
-        disabled={disabled}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={listId}
-        onClick={() => setOpen((prev) => !prev)}
-        title={
-          active
-            ? `${active.name}${active.localPath ? ` — ${active.localPath}` : ""}`
-            : "Escolher projeto ativo"
-        }
-        className={`inline-flex max-w-[14rem] items-center gap-1.5 ui-chip text-fg transition disabled:opacity-45 ${
-          open
-            ? "ui-chip-open"
-            : "ui-chip-idle"
-        }`}
-      >
-        <span
-          aria-hidden
-          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-            active ? "bg-success" : "bg-fg/25"
-          }`}
-        />
-        <span className="truncate">{summary}</span>
-      </button>
-
-      {open ? (
+  const menu = open && menuPos
+    ? createPortal(
         <div
+          ref={menuRef}
           id={listId}
-          className="absolute left-0 top-[calc(100%+0.5rem)] z-30 w-[min(22rem,calc(100vw-2rem))] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] overflow-hidden ui-popover"
+          role="dialog"
+          aria-label="Projetos"
+          className="fixed z-[80] w-[min(22rem,calc(100vw-2rem))] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] overflow-hidden ui-popover"
+          style={{ top: menuPos.top, left: menuPos.left }}
         >
           <div className="flex min-w-0 flex-col">
             <div className="px-3.5 pb-1.5 pt-3">
@@ -207,12 +228,12 @@ export function ProjectPicker({
               <ul
                 role="listbox"
                 aria-label="Projetos"
-                className="max-h-[28rem] space-y-1.5 overflow-y-auto px-2 pb-2 pt-1"
+                className="max-h-[min(28rem,70vh)] space-y-1.5 overflow-y-auto px-2 pb-2 pt-1"
               >
                 {projects.map((project) => {
                   const selected = project.slug === activeSlug;
                   const removing = deletingId === project.id;
-                  const busy = disabled || saving || Boolean(deletingId);
+                  const busyRow = disabled || saving || Boolean(deletingId);
                   return (
                     <li key={project.id}>
                       <div
@@ -226,16 +247,14 @@ export function ProjectPicker({
                           type="button"
                           role="option"
                           aria-selected={selected}
-                          disabled={busy}
+                          disabled={busyRow}
                           onClick={() => void pickProject(project.slug)}
                           className="flex w-full items-start gap-3 px-3 pt-3 text-left disabled:opacity-45"
                         >
                           <span
                             aria-hidden
                             className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                              selected
-                                ? "bg-success/8"
-                                : "bg-fg/6"
+                              selected ? "bg-success/8" : "bg-fg/6"
                             }`}
                           >
                             <span
@@ -271,22 +290,22 @@ export function ProjectPicker({
                           {onOpenInNewTab ? (
                             <button
                               type="button"
-                              disabled={busy}
+                              disabled={busyRow}
                               onClick={(event) => {
                                 event.preventDefault();
                                 event.stopPropagation();
                                 void openProjectInNewTab(project.slug);
                               }}
                               className="rounded-full bg-success px-2.5 py-1 text-[11px] font-medium text-on-fg transition hover:bg-success/90 disabled:opacity-45"
-                              title={`Abrir ${project.name}`}
-                              aria-label={`Abrir ${project.name}`}
+                              title={`Abrir ${project.name} em aba`}
+                              aria-label={`Abrir ${project.name} em aba`}
                             >
-                              Abrir
+                              Abrir aba
                             </button>
                           ) : null}
                           <button
                             type="button"
-                            disabled={busy}
+                            disabled={busyRow}
                             onClick={(event) => {
                               event.preventDefault();
                               event.stopPropagation();
@@ -417,8 +436,68 @@ export function ProjectPicker({
               )}
             </div>
           </div>
-        </div>
-      ) : null}
+        </div>,
+        document.body,
+      )
+    : null;
+
+  return (
+    <span ref={rootRef} className="relative inline-flex shrink-0 items-center">
+      {triggerMode === "plus" ? (
+        <button
+          type="button"
+          disabled={disabled}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          onClick={() => setOpen((prev) => !prev)}
+          title="Abrir ou adicionar projeto"
+          aria-label="Abrir ou adicionar projeto"
+          className={`inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-lg border px-2 text-sm font-semibold text-fg transition disabled:opacity-45 ${
+            open
+              ? "border-accent bg-accent-soft text-accent"
+              : "border-line-strong bg-subtle hover:border-accent hover:bg-accent-soft hover:text-accent"
+          }`}
+        >
+          <svg
+            aria-hidden
+            viewBox="0 0 16 16"
+            className="h-4 w-4"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          >
+            <path d="M8 3.5v9M3.5 8h9" />
+          </svg>
+        </button>
+      ) : (
+        <button
+          type="button"
+          disabled={disabled}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          onClick={() => setOpen((prev) => !prev)}
+          title={
+            active
+              ? `${active.name}${active.localPath ? ` — ${active.localPath}` : ""}`
+              : "Escolher projeto ativo"
+          }
+          className={`inline-flex max-w-[14rem] items-center gap-1.5 ui-chip text-fg transition disabled:opacity-45 ${
+            open ? "ui-chip-open" : "ui-chip-idle"
+          }`}
+        >
+          <span
+            aria-hidden
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+              active ? "bg-success" : "bg-fg/25"
+            }`}
+          />
+          <span className="truncate">{summary}</span>
+        </button>
+      )}
+      {menu}
     </span>
   );
 }

@@ -11,6 +11,13 @@ interface ImportMeta {
 interface DeskAssistantBridge {
   isNative?: boolean;
   pickDirectory?: () => Promise<{ path: string; name: string } | null>;
+  windowMinimize?: () => Promise<void>;
+  windowMaximizeToggle?: () => Promise<boolean>;
+  windowClose?: () => Promise<void>;
+  windowIsMaximized?: () => Promise<boolean>;
+  onWindowState?: (
+    callback: (state: { maximized: boolean }) => void,
+  ) => () => void;
 }
 
 interface Window {

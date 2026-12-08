@@ -1270,3 +1270,39 @@
   font-size: 0.85rem;
   margin-top: 0.65rem;
 }
+
+/* Electron frameless title bar */
+.desk-titlebar {
+  -webkit-app-region: drag;
+  app-region: drag;
+  user-select: none;
+}
+
+.desk-titlebar-row {
+  min-height: 40px;
+}
+
+.desk-no-drag {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.desk-win-btn {
+  display: inline-flex;
+  height: 100%;
+  width: 46px;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-muted);
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.desk-win-btn:hover {
+  background: color-mix(in oklab, var(--fg) 8%, transparent);
+  color: var(--fg);
+}
+
+.desk-win-btn-close:hover {
+  background: #e81123;
+  color: #fff;
+}

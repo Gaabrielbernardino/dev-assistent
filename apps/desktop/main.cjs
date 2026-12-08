@@ -211,6 +211,13 @@ async function startServices() {
   }
 }
 
+function broadcastWindowState(win) {
+  if (!win || win.isDestroyed()) return;
+  win.webContents.send('desk:window-state', {
+    maximized: win.isMaximized(),
+  });
+}
+
 async function createWindow() {
   const win = new BrowserWindow({
     width: 1280,
@@ -218,7 +225,9 @@ async function createWindow() {
     minWidth: 960,
     minHeight: 640,
     title: 'Dev Assistant',
-    backgroundColor: '#0f1115',
+    backgroundColor: '#0f1011',
+    frame: false,
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -226,6 +235,13 @@ async function createWindow() {
       sandbox: false,
     },
   });
+
+  win.once('ready-to-show', () => {
+    win.show();
+  });
+
+  win.on('maximize', () => broadcastWindowState(win));
+  win.on('unmaximize', () => broadcastWindowState(win));
 
   win.on('closed', () => {
     if (!quitting) {
@@ -244,8 +260,9 @@ async function createWindow() {
   return win;
 }
 
-ipcMain.handle('desk:pick-directory', async () => {
-  const result = await dialog.showOpenDialog({
+ipcMain.handle('desk:pick-directory', async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const result = await dialog.showOpenDialog(win ?? undefined, {
     properties: ['openDirectory', 'createDirectory'],
   });
   if (result.canceled || !result.filePaths[0]) return null;
@@ -254,6 +271,26 @@ ipcMain.handle('desk:pick-directory', async () => {
     path: selected,
     name: path.basename(selected),
   };
+});
+
+ipcMain.handle('desk:window-minimize', (event) => {
+  BrowserWindow.fromWebContents(event.sender)?.minimize();
+});
+
+ipcMain.handle('desk:window-maximize-toggle', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win) return false;
+  if (win.isMaximized()) win.unmaximize();
+  else win.maximize();
+  return win.isMaximized();
+});
+
+ipcMain.handle('desk:window-close', (event) => {
+  BrowserWindow.fromWebContents(event.sender)?.close();
+});
+
+ipcMain.handle('desk:window-is-maximized', (event) => {
+  return Boolean(BrowserWindow.fromWebContents(event.sender)?.isMaximized());
 });
 
 app.whenReady().then(async () => {
