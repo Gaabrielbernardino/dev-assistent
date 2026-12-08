@@ -1,15 +1,10 @@
-export type NativeDecisionProject = {
-  slug: string;
-  name: string;
-};
-
 export type NativeDecisionPayload = {
   title: string;
   body: string;
   risk?: "low" | "medium" | "high" | null;
   interpretedAction?: string | null;
-  projects: NativeDecisionProject[];
-  selectedSlug?: string | null;
+  projectSlug: string | null;
+  projectName: string | null;
 };
 
 export type NativeDecisionResult = {

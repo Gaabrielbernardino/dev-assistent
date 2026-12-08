@@ -92,7 +92,7 @@ function openConfirmPopup(payload) {
   const display = screen.getPrimaryDisplay();
   const work = display.workArea;
   const width = 420;
-  const height = 318;
+  const height = 260;
   const x = Math.round(work.x + work.width - width - 24);
   const y = Math.round(work.y + 24);
   const htmlPath = path.join(__dirname, 'confirm-popup.html');
@@ -436,11 +436,7 @@ ipcMain.handle('desk:show-decision-prompt', async (_event, payload) => {
     settleConfirm(null);
   }
 
-  showOsNotification(
-    payload?.title || 'Decisão necessária',
-    payload?.body || 'Há uma ação aguardando sua confirmação.',
-  );
-
+  // Só o popup nativo — sem toast do Windows (evita dois avisos).
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.flashFrame(true);
   }

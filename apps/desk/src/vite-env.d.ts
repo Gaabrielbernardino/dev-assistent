@@ -8,18 +8,13 @@ interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
 
-type DeskDecisionProject = {
-  slug: string;
-  name: string;
-};
-
 type DeskDecisionPayload = {
   title: string;
   body: string;
   risk?: "low" | "medium" | "high" | null;
   interpretedAction?: string | null;
-  projects: DeskDecisionProject[];
-  selectedSlug?: string | null;
+  projectSlug: string | null;
+  projectName: string | null;
 };
 
 type DeskDecisionResult = {

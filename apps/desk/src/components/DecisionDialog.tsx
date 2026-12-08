@@ -1,11 +1,5 @@
 import { useEffect, useId, useRef } from "react";
 
-export type DecisionDialogProject = {
-  slug: string;
-  name: string;
-  active?: boolean;
-};
-
 export interface DecisionDialogProps {
   open: boolean;
   title?: string;
@@ -13,10 +7,9 @@ export interface DecisionDialogProps {
   risk?: "low" | "medium" | "high" | null;
   reason?: string | null;
   interpretedAction?: string | null;
-  projects: DecisionDialogProject[];
+  projectLabel: string | null;
   projectSlug: string;
   busy?: boolean;
-  onProjectChange: (slug: string) => void;
   onConfirm: () => void;
   onReject: () => void;
   onDismiss?: () => void;
@@ -35,10 +28,9 @@ export function DecisionDialog({
   risk = null,
   reason = null,
   interpretedAction = null,
-  projects,
+  projectLabel,
   projectSlug,
   busy = false,
-  onProjectChange,
   onConfirm,
   onReject,
   onDismiss,
@@ -64,8 +56,9 @@ export function DecisionDialog({
 
   if (!open) return null;
 
-  const canConfirm = Boolean(projectSlug) && projects.length > 0 && !busy;
+  const canConfirm = Boolean(projectSlug) && !busy;
   const effectiveRisk = risk ?? "medium";
+  const shownProject = projectLabel || projectSlug || "não definido";
 
   return (
     <div
@@ -124,6 +117,9 @@ export function DecisionDialog({
                 {interpretedAction}
               </span>
             ) : null}
+            <span className="rounded-full border border-line bg-subtle px-2 py-0.5 text-[11px] font-medium text-fg">
+              {shownProject}
+            </span>
           </div>
 
           {reason ? (
@@ -132,27 +128,15 @@ export function DecisionDialog({
             </p>
           ) : null}
 
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-fg-muted">Projeto</span>
-            <select
-              value={projectSlug}
-              onChange={(event) => onProjectChange(event.target.value)}
-              disabled={busy || projects.length === 0}
-              className="ui-field"
-            >
-              <option value="">
-                {projects.length
-                  ? "Selecione o projeto…"
-                  : "Nenhum projeto cadastrado"}
-              </option>
-              {projects.map((project) => (
-                <option key={project.slug} value={project.slug}>
-                  {project.name}
-                  {project.active ? " (ativo)" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
+          <p className="text-sm text-fg">
+            <span className="text-fg-muted">Projeto:</span> {shownProject}
+          </p>
+
+          {!projectSlug ? (
+            <p className="text-xs text-danger">
+              Nenhum projeto definido. Cadastre um em Projetos e tente de novo.
+            </p>
+          ) : null}
         </div>
 
         <div className="ui-dialog-footer">

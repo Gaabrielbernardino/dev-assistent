@@ -1001,27 +1001,33 @@ function AskPageContent() {
   }
 
 
-  async function openNativeDecisionForOrder(current: Order) {
-    const body =
-      current.confirmationPrompt?.trim() ||
-      "Confirma esta ação antes de seguir?";
-    const selectedSlug =
+  function resolveConfirmProject(current: Order) {
+    const slug =
       confirmProjectSlug ||
       current.projectSlug ||
       session?.activeProjectSlug ||
       projects[0]?.slug ||
       "";
+    const project = projects.find((item) => item.slug === slug) ?? null;
+    return {
+      slug,
+      name: project?.name || slug || null,
+    };
+  }
+
+  async function openNativeDecisionForOrder(current: Order) {
+    const body =
+      current.confirmationPrompt?.trim() ||
+      "Confirma esta ação antes de seguir?";
+    const project = resolveConfirmProject(current);
     return showNativeDecisionPrompt({
       title: "Decisão necessária",
       body,
       risk: current.risk ?? (current.highImpact ? "high" : "low"),
       interpretedAction:
         current.interpretedAction ?? current.intent ?? null,
-      projects: projects.map((project) => ({
-        slug: project.slug,
-        name: project.name,
-      })),
-      selectedSlug,
+      projectSlug: project.slug || null,
+      projectName: project.name,
     });
   }
 
@@ -1035,7 +1041,8 @@ function AskPageContent() {
       return;
     }
     if (!result) {
-      setDecisionDialogOpen(true);
+      // Fechou o popup nativo — só o resumo na mesa, sem segundo modal.
+      setDecisionDialogOpen(false);
       return;
     }
     if (result.action === "reject") {
@@ -2212,14 +2219,12 @@ function AskPageContent() {
         interpretedAction={
           order?.interpretedAction ?? order?.intent ?? null
         }
-        projects={projects.map((project) => ({
-          slug: project.slug,
-          name: project.name,
-          active: session?.activeProjectSlug === project.slug,
-        }))}
         projectSlug={confirmProjectSlug}
+        projectLabel={
+          projects.find((project) => project.slug === confirmProjectSlug)
+            ?.name ?? confirmProjectSlug
+        }
         busy={busy}
-        onProjectChange={setConfirmProjectSlug}
         onConfirm={() => void onConfirm()}
         onReject={() => void onReject()}
         onDismiss={() => setDecisionDialogOpen(false)}
