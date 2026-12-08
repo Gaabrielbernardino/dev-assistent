@@ -1085,6 +1085,22 @@ function AskPageContent() {
     }
     setBusy(true);
     setError(null);
+    // Feedback imediato na mesa enquanto a API confirma/prepara.
+    setOrder({
+      ...current,
+      projectSlug,
+      status: "running",
+      executionState: "running",
+      confirmationPrompt: null,
+      message: "Preparando execução…",
+      agentProgress: {
+        phase: "Preparando…",
+        detail: null,
+        toolName: null,
+        lastEventAt: new Date().toISOString(),
+        eventCount: 0,
+      },
+    });
     try {
       setOrder(await confirmOrder(current.id, { projectSlug }));
       void refreshHistory();
@@ -1092,6 +1108,7 @@ function AskPageContent() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao confirmar");
       setDecisionDialogOpen(true);
+      setOrder(current);
     } finally {
       setBusy(false);
     }
@@ -1123,14 +1140,31 @@ function AskPageContent() {
       setError("Escolha um projeto antes de confirmar.");
       return;
     }
+    const previous = order;
     setBusy(true);
     setError(null);
+    setOrder({
+      ...previous,
+      projectSlug,
+      status: "running",
+      executionState: "running",
+      confirmationPrompt: null,
+      message: "Preparando execução…",
+      agentProgress: {
+        phase: "Preparando…",
+        detail: null,
+        toolName: null,
+        lastEventAt: new Date().toISOString(),
+        eventCount: 0,
+      },
+    });
     try {
-      setOrder(await confirmOrder(order.id, { projectSlug }));
+      setOrder(await confirmOrder(previous.id, { projectSlug }));
       void refreshHistory();
       void refreshSession();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao confirmar");
+      setOrder(previous);
     } finally {
       setBusy(false);
     }

@@ -41,13 +41,14 @@ function settleConfirm(result) {
   const pending = pendingConfirm;
   pendingConfirm = null;
   clearMainFlash();
+  // Resolve primeiro — a mesa pode chamar a API enquanto o popup fecha.
+  if (pending) pending.resolve(result ?? null);
   const win = confirmWindow;
   confirmWindow = null;
   if (win && !win.isDestroyed()) {
     win.removeAllListeners('closed');
     win.close();
   }
-  if (pending) pending.resolve(result ?? null);
 }
 
 function showOsNotification(title, body) {

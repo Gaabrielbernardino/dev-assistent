@@ -340,6 +340,7 @@ export class OrdersService implements OnModuleInit {
       return this.reject(id);
     }
     const overrideSlug = body.projectSlug?.trim() || null;
+    const settings = await this.settingsService.get();
 
     await this.store.update(async (orders) => {
       const index = orders.findIndex((item) => item.id === id);
@@ -382,7 +383,7 @@ export class OrdersService implements OnModuleInit {
         executionState: 'processing',
         confirmationPrompt: null,
         message: `Confirmado pelo usuário (${projectSlug})`,
-        decisionAudit: (await this.settingsService.get()).recordDecisionAudit
+        decisionAudit: settings.recordDecisionAudit
           ? this.buildDecisionAudit({
               action: 'confirm',
               decidedAt,
@@ -717,7 +718,6 @@ export class OrdersService implements OnModuleInit {
         normalized.projectSlug,
         null,
       );
-      await this.patchOrder(orderId, { workSessionId });
     }
 
     const workSession = await this.workSessionsService.getById(workSessionId);
@@ -726,21 +726,85 @@ export class OrdersService implements OnModuleInit {
       project.agentProvider ?? deskProvider ?? workSession.agentProvider,
     );
 
-    const { backends: backendStatuses } = await listAgentBackendStatuses();
-    const status = backendStatuses.find((item) => item.id === backend.id);
+    // Marca running imediatamente para a UI não esperar git/probe de CLIs.
+    const startedAt = new Date().toISOString();
+    const preparing = await this.patchOrder(orderId, {
+      status: 'running',
+      executionState: 'running',
+      message: 'Preparando execução…',
+      agentProvider: backend.id,
+      workSessionId,
+      changesResultTree: null,
+      executionStartedAt: startedAt,
+      agentProgress: {
+        phase: 'Preparando…',
+        detail: null,
+        toolName: null,
+        lastEventAt: startedAt,
+        eventCount: 0,
+      },
+      agentUsage: null,
+    });
+
+    void this.prepareAndExecute(orderId, {
+      utterance: normalized.utterance,
+      intent: normalized.intent,
+      projectName: project.name,
+      projectSlug: project.slug,
+      localPath: project.localPath,
+      workSessionId,
+      providerSessionId: workSession.providerSessionId,
+      backendId: backend.id,
+      backendLabel: backend.label,
+      attachments: normalized.attachments,
+    }).catch((error) => {
+      this.logger.error(
+        `prepareAndExecute falhou (${orderId}): ${error?.stack || error}`,
+      );
+      void this.patchOrder(orderId, {
+        status: 'failed',
+        executionState: 'finished',
+        message: 'Falha ao preparar a execução.',
+        agentSummary: String(error?.message || error),
+      });
+    });
+
+    return preparing;
+  }
+
+  private async prepareAndExecute(
+    orderId: string,
+    input: {
+      utterance: string;
+      intent: string | null;
+      projectName: string;
+      projectSlug: string;
+      localPath: string;
+      workSessionId: string;
+      providerSessionId: string | null;
+      backendId: AgentBackendId;
+      backendLabel: string;
+      attachments: Order['attachments'];
+    },
+  ): Promise<void> {
+    const current = this.normalize(await this.getById(orderId));
+    if (current.status !== 'running') return;
+
     const loginRequest = resolveCliLoginFromUtterance(
-      normalized.utterance,
-      backend.id,
+      input.utterance,
+      input.backendId,
     );
-    const directGitPlan = resolveDirectGitPlan(
-      normalized.intent,
-      normalized.utterance,
-    );
+    const directGitPlan = resolveDirectGitPlan(input.intent, input.utterance);
     const skipAgentReadyCheck =
       Boolean(directGitPlan) &&
-      !(normalized.attachments && normalized.attachments.length > 0);
-    // Login CLI: permitir mesmo com ready=false no agente da mesa
-    // (bin do alvo instalado; falta só auth).
+      !(input.attachments && input.attachments.length > 0);
+
+    const [{ backends: backendStatuses }, modelSelection] = await Promise.all([
+      listAgentBackendStatuses(),
+      this.sessionService.getModelSelection(),
+    ]);
+
+    const status = backendStatuses.find((item) => item.id === input.backendId);
     const loginTargetStatus = loginRequest
       ? backendStatuses.find((item) => item.id === loginRequest.target)
       : null;
@@ -752,13 +816,15 @@ export class OrdersService implements OnModuleInit {
       !allowLoginWhileUnready &&
       !skipAgentReadyCheck
     ) {
-      const steps = status.installSteps.map((step, i) => `${i + 1}. ${step}`).join('\n');
-      return this.patchOrder(orderId, {
+      const steps = status.installSteps
+        .map((step, i) => `${i + 1}. ${step}`)
+        .join('\n');
+      await this.patchOrder(orderId, {
         status: 'failed',
-        agentProvider: backend.id,
-        message: `${backend.label} não está pronto neste ambiente.`,
+        agentProvider: input.backendId,
+        message: `${input.backendLabel} não está pronto neste ambiente.`,
         agentSummary: [
-          status.detail || `${backend.label} indisponível.`,
+          status.detail || `${input.backendLabel} indisponível.`,
           '',
           'Como instalar / configurar:',
           steps,
@@ -767,72 +833,69 @@ export class OrdersService implements OnModuleInit {
           `Verificar: ${status.verifyCommand}`,
         ].join('\n'),
       });
+      return;
     }
 
     const resumeAgentId = await this.resolveResumeAgentId(
-      workSessionId,
-      workSession.providerSessionId,
+      input.workSessionId,
+      input.providerSessionId,
     );
-    if (workSession.providerSessionId && !resumeAgentId) {
-      await this.workSessionsService.setProviderSession(workSessionId, null);
+    if (input.providerSessionId && !resumeAgentId) {
+      await this.workSessionsService.setProviderSession(
+        input.workSessionId,
+        null,
+      );
     }
 
-    const priorSummaries = resumeAgentId
-      ? []
-      : await this.recentSummariesForSession(workSessionId, orderId);
+    const [priorSummaries, undoBaseline, changesBaseTree] = await Promise.all([
+      resumeAgentId
+        ? Promise.resolve([] as string[])
+        : this.recentSummariesForSession(input.workSessionId, orderId),
+      captureUndoBaseline(input.localPath),
+      captureWorktreeTree(input.localPath).catch(() => null),
+    ]);
 
-    const undoBaseline = await captureUndoBaseline(project.localPath);
-    const changesBaseTree = await captureWorktreeTree(project.localPath).catch(
-      () => null,
-    );
+    const still = this.normalize(await this.getById(orderId));
+    if (still.status !== 'running') return;
+
     const continuing = Boolean(resumeAgentId) && !skipAgentReadyCheck;
-    const startedAt = new Date().toISOString();
-    const running = await this.patchOrder(orderId, {
-      status: 'running',
-      executionState: 'running',
+    const now = new Date().toISOString();
+    await this.patchOrder(orderId, {
       message: skipAgentReadyCheck
         ? 'Executando git na mesa (sem agente)…'
         : continuing
-          ? `Continuando no ${backend.label} (mesma sessão)…`
-          : `Executando no ${backend.label}…`,
-      agentProvider: skipAgentReadyCheck ? null : backend.id,
+          ? `Continuando no ${input.backendLabel} (mesma sessão)…`
+          : `Executando no ${input.backendLabel}…`,
+      agentProvider: skipAgentReadyCheck ? null : input.backendId,
       agentId: skipAgentReadyCheck ? null : resumeAgentId,
-      workSessionId,
       undoBaseline,
       changesBaseTree,
-      changesResultTree: null,
-      executionStartedAt: startedAt,
       agentProgress: {
         phase: skipAgentReadyCheck
           ? 'Git local…'
           : continuing
-            ? `Retomando sessão ${backend.label}…`
-            : `Iniciando agente ${backend.label}…`,
+            ? `Retomando sessão ${input.backendLabel}…`
+            : `Iniciando agente ${input.backendLabel}…`,
         detail: null,
         toolName: skipAgentReadyCheck ? 'git' : null,
-        lastEventAt: startedAt,
-        eventCount: 0,
+        lastEventAt: now,
+        eventCount: still.agentProgress?.eventCount ?? 0,
       },
-      agentUsage: null,
     });
-
-    const modelSelection = await this.sessionService.getModelSelection();
 
     void this.executeInBackground(orderId, {
-      utterance: normalized.utterance,
-      intent: normalized.intent,
-      projectName: project.name,
-      projectSlug: project.slug,
-      localPath: project.localPath,
+      utterance: input.utterance,
+      intent: input.intent,
+      projectName: input.projectName,
+      projectSlug: input.projectSlug,
+      localPath: input.localPath,
       agentId: resumeAgentId,
-      workSessionId,
+      workSessionId: input.workSessionId,
       priorSummaries,
       modelSelection,
-      agentProvider: backend.id,
-      attachments: normalized.attachments,
+      agentProvider: input.backendId,
+      attachments: input.attachments,
     });
-
-    return running;
   }
 
   /**
