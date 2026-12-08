@@ -21,7 +21,14 @@ _DESTRUCTIVE_OBJECT = (
 
 INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
     ("commit", re.compile(r"\b(commit|commitar|commita)\b", re.I)),
-    ("push", re.compile(r"\b(push|pushe|force\s*push)\b", re.I)),
+    # "subir/sobe/suba/subas" = push em PT-BR (ex.: "commita e subas")
+    (
+        "push",
+        re.compile(
+            r"\b(push|pushe|force\s*push|sobe|subir|suba|subas|subo)\b",
+            re.I,
+        ),
+    ),
     ("merge", re.compile(r"\b(merge|mergi|mesclar)\b", re.I)),
     # delete só com alvo destrutivo — "apagar o campo/texto do chat" é implement
     (
@@ -318,7 +325,20 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
         )
 
     if high_impact:
-        action = intent
+        wants_commit = bool(
+            re.search(r"\b(commit|commitar|commita)\b", utterance, re.I)
+        )
+        wants_push = bool(
+            re.search(
+                r"\b(push|pushe|force\s*push|sobe|subir|suba|subas|subo)\b",
+                utterance,
+                re.I,
+            )
+        )
+        if wants_commit and wants_push:
+            action = "commit e push"
+        else:
+            action = intent
         return InterpretResponse(
             projectSlug=project.slug,
             intent=intent,

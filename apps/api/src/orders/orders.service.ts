@@ -17,6 +17,10 @@ import { cancelCliBackend } from '../agent/backends/cli-process.js';
 import { listAgentBackendStatuses } from '../agent/backends/cli-status.js';
 import { getAgentBackend } from '../agent/backends/registry.js';
 import {
+  resolveDirectGitPlan,
+  runDirectGit,
+} from '../agent/direct-git.js';
+import {
   captureUndoBaseline,
   restoreUndoBaseline,
 } from '../agent/git-undo.js';
@@ -666,6 +670,13 @@ export class OrdersService implements OnModuleInit {
       normalized.utterance,
       backend.id,
     );
+    const directGitPlan = resolveDirectGitPlan(
+      normalized.intent,
+      normalized.utterance,
+    );
+    const skipAgentReadyCheck =
+      Boolean(directGitPlan) &&
+      !(normalized.attachments && normalized.attachments.length > 0);
     // Login CLI: permitir mesmo com ready=false no agente da mesa
     // (bin do alvo instalado; falta só auth).
     const loginTargetStatus = loginRequest
@@ -673,7 +684,12 @@ export class OrdersService implements OnModuleInit {
       : null;
     const allowLoginWhileUnready =
       Boolean(loginRequest) && Boolean(loginTargetStatus?.installed);
-    if (status && !status.ready && !allowLoginWhileUnready) {
+    if (
+      status &&
+      !status.ready &&
+      !allowLoginWhileUnready &&
+      !skipAgentReadyCheck
+    ) {
       const steps = status.installSteps.map((step, i) => `${i + 1}. ${step}`).join('\n');
       return this.patchOrder(orderId, {
         status: 'failed',
@@ -707,26 +723,30 @@ export class OrdersService implements OnModuleInit {
     const changesBaseTree = await captureWorktreeTree(project.localPath).catch(
       () => null,
     );
-    const continuing = Boolean(resumeAgentId);
+    const continuing = Boolean(resumeAgentId) && !skipAgentReadyCheck;
     const startedAt = new Date().toISOString();
     const running = await this.patchOrder(orderId, {
       status: 'running',
-      message: continuing
-        ? `Continuando no ${backend.label} (mesma sessão)…`
-        : `Executando no ${backend.label}…`,
-      agentProvider: backend.id,
-      agentId: resumeAgentId,
+      message: skipAgentReadyCheck
+        ? 'Executando git na mesa (sem agente)…'
+        : continuing
+          ? `Continuando no ${backend.label} (mesma sessão)…`
+          : `Executando no ${backend.label}…`,
+      agentProvider: skipAgentReadyCheck ? null : backend.id,
+      agentId: skipAgentReadyCheck ? null : resumeAgentId,
       workSessionId,
       undoBaseline,
       changesBaseTree,
       changesResultTree: null,
       executionStartedAt: startedAt,
       agentProgress: {
-        phase: continuing
-          ? `Retomando sessão ${backend.label}…`
-          : `Iniciando agente ${backend.label}…`,
+        phase: skipAgentReadyCheck
+          ? 'Git local…'
+          : continuing
+            ? `Retomando sessão ${backend.label}…`
+            : `Iniciando agente ${backend.label}…`,
         detail: null,
-        toolName: null,
+        toolName: skipAgentReadyCheck ? 'git' : null,
         lastEventAt: startedAt,
         eventCount: 0,
       },
@@ -863,21 +883,42 @@ export class OrdersService implements OnModuleInit {
         onProgress: (progress: AgentProgress) =>
           this.reportProgress(orderId, progress),
       };
-      // Login OAuth dos CLIs: processo direto (servidor :1455 vivo até o callback).
-      const result = loginRequest
-        ? await runDirectCliLogin(orderId, runInput, loginRequest)
-        : await backend.run(orderId, runInput);
+      // Commit/push claros: git local na mesa (sem Claude/Codex — evita vitest/explore).
+      const directGit = resolveDirectGitPlan(input.intent, input.utterance);
+      const hasAttachments = (input.attachments?.length ?? 0) > 0;
+      let result;
+      let resultProvider: AgentBackendId | null = effectiveProvider;
+      if (loginRequest) {
+        // Login OAuth dos CLIs: processo direto (servidor :1455 vivo até o callback).
+        result = await runDirectCliLogin(orderId, runInput, loginRequest);
+      } else if (directGit && !hasAttachments) {
+        resultProvider = null;
+        await this.patchOrder(orderId, {
+          message: 'Executando git na mesa (sem agente)…',
+          agentProvider: null,
+        });
+        result = await runDirectGit({
+          localPath: input.localPath,
+          utterance: input.utterance,
+          plan: directGit,
+          onProgress: runInput.onProgress,
+        });
+      } else {
+        result = await backend.run(orderId, runInput);
+      }
       if (result.cancelled || result.stalled || !result.ok) {
-        await this.workSessionsService.setProviderSession(
-          input.workSessionId,
-          null,
-          effectiveProvider,
-        );
-      } else if (result.agentId) {
+        if (resultProvider) {
+          await this.workSessionsService.setProviderSession(
+            input.workSessionId,
+            null,
+            resultProvider,
+          );
+        }
+      } else if (result.agentId && resultProvider) {
         await this.workSessionsService.setProviderSession(
           input.workSessionId,
           result.agentId,
-          effectiveProvider,
+          resultProvider,
         );
         await this.projectsService.setProviderSessionId(
           input.projectSlug,
@@ -886,7 +927,7 @@ export class OrdersService implements OnModuleInit {
       }
       await this.finishExecution(orderId, {
         ...result,
-        agentProvider: effectiveProvider,
+        agentProvider: resultProvider,
         changesResultTree: await this.captureResultTree(input.localPath),
       });
     } catch (error) {

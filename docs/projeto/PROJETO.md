@@ -47,6 +47,7 @@
 - 2026-12-08: Shell Electron (`apps/desktop`) — main sobe API (`dist`, sem `--watch`) + orchestrator (sem `--reload`) + mesa Vite; preload `deskAssistant.pickDirectory`; dados em `userData` via `DEV_ASSISTENT_DATA_DIR`.
 - 2026-12-08: Reclaim de pedidos `running` no boot da API (`OrdersService.onModuleInit`) — evita “Em execução” eterno após restart/`nest --watch`; mensagem explícita de interrupção por restart.
 - 2026-12-08: Separação landing × mesa — `apps/web` = Next só landing; `apps/desk` = Vite+React (Ask); Electron carrega Vite `:5173` (dev) ou `desk/dist` (prod). CTAs da landing apontam para o app desktop.
+- 2026-12-08: Commit/push (e “subir/sobe/suba”) após confirmação rodam **git direto na mesa** (`direct-git.ts`), sem Claude/Codex — evita explore/vitest eternos. Prompt do agente reforça “não rode test suite sem pedido”.
 
 ## Riscos e etapas puladas (com confirmação do usuário)
 - STT/mic: fallback texto (T8).

@@ -133,11 +133,20 @@ export function buildAgentPrompt(input: AgentRunInput): string {
         ]
       : [];
 
+  const gitFast =
+    input.intent === 'commit' ||
+    input.intent === 'push' ||
+    /\b(commit|commitar|commita|push|sobe|subir)\b/i.test(input.utterance);
+
   return [
     `Você é o agente de execução do Dev Assistant no projeto "${input.projectName}".`,
     intentHint,
     'Execute o pedido do usuário neste repositório local.',
     'Ambiente headless: não abra editor interativo; em git commit use sempre -m "mensagem".',
+    'Seja direto: não explore o repo inteiro, não rode test suite (vitest/npm test/pytest) nem lint/build a menos que o usuário peça explicitamente.',
+    gitFast
+      ? 'Pedido de commit/push: faça só git status → git add -A → git commit -m "…" → git push (se pedido). Não rode testes nem leia dezenas de arquivos antes.'
+      : 'Prefira a menor sequência de ferramentas que cumpra o pedido.',
     'Se o pedido for login/OAuth (codex login, claude auth, etc.): execute o comando, imprima a URL de autorização assim que existir (texto puro, sem esperar o usuário terminar), e deixe o processo em background até o login concluir. A mesa abre o navegador automaticamente.',
     'Nunca apague, limpe nem altere a pasta apps/data/ (projetos, sessão, pedidos).',
     'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',

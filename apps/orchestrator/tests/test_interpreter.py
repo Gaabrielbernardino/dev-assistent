@@ -71,6 +71,20 @@ def test_t7_high_impact_needs_confirmation():
     assert result.highImpact is True
     assert result.status == "needs_confirmation"
     assert result.projectSlug == "dev-assistent"
+    assert "commit e push" in (result.confirmationPrompt or "")
+
+
+def test_commit_and_subas_is_high_impact():
+    result = interpret(
+        InterpretRequest(
+            utterance="commita e subas as ultimas alterações",
+            projects=[DEV],
+            activeProjectSlug="dev-assistent",
+        )
+    )
+    assert result.highImpact is True
+    assert result.status == "needs_confirmation"
+    assert "commit e push" in (result.confirmationPrompt or "")
 
 
 def test_b1_empty_utterance():
