@@ -139,7 +139,7 @@ export function OrderOutcomeHint({ order }: { order: Order }) {
   if (order.status === "rejected") {
     return (
       <div className="flex items-start gap-2.5 rounded-lg border border-danger/20 bg-danger/5 px-3.5 py-2.5">
-        <StatusOrb state="error" tone="destructive" size={22} className="mt-0.5" />
+        <StatusOrb state="error" tone="destructive" size={32} className="mt-0.5" />
         <p className="text-sm leading-relaxed text-fg/68">
           <span className="font-medium text-fg/82">Recusado</span>
           {" — "}
@@ -153,7 +153,7 @@ export function OrderOutcomeHint({ order }: { order: Order }) {
   if (order.status === "error" || order.status === "failed") {
     return (
       <div className="flex items-start gap-2.5 rounded-lg border border-danger/20 bg-danger/5 px-3.5 py-2.5">
-        <StatusOrb state="error" tone="destructive" size={22} className="mt-0.5" />
+        <StatusOrb state="error" tone="destructive" size={32} className="mt-0.5" />
         <p className="text-sm leading-relaxed text-fg/68">
           <span className="font-medium text-fg/82">Falhou</span>
           {" — "}

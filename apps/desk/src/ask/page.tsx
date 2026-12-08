@@ -1990,7 +1990,6 @@ function AskPageContent() {
                 <div className="mx-auto flex w-full max-w-4xl flex-wrap items-start justify-between gap-x-4 gap-y-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
-                      <StatusPill status={order.status} size="md" />
                       <span className="tabular-nums">
                         {shortTime(order.createdAt)}
                       </span>
@@ -2098,7 +2097,7 @@ function AskPageContent() {
                         <StatusOrb
                           state="waiting"
                           tone="warning"
-                          size={28}
+                          size={34}
                           className="mt-0.5"
                         />
                         <div className="min-w-0">
@@ -2126,13 +2125,13 @@ function AskPageContent() {
                       <header className="ui-card-header">
                         <h3 className="flex items-center gap-2 text-sm font-semibold tracking-tight">
                           {order.status === "done" ? (
-                            <StatusOrb state="done" tone="success" size={22} />
+                            <StatusOrb state="done" tone="success" size={30} />
                           ) : order.status === "error" ||
                             order.status === "failed" ? (
                             <StatusOrb
                               state="error"
                               tone="destructive"
-                              size={22}
+                              size={30}
                             />
                           ) : null}
                           Resultado do agente

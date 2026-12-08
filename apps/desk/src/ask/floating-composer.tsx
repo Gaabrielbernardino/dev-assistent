@@ -382,18 +382,23 @@ export function FloatingComposer({
               <button
                 type="submit"
                 disabled={!canSend}
-                title={busy ? "Enviando…" : "Enviar pedido"}
-                aria-label={busy ? "Enviando…" : "Enviar pedido"}
+                title={busy ? "Trabalhando…" : "Enviar pedido"}
+                aria-label={busy ? "Trabalhando…" : "Enviar pedido"}
                 aria-busy={busy || undefined}
-                className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg bg-fg text-on-fg shadow-card transition hover:bg-fg/85 disabled:cursor-default disabled:opacity-30"
+                className={`flex items-center justify-center overflow-hidden rounded-lg bg-fg text-on-fg shadow-card transition hover:bg-fg/85 disabled:cursor-default ${
+                  busy
+                    ? "h-9 w-9 opacity-100"
+                    : "h-8 w-8 disabled:opacity-30"
+                }`}
               >
                 {busy ? (
                   <ThinkingOrbs
                     state="thinking"
-                    size={28}
+                    size={34}
                     tone="current"
                     interactive={false}
                     label="Pensando"
+                    className="text-on-fg"
                   />
                 ) : (
                   <SendIcon />

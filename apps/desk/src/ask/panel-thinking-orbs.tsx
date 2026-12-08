@@ -476,7 +476,7 @@ export function ThinkingOrbs({
       role="status"
       data-slot="thinking-orbs"
       data-state={state}
-      className={`inline-flex min-w-0 shrink-0 items-center gap-2.5 align-middle text-fg ${className}`}
+      className={`inline-flex min-w-0 shrink-0 items-center gap-2.5 align-middle text-inherit ${className}`}
       style={style}
       {...props}
     >
