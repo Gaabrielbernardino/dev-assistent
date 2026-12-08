@@ -48,6 +48,11 @@ export type CliBackendConfig = {
   extractSummary?: (stdout: string, stderr: string) => string | null;
   /** Tokens/usage quando o CLI expõe (ex.: agy --output-format json). */
   extractUsage?: (stdout: string, stderr: string) => RunTokenUsage | null;
+  /**
+   * Timeout de silêncio próprio do backend (ms). Opus High pode pensar
+   * vários minutos entre ferramentas sem emitir stdout.
+   */
+  stallAbortMs?: number;
 };
 
 type CliChild = ChildProcessByStdio<
@@ -62,6 +67,33 @@ type ActiveCli = {
 };
 
 const active = new Map<string, ActiveCli>();
+
+function killAllActiveCliChildren(): void {
+  for (const [orderId, handle] of active.entries()) {
+    handle.cancelled = true;
+    try {
+      handle.child.kill('SIGTERM');
+    } catch {
+      // best-effort
+    }
+    active.delete(orderId);
+  }
+}
+
+let processExitHooksRegistered = false;
+
+function registerProcessExitHooks(): void {
+  if (processExitHooksRegistered) return;
+  processExitHooksRegistered = true;
+  const onExit = () => {
+    killAllActiveCliChildren();
+  };
+  process.once('exit', onExit);
+  process.once('SIGTERM', onExit);
+  process.once('SIGINT', onExit);
+}
+
+registerProcessExitHooks();
 
 /**
  * Evita hang de git/editor em spawn sem TTY.
@@ -173,7 +205,10 @@ export async function runCliBackend(
   const stderrChunks: string[] = [];
   const startedAt = Date.now();
   const userActions = createUserActionOpener();
-  const stallAbortMs = resolveCliStallAbortMs();
+  const stallAbortMs =
+    typeof config.stallAbortMs === 'number' && config.stallAbortMs >= 0
+      ? config.stallAbortMs
+      : resolveCliStallAbortMs();
 
   const pushProgress = async (progress: AgentProgress) => {
     latestProgress = progress;
@@ -235,17 +270,18 @@ export async function runCliBackend(
     const phase = waitingPermission
       ? `${config.label}: CLI pediu aprovação interativa (sem TTY)`
       : sawOutput
-        ? `${config.label}: sem novos sinais há ${waited}s`
+        ? `${config.label}: modelo raciocinando…`
         : `${config.label} em execução…`;
     const detail = waitingPermission
       ? 'Sem prompt na mesa — a execução será interrompida automaticamente'
       : sawOutput
-        ? `último sinal há ${waited}s · ainda rodando`
+        ? `último arquivo/ferramenta há ${waited}s · Opus/High pode demorar entre passos`
         : `ainda sem saída · ${waited}s (modelo / indexação)`;
     void pushProgress({
       phase,
       detail,
-      toolName: config.id,
+      // Não sobrescreve a última ferramenta/arquivo com o id do backend.
+      toolName: latestProgress?.toolName ?? config.id,
       lastEventAt: new Date().toISOString(),
       eventCount,
     });
@@ -353,21 +389,34 @@ export async function runCliBackend(
         });
         return;
       }
+      // Mapper presente mas ignorou a linha: não despejar JSON bruto na UI.
+      if (trimmed.startsWith('{')) {
+        await pushProgress({
+          phase: latestProgress?.phase ?? `${config.label} em execução…`,
+          detail: latestProgress?.detail ?? null,
+          toolName: latestProgress?.toolName ?? config.id,
+          lastEventAt: new Date().toISOString(),
+          eventCount,
+        });
+        return;
+      }
     }
 
     // Evita spam de JSON bruto no painel (agy --output-format json).
     const detail =
       trimmed.startsWith('{') && trimmed.includes('"usage"')
         ? 'resposta JSON recebida'
-        : trimmed.slice(0, 400);
+        : trimmed.startsWith('{')
+          ? latestProgress?.detail ?? 'processando…'
+          : trimmed.slice(0, 400);
 
     await pushProgress({
       phase:
         stream === 'stderr'
           ? `${config.label}: ${trimmed.slice(0, 160)}`
-          : `${config.label} em execução…`,
+          : latestProgress?.phase ?? `${config.label} em execução…`,
       detail,
-      toolName: config.id,
+      toolName: latestProgress?.toolName ?? config.id,
       lastEventAt: new Date().toISOString(),
       eventCount,
     });

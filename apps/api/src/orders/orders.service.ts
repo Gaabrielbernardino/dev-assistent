@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  type OnModuleInit,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { AgentProgress } from '../agent/agent-progress.js';
@@ -19,6 +20,12 @@ import {
   captureUndoBaseline,
   restoreUndoBaseline,
 } from '../agent/git-undo.js';
+import {
+  MAX_CHANGED_FILES,
+  captureWorktreeTree,
+  diffFileBetween,
+  listChangedFilesBetween,
+} from '../agent/git-changes.js';
 import { interpretUtterance } from '../orchestrator/orchestrator.client.js';
 import { ProjectsService } from '../projects/projects.service.js';
 import { SessionService } from '../session/session.service.js';
@@ -27,12 +34,21 @@ import {
   attachmentsToCreateDto,
   saveOrderAttachments,
 } from './order-attachments.js';
-import type { CreateOrderDto, ListOrdersQuery, Order } from './order.types.js';
+import type {
+  CreateOrderDto,
+  FileDiff,
+  ListOrdersQuery,
+  Order,
+  OrderChanges,
+} from './order.types.js';
 import { RETRYABLE_ORDER_STATUSES } from './order.types.js';
 import { OrdersStore } from './orders.store.js';
 
+export const ORPHANED_RUN_MESSAGE =
+  'Execução interrompida: a API reiniciou. O processo do agente não sobrevive ao restart.';
+
 @Injectable()
-export class OrdersService {
+export class OrdersService implements OnModuleInit {
   private readonly store = new OrdersStore();
   private readonly logger = new Logger(OrdersService.name);
 
@@ -41,6 +57,42 @@ export class OrdersService {
     private readonly sessionService: SessionService,
     private readonly workSessionsService: WorkSessionsService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    await this.reclaimOrphanedRuns();
+  }
+
+  /**
+   * Pedidos `running` no disco após restart da API não têm processo CLI
+   * vivo — marca como failed para a mesa não ficar “Em execução” eternamente.
+   */
+  async reclaimOrphanedRuns(): Promise<number> {
+    let reclaimed = 0;
+    const now = new Date().toISOString();
+    await this.store.update((orders) => {
+      let changed = false;
+      const next = orders.map((order) => {
+        if (order.status !== 'running') return order;
+        reclaimed += 1;
+        changed = true;
+        return {
+          ...order,
+          status: 'failed' as const,
+          message: ORPHANED_RUN_MESSAGE,
+          agentSummary: ORPHANED_RUN_MESSAGE,
+          agentProgress: null,
+          updatedAt: now,
+        };
+      });
+      return changed ? next : orders;
+    });
+    if (reclaimed > 0) {
+      this.logger.warn(
+        `Reclamados ${reclaimed} pedido(s) órfão(s) em running após restart da API`,
+      );
+    }
+    return reclaimed;
+  }
 
   async list(query: ListOrdersQuery = {}): Promise<Order[]> {
     const projectSlug = query.projectSlug?.trim();
@@ -415,6 +467,132 @@ export class OrdersService {
     });
   }
 
+  /** Arquivos que o agente alterou neste pedido (árvore para o painel da Ask). */
+  async changes(id: string): Promise<OrderChanges> {
+    const resolved = await this.resolveChangeRange(id);
+    if ('reason' in resolved) {
+      return {
+        available: false,
+        reason: resolved.reason,
+        live: false,
+        files: [],
+        total: 0,
+        additions: 0,
+        deletions: 0,
+      };
+    }
+    try {
+      const all = await listChangedFilesBetween(
+        resolved.cwd,
+        resolved.from,
+        resolved.to,
+      );
+      return {
+        available: true,
+        reason: null,
+        live: resolved.live,
+        files: all.slice(0, MAX_CHANGED_FILES),
+        total: all.length,
+        additions: all.reduce((sum, f) => sum + (f.additions ?? 0), 0),
+        deletions: all.reduce((sum, f) => sum + (f.deletions ?? 0), 0),
+      };
+    } catch (error) {
+      return {
+        available: false,
+        reason:
+          error instanceof Error
+            ? error.message
+            : 'Não foi possível listar os arquivos alterados',
+        live: resolved.live,
+        files: [],
+        total: 0,
+        additions: 0,
+        deletions: 0,
+      };
+    }
+  }
+
+  /** Patch de um arquivo alterado pelo agente neste pedido. */
+  async changeDiff(id: string, filePath: string): Promise<FileDiff> {
+    const target = filePath?.trim();
+    if (!target) throw new BadRequestException('Informe o caminho do arquivo');
+    const resolved = await this.resolveChangeRange(id);
+    if ('reason' in resolved) throw new ConflictException(resolved.reason);
+    const files = await listChangedFilesBetween(
+      resolved.cwd,
+      resolved.from,
+      resolved.to,
+    );
+    const file = files.find((item) => item.path === target);
+    if (!file) {
+      throw new NotFoundException('Arquivo não foi alterado neste pedido');
+    }
+    return diffFileBetween(
+      resolved.cwd,
+      resolved.from,
+      resolved.to,
+      file.path,
+      file.oldPath,
+    );
+  }
+
+  private async resolveChangeRange(
+    id: string,
+  ): Promise<
+    | { cwd: string; from: string; to: string; live: boolean }
+    | { reason: string }
+  > {
+    const order = await this.getById(id);
+    if (!order.projectSlug) return { reason: 'Pedido sem projeto.' };
+    const project = await this.projectsService.getBySlug(order.projectSlug);
+    if (!project?.localPath) {
+      return { reason: 'Projeto sem caminho local.' };
+    }
+    if (!order.changesBaseTree) {
+      const notRun =
+        !order.executionStartedAt ||
+        order.status === 'needs_confirmation' ||
+        order.status === 'rejected';
+      return {
+        reason: notRun
+          ? 'O agente ainda não executou este pedido.'
+          : 'Sem snapshot de arquivos para este pedido (executado antes do rastreio ou fora de um repositório git).',
+      };
+    }
+    if (order.status === 'running') {
+      const now = await captureWorktreeTree(project.localPath).catch(
+        () => null,
+      );
+      if (!now) return { reason: 'Não foi possível ler o working tree agora.' };
+      return {
+        cwd: project.localPath,
+        from: order.changesBaseTree,
+        to: now,
+        live: true,
+      };
+    }
+    if (!order.changesResultTree) {
+      return { reason: 'Snapshot final da execução indisponível.' };
+    }
+    return {
+      cwd: project.localPath,
+      from: order.changesBaseTree,
+      to: order.changesResultTree,
+      live: false,
+    };
+  }
+
+  private async captureResultTree(localPath: string): Promise<string | null> {
+    try {
+      return await captureWorktreeTree(localPath);
+    } catch (error) {
+      this.logger.warn(
+        `Falha ao capturar árvore final (${localPath}): ${String(error)}`,
+      );
+      return null;
+    }
+  }
+
   async reject(id: string): Promise<Order> {
     const updatedList = await this.store.update((orders) => {
       const index = orders.findIndex((item) => item.id === id);
@@ -526,6 +704,9 @@ export class OrdersService {
       : await this.recentSummariesForSession(workSessionId, orderId);
 
     const undoBaseline = await captureUndoBaseline(project.localPath);
+    const changesBaseTree = await captureWorktreeTree(project.localPath).catch(
+      () => null,
+    );
     const continuing = Boolean(resumeAgentId);
     const startedAt = new Date().toISOString();
     const running = await this.patchOrder(orderId, {
@@ -537,6 +718,8 @@ export class OrdersService {
       agentId: resumeAgentId,
       workSessionId,
       undoBaseline,
+      changesBaseTree,
+      changesResultTree: null,
       executionStartedAt: startedAt,
       agentProgress: {
         phase: continuing
@@ -704,12 +887,14 @@ export class OrdersService {
       await this.finishExecution(orderId, {
         ...result,
         agentProvider: effectiveProvider,
+        changesResultTree: await this.captureResultTree(input.localPath),
       });
     } catch (error) {
       this.logger.error(`Falha no runner do pedido ${orderId}`, error as Error);
       await this.finishExecution(orderId, {
         ok: false,
         agentProvider: effectiveProvider,
+        changesResultTree: await this.captureResultTree(input.localPath),
         summary:
           error instanceof Error
             ? error.message
@@ -730,8 +915,10 @@ export class OrdersService {
       agentId?: string | null;
       agentProvider?: AgentBackendId | null;
       runUsage?: Order['agentUsage'];
+      changesResultTree?: string | null;
     },
   ): Promise<void> {
+    const changesResultTree = result.changesResultTree ?? null;
     const followUps = Array.isArray(result.followUps) ? result.followUps : [];
     const agentUsage = result.runUsage ?? null;
     await this.store.update((orders) => {
@@ -743,6 +930,7 @@ export class OrdersService {
       if (current.status === 'cancelled') {
         orders[index] = {
           ...current,
+          changesResultTree: changesResultTree ?? current.changesResultTree,
           agentSummary: result.summary || current.agentSummary,
           followUps:
             followUps.length > 0 ? followUps : current.followUps,
@@ -760,6 +948,7 @@ export class OrdersService {
       if (result.cancelled) {
         orders[index] = {
           ...current,
+          changesResultTree: changesResultTree ?? current.changesResultTree,
           status: 'cancelled',
           message: 'Execução interrompida pelo usuário.',
           agentSummary: result.summary,
@@ -778,6 +967,7 @@ export class OrdersService {
         : 'agente';
       orders[index] = {
         ...current,
+        changesResultTree: changesResultTree ?? current.changesResultTree,
         status: result.ok ? 'done' : 'failed',
         message: result.ok
           ? `Pedido executado no ${providerLabel}.`
@@ -845,6 +1035,8 @@ export class OrdersService {
       agentId: order.agentId ?? null,
       workSessionId: order.workSessionId ?? null,
       undoBaseline: order.undoBaseline ?? null,
+      changesBaseTree: order.changesBaseTree ?? null,
+      changesResultTree: order.changesResultTree ?? null,
       attachments: Array.isArray(order.attachments) ? order.attachments : [],
     };
   }

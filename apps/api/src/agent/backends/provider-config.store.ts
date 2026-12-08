@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolveDataDir } from '../../data-dir.js';
 import {
   isAgentBackendId,
   type AgentBackendId,
@@ -18,11 +18,9 @@ export type ProviderConfigFile = Partial<
   Record<AgentBackendId, ProviderConfigEntry>
 >;
 
-const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = process.env.DEV_ASSISTENT_DATA_DIR
-  ? path.resolve(process.env.DEV_ASSISTENT_DATA_DIR)
-  : path.resolve(moduleDir, '../../../../data');
-const dataFile = path.join(dataDir, 'provider-config.json');
+function dataFilePath(): string {
+  return path.join(resolveDataDir(), 'provider-config.json');
+}
 
 function emptyEntry(): ProviderConfigEntry {
   return { binPath: null, apiKey: null, updatedAt: null };
@@ -48,7 +46,7 @@ function sanitizeEntry(raw: unknown): ProviderConfigEntry {
 export class ProviderConfigStore {
   async readAll(): Promise<ProviderConfigFile> {
     try {
-      const raw = await readFile(dataFile, 'utf8');
+      const raw = await readFile(dataFilePath(), 'utf8');
       const parsed = JSON.parse(raw) as ProviderConfigFile;
       const out: ProviderConfigFile = {};
       for (const [key, value] of Object.entries(parsed ?? {})) {
@@ -92,8 +90,8 @@ export class ProviderConfigStore {
       next.apiKey = patch.apiKey?.trim() || null;
     }
     all[id] = next;
-    await mkdir(dataDir, { recursive: true });
-    await writeFile(dataFile, JSON.stringify(all, null, 2), 'utf8');
+    await mkdir(resolveDataDir(), { recursive: true });
+    await writeFile(dataFilePath(), JSON.stringify(all, null, 2), 'utf8');
     return next;
   }
 }

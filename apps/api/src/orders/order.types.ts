@@ -1,3 +1,7 @@
+import type { ChangedFile, FileDiff } from '../agent/git-changes.js';
+
+export type { ChangedFile, FileDiff };
+
 export type OrderStatus =
   | 'accepted_stub'
   | 'needs_confirmation'
@@ -109,6 +113,10 @@ export type Order = {
   workSessionId: string | null;
   /** Commit-ish git do working tree antes da execução (para Desfazer). */
   undoBaseline: string | null;
+  /** Árvore git do working tree antes da execução (base do painel de arquivos). */
+  changesBaseTree?: string | null;
+  /** Árvore git do working tree ao fim da execução (null enquanto roda). */
+  changesResultTree?: string | null;
   /** Arquivos/imagens enviados com o pedido. */
   attachments: OrderAttachment[];
   createdAt: string;
@@ -134,4 +142,18 @@ export type ConfirmOrderDto = {
   confirmed?: boolean;
   /** Permite definir/corrigir o projeto na confirmação (ex.: sticky ausente). */
   projectSlug?: string | null;
+};
+
+/** Arquivos alterados pelo agente (diff base → resultado, ou → agora se rodando). */
+export type OrderChanges = {
+  available: boolean;
+  /** Motivo quando `available=false`. */
+  reason: string | null;
+  /** true quando comparado ao working tree atual (pedido em execução). */
+  live: boolean;
+  files: ChangedFile[];
+  /** Total real (files pode vir cortado em MAX_CHANGED_FILES). */
+  total: number;
+  additions: number;
+  deletions: number;
 };

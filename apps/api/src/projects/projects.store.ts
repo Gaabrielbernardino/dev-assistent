@@ -1,16 +1,16 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolveDataDir } from '../data-dir.js';
 import type { Project } from './project.types.js';
 
-const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.resolve(moduleDir, '../../../data');
-const dataFile = path.join(dataDir, 'projects.json');
+function dataFilePath(): string {
+  return path.join(resolveDataDir(), 'projects.json');
+}
 
 export class ProjectsStore {
   async readAll(): Promise<Project[]> {
     try {
-      const raw = await readFile(dataFile, 'utf8');
+      const raw = await readFile(dataFilePath(), 'utf8');
       const parsed = JSON.parse(raw) as Project[];
       return Array.isArray(parsed) ? parsed : [];
     } catch (error) {
@@ -23,7 +23,7 @@ export class ProjectsStore {
   }
 
   async writeAll(projects: Project[]): Promise<void> {
-    await mkdir(dataDir, { recursive: true });
-    await writeFile(dataFile, JSON.stringify(projects, null, 2), 'utf8');
+    await mkdir(resolveDataDir(), { recursive: true });
+    await writeFile(dataFilePath(), JSON.stringify(projects, null, 2), 'utf8');
   }
 }

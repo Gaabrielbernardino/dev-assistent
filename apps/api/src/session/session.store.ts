@@ -1,14 +1,12 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { isAgentBackendId, type AgentBackendId } from '../agent/backend.js';
+import { resolveDataDir } from '../data-dir.js';
 import type { DeskSession, ModelSelection } from './session.types.js';
 
-const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = process.env.DEV_ASSISTENT_DATA_DIR
-  ? path.resolve(process.env.DEV_ASSISTENT_DATA_DIR)
-  : path.resolve(moduleDir, '../../../data');
-const dataFile = path.join(dataDir, 'session.json');
+function dataFilePath(): string {
+  return path.join(resolveDataDir(), 'session.json');
+}
 
 function sanitizeModelSelection(raw: unknown): ModelSelection | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -65,7 +63,7 @@ const EMPTY: DeskSession = {
 export class SessionStore {
   async read(): Promise<DeskSession> {
     try {
-      const raw = await readFile(dataFile, 'utf8');
+      const raw = await readFile(dataFilePath(), 'utf8');
       const parsed = JSON.parse(raw) as DeskSession;
       const agentProvider = sanitizeAgentProvider(parsed.agentProvider);
       const modelSelection = sanitizeModelSelection(parsed.modelSelection);
@@ -99,7 +97,7 @@ export class SessionStore {
   }
 
   async write(session: DeskSession): Promise<void> {
-    await mkdir(dataDir, { recursive: true });
-    await writeFile(dataFile, JSON.stringify(session, null, 2), 'utf8');
+    await mkdir(resolveDataDir(), { recursive: true });
+    await writeFile(dataFilePath(), JSON.stringify(session, null, 2), 'utf8');
   }
 }

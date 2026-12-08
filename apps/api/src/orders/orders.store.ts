@@ -1,11 +1,11 @@
 import { copyFile, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolveDataDir } from '../data-dir.js';
 import type { Order } from './order.types.js';
 
-const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.resolve(moduleDir, '../../../data');
-const dataFile = path.join(dataDir, 'orders.json');
+function dataFilePath(): string {
+  return path.join(resolveDataDir(), 'orders.json');
+}
 
 function parseOrdersJson(raw: string): Order[] {
   try {
@@ -45,6 +45,7 @@ export class OrdersStore {
   }
 
   private async readAllUnlocked(): Promise<Order[]> {
+    const dataFile = dataFilePath();
     try {
       const raw = await readFile(dataFile, 'utf8');
       return parseOrdersJson(raw);
@@ -62,6 +63,8 @@ export class OrdersStore {
   }
 
   private async writeAllUnlocked(orders: Order[]): Promise<void> {
+    const dataDir = resolveDataDir();
+    const dataFile = dataFilePath();
     await mkdir(dataDir, { recursive: true });
     const payload = `${JSON.stringify(orders, null, 2)}\n`;
     const tmp = `${dataFile}.${process.pid}.${Date.now()}.tmp`;

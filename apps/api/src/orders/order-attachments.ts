@@ -1,15 +1,12 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { BadRequestException } from '@nestjs/common';
+import { resolveDataDir } from '../data-dir.js';
 import type {
   CreateOrderAttachmentDto,
   OrderAttachment,
 } from './order.types.js';
-
-const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-const defaultDataDir = path.resolve(moduleDir, '../../../data');
 
 export const MAX_ORDER_ATTACHMENTS = 8;
 export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
@@ -27,9 +24,7 @@ const BLOCKED_EXTENSIONS = new Set([
 ]);
 
 function attachmentsRoot(): string {
-  const fromEnv = process.env.DEV_ASSISTENT_DATA_DIR?.trim();
-  const dataDir = fromEnv ? path.resolve(fromEnv) : defaultDataDir;
-  return path.join(dataDir, 'order-attachments');
+  return path.join(resolveDataDir(), 'order-attachments');
 }
 
 function sanitizeFileName(name: string): string {

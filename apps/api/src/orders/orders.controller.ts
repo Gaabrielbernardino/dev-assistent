@@ -6,7 +6,12 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import type { CreateOrderDto, Order } from './order.types.js';
+import type {
+  CreateOrderDto,
+  FileDiff,
+  Order,
+  OrderChanges,
+} from './order.types.js';
 import { OrdersService } from './orders.service.js';
 
 @Controller('orders')
@@ -27,6 +32,19 @@ export class OrdersController {
   @Get(':id')
   getById(@Param('id') id: string): Promise<Order> {
     return this.ordersService.getById(id);
+  }
+
+  @Get(':id/changes')
+  changes(@Param('id') id: string): Promise<OrderChanges> {
+    return this.ordersService.changes(id);
+  }
+
+  @Get(':id/changes/diff')
+  changeDiff(
+    @Param('id') id: string,
+    @Query('path') filePath?: string,
+  ): Promise<FileDiff> {
+    return this.ordersService.changeDiff(id, filePath ?? '');
   }
 
   @Post()

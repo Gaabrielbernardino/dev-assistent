@@ -1,5 +1,10 @@
 import type { AgentBackend, AgentRunInput } from '../backend.js';
 import { cliModelFlags } from '../provider-models.js';
+import {
+  extractClaudeSummary,
+  extractClaudeUsage,
+  mapClaudeProgressLine,
+} from './claude-result.js';
 import { cliSkipPermissionsEnabled } from './cli-permissions.js';
 import { resolveBackendExecutable } from './cli-status.js';
 import {
@@ -14,13 +19,30 @@ async function config(): Promise<CliBackendConfig> {
   const permissionMode =
     process.env.CLAUDE_CODE_PERMISSION_MODE?.trim() ||
     (cliSkipPermissionsEnabled() ? 'bypassPermissions' : 'acceptEdits');
+  // stream-json + verbose: progresso por ferramenta/arquivo na mesa.
+  // `text` deixa a mesa sem sinais e o watchdog corta aos 180s.
+  const outputFormat =
+    process.env.CLAUDE_CODE_OUTPUT_FORMAT?.trim() || 'stream-json';
   const resolved =
     (await resolveBackendExecutable('claude-code')) ||
     resolveBin(['CLAUDE_CODE_BIN', 'CLAUDE_BIN'], 'claude');
 
+  // Opus High/Max pode ficar minutos em thinking sem stdout entre tools.
+  const stallRaw = process.env.CLAUDE_CODE_STALL_ABORT_MS?.trim();
+  const stallAbortMs =
+    stallRaw === '0' || stallRaw?.toLowerCase() === 'off'
+      ? 0
+      : Number.isFinite(Number(stallRaw)) && Number(stallRaw) >= 30_000
+        ? Math.floor(Number(stallRaw))
+        : 15 * 60_000;
+
   return {
     id: 'claude-code',
     label: 'Claude Code',
+    mapProgressLine: mapClaudeProgressLine,
+    extractSummary: extractClaudeSummary,
+    extractUsage: extractClaudeUsage,
+    stallAbortMs,
     buildCommand(prompt, input: AgentRunInput) {
       const { model, effort } = cliModelFlags(input.modelSelection);
       const args = [
@@ -29,8 +51,11 @@ async function config(): Promise<CliBackendConfig> {
         '--permission-mode',
         permissionMode,
         '--output-format',
-        process.env.CLAUDE_CODE_OUTPUT_FORMAT?.trim() || 'text',
+        outputFormat,
       ];
+      if (outputFormat === 'stream-json') {
+        args.push('--verbose');
+      }
       if (model) {
         args.push('--model', model);
       }

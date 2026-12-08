@@ -1,18 +1,16 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolveDataDir } from '../data-dir.js';
 import type { WorkSession } from './work-session.types.js';
 
-const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = process.env.DEV_ASSISTENT_DATA_DIR
-  ? path.resolve(process.env.DEV_ASSISTENT_DATA_DIR)
-  : path.resolve(moduleDir, '../../../data');
-const dataFile = path.join(dataDir, 'work-sessions.json');
+function dataFilePath(): string {
+  return path.join(resolveDataDir(), 'work-sessions.json');
+}
 
 export class WorkSessionsStore {
   async readAll(): Promise<WorkSession[]> {
     try {
-      const raw = await readFile(dataFile, 'utf8');
+      const raw = await readFile(dataFilePath(), 'utf8');
       const parsed = JSON.parse(raw) as WorkSession[];
       return Array.isArray(parsed) ? parsed : [];
     } catch (error) {
@@ -23,14 +21,16 @@ export class WorkSessionsStore {
   }
 
   async writeAll(sessions: WorkSession[]): Promise<void> {
-    await mkdir(dataDir, { recursive: true });
-    await writeFile(dataFile, JSON.stringify(sessions, null, 2), 'utf8');
+    await mkdir(resolveDataDir(), { recursive: true });
+    await writeFile(
+      dataFilePath(),
+      JSON.stringify(sessions, null, 2),
+      'utf8',
+    );
   }
 
   async update(
-    mutator: (
-      sessions: WorkSession[],
-    ) => WorkSession[] | Promise<WorkSession[]>,
+    mutator: (sessions: WorkSession[]) => WorkSession[] | Promise<WorkSession[]>,
   ): Promise<WorkSession[]> {
     const sessions = await this.readAll();
     const next = await mutator(sessions);

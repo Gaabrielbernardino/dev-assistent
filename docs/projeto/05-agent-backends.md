@@ -19,7 +19,7 @@ Uso/contas: `GET http://127.0.0.1:3001/agent/usage` (UI: **Uso** no header da As
 |---|---|---|
 | `cursor` | `CURSOR_API_KEY` na mesa/`.env` (execução); cotas Pro leem a sessão do Cursor IDE nesta máquina | `@cursor/sdk` |
 | `antigravity` | instalar `agy`, rodar `agy` 1× e login | `agy -p … --mode=accept-edits --output-format=stream-json` + `--print-timeout` (browser abre em OAuth) |
-| `claude-code` | instalar Claude Code CLI e login | `claude -p … --permission-mode bypassPermissions` (headless) |
+| `claude-code` | instalar Claude Code CLI e login | `claude -p … --permission-mode bypassPermissions --output-format stream-json --verbose` (progresso por ferramenta/arquivo na mesa) |
 | `codex` | instalar Codex CLI e login (ChatGPT OAuth ou API key) | `node …/codex.js exec …` — conta **ChatGPT** só aceita modelo padrão (`auto`, sem `--model`); API key pode listar outros |
 
 ## Ativar
