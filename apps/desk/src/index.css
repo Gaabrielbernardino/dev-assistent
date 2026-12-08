@@ -1,0 +1,1272 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Tokens semânticos (inspiração: dashboard do Expo — neutros "slate",
+ * superfícies brancas, bordas finas e um azul como acento).
+ * Use as classes Tailwind geradas pelo @theme: bg-canvas, bg-surface,
+ * bg-subtle, text-fg, text-fg-muted, border-line, bg-accent, text-success…
+ */
+:root {
+  --font-inter: "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-jetbrains: "JetBrains Mono", ui-monospace, monospace;
+  --canvas: #f9f9fb;
+  --surface: #ffffff;
+  --subtle: #f0f0f3;
+  --sidebar: #fcfcfd;
+  --line: #e2e3e8;
+  --line-strong: #cdced6;
+  --fg: #1c2024;
+  --fg-muted: #60646c;
+  --on-fg: #ffffff;
+  --accent: #0d74ce;
+  --accent-soft: #e6f4fe;
+  --success: #218358;
+  --warning: #ab6400;
+  --danger: #ce2c31;
+  --shadow-color: 220 3% 15%;
+  --grid: rgba(28, 32, 36, 0.045);
+  --selection: #c2e5ff;
+
+  /* Aliases legados (estilos inline/SVG antigos). */
+  --ink: var(--fg);
+  --paper: var(--canvas);
+  --muted: var(--fg-muted);
+  --stage: var(--subtle);
+
+  color-scheme: light;
+}
+
+.dark {
+  --canvas: #0f1011;
+  --surface: #161719;
+  --subtle: #212225;
+  --sidebar: #121314;
+  --line: #2b2d31;
+  --line-strong: #3d4046;
+  --fg: #edeef0;
+  --fg-muted: #a0a4ab;
+  --on-fg: #111113;
+  --accent: #70b8ff;
+  --accent-soft: #0d2847;
+  --success: #3dd68c;
+  --warning: #ffca16;
+  --danger: #ff9592;
+  --shadow-color: 0 0% 0%;
+  --grid: rgba(237, 238, 240, 0.04);
+  --selection: #104d87;
+
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
+  --color-sidebar: var(--sidebar);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-on-fg: var(--on-fg);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --font-sans: var(--font-inter), "Segoe UI", system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+  --shadow-card: 0 1px 2px hsl(var(--shadow-color) / 0.06), 0 1px 1px hsl(var(--shadow-color) / 0.04);
+  --shadow-pop: 0 12px 32px -12px hsl(var(--shadow-color) / 0.28), 0 2px 6px -2px hsl(var(--shadow-color) / 0.12);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--fg);
+    background: var(--canvas);
+    font-family: var(--font-inter), "Segoe UI", system-ui, sans-serif;
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background: var(--selection);
+    color: var(--fg);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  * {
+    border-color: var(--line);
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+}
+
+/*
+ * Primitivas de UI (linguagem do dashboard do Expo): controles de 32px,
+ * raio 8px, borda fina, sombra mínima. Utilitários Tailwind no JSX
+ * sobrescrevem estas classes quando necessário.
+ */
+@layer components {
+  .ui-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    height: 2.25rem;
+    padding: 0 0.875rem;
+    border-radius: 0.5rem;
+    border: 1px solid transparent;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease,
+      color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+  .ui-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .ui-btn-sm {
+    height: 2rem;
+    padding: 0 0.7rem;
+    font-size: 0.8125rem;
+  }
+  .ui-btn-lg {
+    height: 2.75rem;
+    padding: 0 1.25rem;
+    font-size: 0.9375rem;
+  }
+  .ui-btn-primary {
+    background: var(--fg);
+    color: var(--on-fg);
+    box-shadow: var(--shadow-card);
+  }
+  .ui-btn-primary:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--fg) 86%, var(--canvas));
+  }
+  .ui-btn-secondary {
+    background: var(--surface);
+    border-color: var(--line);
+    color: var(--fg);
+    box-shadow: var(--shadow-card);
+  }
+  .ui-btn-secondary:hover:not(:disabled) {
+    background: var(--subtle);
+    border-color: var(--line-strong);
+  }
+  .ui-btn-ghost {
+    color: var(--fg-muted);
+  }
+  .ui-btn-ghost:hover:not(:disabled) {
+    background: var(--subtle);
+    color: var(--fg);
+  }
+  .ui-btn-danger {
+    background: color-mix(in oklab, var(--danger) 9%, var(--surface));
+    border-color: color-mix(in oklab, var(--danger) 30%, transparent);
+    color: var(--danger);
+  }
+  .ui-btn-danger:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--danger) 15%, var(--surface));
+  }
+
+  .ui-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 2rem;
+    width: 2rem;
+    flex-shrink: 0;
+    border-radius: 0.5rem;
+    color: var(--fg-muted);
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease;
+  }
+  .ui-icon-btn:hover:not(:disabled) {
+    background: var(--subtle);
+    color: var(--fg);
+  }
+  .ui-icon-btn:disabled {
+    opacity: 0.4;
+  }
+
+  /* Gatilhos dos pickers da barra superior. */
+  .ui-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    height: 2rem;
+    padding: 0 0.625rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--line);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    white-space: nowrap;
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease;
+  }
+  .ui-chip-idle {
+    background: var(--surface);
+    color: var(--fg);
+  }
+  .ui-chip-idle:hover:not(:disabled) {
+    background: var(--subtle);
+    border-color: var(--line-strong);
+  }
+  .ui-chip-open {
+    background: var(--subtle);
+    border-color: var(--line-strong);
+    color: var(--fg);
+  }
+
+  .ui-popover {
+    border-radius: 0.75rem;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: var(--shadow-pop);
+  }
+
+  .ui-card {
+    border-radius: 0.75rem;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: var(--shadow-card);
+  }
+
+  .ui-field {
+    width: 100%;
+    height: 2.25rem;
+    padding: 0 0.75rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.875rem;
+    outline: none;
+    transition:
+      border-color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+  .ui-field:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent);
+  }
+
+  .ui-eyebrow {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+  }
+
+  .ui-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    height: 1.375rem;
+    padding: 0 0.5rem;
+    border-radius: 999px;
+    font-size: 0.6875rem;
+    font-weight: 600;
+  }
+
+  .ui-kbd {
+    display: inline-flex;
+    align-items: center;
+    height: 1.25rem;
+    padding: 0 0.35rem;
+    border-radius: 0.3rem;
+    border: 1px solid var(--line);
+    background: var(--subtle);
+    font-family: var(--font-jetbrains), ui-monospace, monospace;
+    font-size: 0.6875rem;
+    color: var(--fg-muted);
+  }
+
+  /* Abas com sublinhado (sub-navegação estilo Expo). */
+  .ui-tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    height: 2.75rem;
+    padding: 0 0.25rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--fg-muted);
+    white-space: nowrap;
+    transition: color 0.15s ease;
+  }
+  .ui-tab:hover:not(:disabled) {
+    color: var(--fg);
+  }
+  .ui-tab[aria-current="true"] {
+    color: var(--fg);
+  }
+  .ui-tab[aria-current="true"]::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 -1px 0;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--fg);
+  }
+
+  .ui-btn-danger-solid {
+    background: var(--danger);
+    color: #ffffff;
+    box-shadow: var(--shadow-card);
+  }
+  .ui-btn-danger-solid:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--danger) 88%, var(--fg));
+  }
+
+  /* Modais: overlay + painel com rodapé destacado (padrão Expo). */
+  .ui-overlay {
+    background: color-mix(in oklab, var(--canvas) 30%, rgb(0 0 0 / 0.55));
+    backdrop-filter: blur(2px);
+    animation: ui-fade 120ms ease-out;
+  }
+  .ui-dialog {
+    overflow: hidden;
+    border-radius: 0.875rem;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--fg);
+    box-shadow: var(--shadow-pop);
+    animation: ask-pop 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .ui-dialog-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding: 0.75rem 1.25rem;
+    border-top: 1px solid var(--line);
+    background: var(--subtle);
+  }
+
+  /* Cabeçalho de card: título à esquerda, ações à direita. */
+  .ui-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-height: 3rem;
+    padding: 0.5rem 0.75rem 0.5rem 1rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  /* Item de lista navegável (histórico, sessões). */
+  .ui-row {
+    display: block;
+    width: 100%;
+    border-radius: 0.625rem;
+    border: 1px solid transparent;
+    text-align: left;
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+  .ui-row:hover {
+    background: var(--subtle);
+  }
+  .ui-row[aria-current="true"] {
+    background: var(--surface);
+    border-color: var(--line);
+    box-shadow: var(--shadow-card);
+  }
+
+  .ui-divider-v {
+    width: 1px;
+    height: 1.25rem;
+    flex-shrink: 0;
+    background: var(--line);
+  }
+}
+
+@keyframes ui-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.page-grid {
+  background-image:
+    linear-gradient(to right, var(--grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid) 1px, transparent 1px);
+  background-size: 72px 72px;
+  background-position: center top;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes composer-rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+/* Sem setas/track do scrollbar nativo no composer escuro. */
+.ask-composer-input {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.ask-composer-input::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+/* Scrollbar fina e discreta no histórico (tons do papel/tinta). */
+.history-scroll {
+  scrollbar-gutter: stable;
+}
+
+.history-scroll::-webkit-scrollbar {
+  width: 10px;
+}
+
+.history-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.history-scroll::-webkit-scrollbar-thumb {
+  background-color: color-mix(in oklab, var(--fg) 14%, transparent);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  transition: background-color 0.2s ease;
+}
+
+.history-scroll:hover::-webkit-scrollbar-thumb {
+  background-color: color-mix(in oklab, var(--fg) 26%, transparent);
+}
+
+.history-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in oklab, var(--fg) 42%, transparent);
+}
+
+.history-scroll::-webkit-scrollbar-thumb:active {
+  background-color: var(--accent);
+}
+
+.history-scroll::-webkit-scrollbar-button {
+  display: none;
+  height: 0;
+}
+
+/* Firefox (sem pseudo-elementos webkit). */
+@supports not selector(::-webkit-scrollbar) {
+  .history-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--fg) 22%, transparent) transparent;
+  }
+}
+
+/* Scrollbar do terminal git (fundo escuro). */
+.git-terminal-scroll {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(231, 229, 224, 0.28) transparent;
+}
+
+.git-terminal-scroll::-webkit-scrollbar {
+  width: 10px;
+}
+
+.git-terminal-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.git-terminal-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(231, 229, 224, 0.22);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  transition: background-color 0.2s ease;
+}
+
+.git-terminal-scroll:hover::-webkit-scrollbar-thumb {
+  background-color: rgba(231, 229, 224, 0.36);
+}
+
+.git-terminal-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(155, 231, 196, 0.55);
+}
+
+.git-terminal-scroll::-webkit-scrollbar-thumb:active {
+  background-color: rgba(155, 231, 196, 0.75);
+}
+
+.git-terminal-scroll::-webkit-scrollbar-button {
+  display: none;
+  height: 0;
+}
+
+@keyframes orbit-a {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orbit-b {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes companion-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+@keyframes eye-pulse {
+  0%,
+  100% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes run-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes run-bar {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(280%);
+  }
+}
+
+@keyframes ask-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ui-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+@keyframes ui-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ui-skeleton {
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in oklab, var(--fg) 6%, transparent) 0%,
+    color-mix(in oklab, var(--fg) 11%, transparent) 42%,
+    color-mix(in oklab, var(--fg) 6%, transparent) 84%
+  );
+  background-size: 220% 100%;
+  animation: ui-shimmer 1.35s ease-in-out infinite;
+}
+
+.ui-spinner {
+  animation: ui-spin 0.7s linear infinite;
+  transform-origin: center;
+}
+
+.rise {
+  animation: rise 0.85s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.rise-2 {
+  animation: rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both;
+}
+.rise-3 {
+  animation: rise 0.95s cubic-bezier(0.16, 1, 0.3, 1) 0.18s both;
+}
+
+.orbit-a {
+  animation: orbit-a 28s linear infinite;
+  transform-origin: center;
+}
+.orbit-b {
+  animation: orbit-b 40s linear infinite;
+  transform-origin: center;
+}
+.orbit-c {
+  animation: orbit-a 52s linear infinite;
+  transform-origin: center;
+}
+
+.companion-bob {
+  animation: companion-bob 4.8s ease-in-out infinite;
+}
+
+/* Mascote animado (status do agente) */
+.mascot {
+  overflow: visible;
+}
+.mascot-rig {
+  transform-box: fill-box;
+  transform-origin: 50% 88%;
+}
+.mascot-face {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.mascot-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mascot-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mascot-blink 4.4s infinite;
+}
+.mascot-badge {
+  opacity: 0;
+  transform: scale(0);
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    opacity 0.28s ease,
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mascot-badge circle {
+  fill: #16a34a;
+}
+.mascot-badge text {
+  fill: #fff;
+  font: 700 32px var(--font-inter), sans-serif;
+}
+
+.mascot--idle .mascot-rig {
+  animation: mascot-breathe 3.6s ease-in-out infinite;
+}
+.mascot--idle .mascot-eyes {
+  animation: mascot-look 7.5s ease-in-out infinite;
+}
+
+.mascot--listening .mascot-rig {
+  animation: companion-bob 1.6s ease-in-out infinite;
+}
+.mascot--listening .mascot-eye {
+  animation: mascot-wide 1.6s ease-in-out infinite;
+}
+
+.mascot--working .mascot-rig {
+  animation: mascot-wobble 0.95s ease-in-out infinite;
+}
+.mascot--working .mascot-eyes {
+  animation: mascot-scan 1.5s ease-in-out infinite;
+}
+.mascot--working .mascot-visor {
+  animation: mascot-visor 1.5s ease-in-out infinite;
+}
+
+.mascot--attention .mascot-rig {
+  animation: mascot-tilt 2s ease-in-out infinite;
+}
+.mascot--attention .mascot-badge {
+  opacity: 1;
+  transform: scale(1);
+}
+.mascot--attention .mascot-badge circle {
+  fill: #f59e0b;
+  animation: run-pulse 1.2s ease-in-out infinite;
+}
+
+.mascot--error .mascot-rig {
+  animation:
+    mascot-shake 0.5s ease-in-out 3,
+    mascot-breathe 4s ease-in-out 1.5s infinite;
+}
+.mascot--error .mascot-eye {
+  animation: none;
+  transform: scaleY(0.28);
+}
+.mascot--error .mascot-badge {
+  opacity: 1;
+  transform: scale(1);
+}
+.mascot--error .mascot-badge circle {
+  fill: #dc2626;
+}
+
+.mascot--done .mascot-rig {
+  animation:
+    mascot-hop 0.6s ease-out 2,
+    mascot-breathe 3.6s ease-in-out 1.2s infinite;
+}
+.mascot--done .mascot-eye {
+  animation: none;
+  transform: scaleY(0.5) translateY(-2px);
+}
+.mascot--done .mascot-badge {
+  opacity: 1;
+  transform: scale(1);
+}
+
+@keyframes mascot-blink {
+  0%,
+  90%,
+  100% {
+    transform: scaleY(1);
+  }
+  93% {
+    transform: scaleY(0.12);
+  }
+}
+@keyframes mascot-wide {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.12);
+  }
+}
+@keyframes mascot-look {
+  0%,
+  28%,
+  100% {
+    transform: translate(0, 0);
+  }
+  38%,
+  52% {
+    transform: translate(-10px, 2px);
+  }
+  62%,
+  78% {
+    transform: translate(10px, 1px);
+  }
+}
+@keyframes mascot-scan {
+  0%,
+  100% {
+    transform: translateX(-10px);
+  }
+  50% {
+    transform: translateX(10px);
+  }
+}
+@keyframes mascot-visor {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.82;
+  }
+}
+@keyframes mascot-breathe {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1.015, 0.985);
+  }
+}
+@keyframes mascot-wobble {
+  0%,
+  100% {
+    transform: rotate(-2.5deg);
+  }
+  50% {
+    transform: rotate(2.5deg);
+  }
+}
+@keyframes mascot-tilt {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  50% {
+    transform: rotate(-6deg);
+  }
+}
+@keyframes mascot-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-8px);
+  }
+  75% {
+    transform: translateX(8px);
+  }
+}
+@keyframes mascot-hop {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  40% {
+    transform: translateY(-18px) scale(1.02, 0.98);
+  }
+}
+
+.eye-glow {
+  animation: eye-pulse 2.4s ease-in-out infinite;
+}
+
+.run-pulse {
+  animation: run-pulse 1.6s ease-in-out infinite;
+}
+
+.run-bar {
+  animation: run-bar 1.7s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* ── Painel "pensando" (execução do agente) ───────────────────── */
+@keyframes think-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes think-spin-rev {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes think-breathe {
+  0%,
+  100% {
+    transform: scale(0.92);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes think-synapse {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+
+@keyframes think-node {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes think-burst {
+  0% {
+    transform: scale(0.4);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+
+@keyframes think-shimmer {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
+}
+
+@keyframes think-word-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+}
+
+@keyframes think-log-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes think-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.2;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+.think-orb .think-ring-a,
+.think-orb .think-ring-b,
+.think-orb .think-core,
+.think-orb .think-burst {
+  transform-box: view-box;
+  transform-origin: 50px 50px;
+}
+
+.think-orb .think-ring-a {
+  animation: think-spin 16s linear infinite;
+}
+
+.think-orb .think-ring-b {
+  animation: think-spin-rev 23s linear infinite;
+}
+
+.think-orb .think-core {
+  animation: think-breathe 2.6s ease-in-out infinite;
+}
+
+.think-orb .think-synapse {
+  stroke-dasharray: 2 8;
+  animation: think-synapse 1.3s linear infinite;
+}
+
+.think-orb .think-node {
+  animation: think-node 2.2s ease-in-out infinite;
+}
+
+.think-orb .think-burst {
+  animation: think-burst 1s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+
+/* Sem sinal recente: tudo desacelera — reflete o estado real do agente. */
+.think-orb[data-mode="stale"] .think-ring-a,
+.think-orb[data-mode="critical"] .think-ring-a {
+  animation-duration: 40s;
+}
+
+.think-orb[data-mode="stale"] .think-ring-b,
+.think-orb[data-mode="critical"] .think-ring-b {
+  animation-duration: 55s;
+}
+
+.think-orb[data-mode="stale"] .think-core,
+.think-orb[data-mode="critical"] .think-core {
+  animation-duration: 5s;
+}
+
+.think-orb[data-mode="stale"] .think-synapse,
+.think-orb[data-mode="critical"] .think-synapse {
+  animation-duration: 4s;
+}
+
+.think-orb[data-mode="waiting"] .think-synapse {
+  animation-duration: 2.4s;
+}
+
+.think-shimmer {
+  background-image: linear-gradient(
+    100deg,
+    var(--fg) 0%,
+    var(--fg) 38%,
+    color-mix(in oklab, var(--fg) 70%, transparent) 46%,
+    color-mix(in oklab, var(--fg) 40%, transparent) 50%,
+    color-mix(in oklab, var(--fg) 70%, transparent) 54%,
+    var(--fg) 62%,
+    var(--fg) 100%
+  );
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: think-shimmer 2.8s linear infinite;
+}
+
+.think-shimmer.think-text-in {
+  animation:
+    think-shimmer 2.8s linear infinite,
+    think-word-in 0.55s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+
+.think-log-in {
+  animation: think-log-in 0.4s ease-out both;
+}
+
+.think-dots > span {
+  display: inline-block;
+  animation: think-dot 1.2s ease-in-out infinite;
+}
+
+.think-dots > span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.think-dots > span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .rise-2,
+  .rise-3,
+  .orbit-a,
+  .orbit-b,
+  .orbit-c,
+  .companion-bob,
+  .mascot *,
+  .eye-glow,
+  .run-pulse,
+  .run-bar,
+  .think-orb *,
+  .think-text-in,
+  .think-log-in,
+  .think-dots > span {
+    animation: none !important;
+  }
+
+  .think-shimmer {
+    animation: none;
+    background: none;
+    color: var(--fg);
+  }
+
+  .ui-skeleton {
+    animation: none;
+    background: color-mix(in oklab, var(--fg) 8%, transparent);
+  }
+
+  .ui-spinner {
+    animation: none;
+  }
+}
+
+/* Resumos do Cursor (markdown) */
+.agent-md {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  overflow-x: auto;
+}
+
+.agent-md > :first-child {
+  margin-top: 0;
+}
+
+.agent-md > :last-child {
+  margin-bottom: 0;
+}
+
+.agent-md h1,
+.agent-md h2,
+.agent-md h3,
+.agent-md h4 {
+  margin: 1rem 0 0.4rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--fg);
+}
+
+.agent-md h1 {
+  font-size: 1.15rem;
+}
+.agent-md h2 {
+  font-size: 1.05rem;
+}
+.agent-md h3,
+.agent-md h4 {
+  font-size: 0.95rem;
+}
+
+.agent-md p,
+.agent-md ul,
+.agent-md ol,
+.agent-md blockquote,
+.agent-md pre,
+.agent-md table {
+  margin: 0.65rem 0;
+}
+
+.agent-md ul,
+.agent-md ol {
+  padding-left: 1.2rem;
+}
+
+.agent-md li {
+  margin: 0.2rem 0;
+}
+
+.agent-md li + li {
+  margin-top: 0.25rem;
+}
+
+.agent-md strong {
+  font-weight: 600;
+}
+
+.agent-md a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.agent-md code {
+  font-family: var(--font-jetbrains), ui-monospace, monospace;
+  font-size: 0.8em;
+  padding: 0.1em 0.35em;
+  border-radius: 0.3rem;
+  background: var(--subtle);
+}
+
+.agent-md pre {
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--line);
+  background: var(--subtle);
+  overflow-x: auto;
+}
+
+.agent-md pre code {
+  padding: 0;
+  background: transparent;
+  font-size: 0.78rem;
+}
+
+.agent-md blockquote {
+  margin-left: 0;
+  padding-left: 0.85rem;
+  border-left: 3px solid var(--line-strong);
+  color: var(--fg-muted);
+}
+
+.agent-md table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+  display: block;
+  overflow-x: auto;
+}
+
+.agent-md thead {
+  background: var(--subtle);
+}
+
+.agent-md th,
+.agent-md td {
+  border: 1px solid var(--line);
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.agent-md th {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.agent-md hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 1rem 0;
+}
+
+.agent-md--compact {
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.agent-md--compact h1,
+.agent-md--compact h2,
+.agent-md--compact h3 {
+  font-size: 0.85rem;
+  margin-top: 0.65rem;
+}

@@ -1,0 +1,15 @@
+{
+  "name": "desktop",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Electron shell for Dev Assistant (lifecycle + native bridge)",
+  "main": "main.cjs",
+  "scripts": {
+    "prestart": "node ensure-electron.cjs",
+    "start": "electron .",
+    "dev": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^39.2.7"
+  }
+}

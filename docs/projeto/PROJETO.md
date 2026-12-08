@@ -1,7 +1,7 @@
 # Dev Assistant (assistente de mesa por voz)
 
 **Etapa atual:** 5 Implementação — Fatia 6 (Landing)
-**Última atualização:** 2026-12-07
+**Última atualização:** 2026-12-08
 
 ## Progresso
 - [x] 0 Concepção
@@ -44,6 +44,9 @@
 - 2026-12-07: Chip de branch na Ask — `GET/PUT /session/branches|branch` lista locais+remotas (`git for-each-ref` / fetch opcional) e faz `git checkout` (tracking se só remota); recusa com working tree sujo.
 - 2026-12-07: Painel Terminal git na Ask (chip `git`) — `POST /session/git` via `execFile` no repo do projeto ativo; atalhos + input livre de subcomandos git (sem confirmação de UI nesta fatia); PTY/nativo depois.
 - 2026-12-07: Chip Tools na Ask — `GET /session/tooling` lista MCPs/skills do `localPath` e também do usuário (`~/.cursor/mcp.json`, `~/.cursor/skills`, `~/.agents/skills`) com badge projeto|usuário; sem secrets/env.
+- 2026-12-08: Shell Electron (`apps/desktop`) — main sobe API (`dist`, sem `--watch`) + orchestrator (sem `--reload`) + mesa Vite; preload `deskAssistant.pickDirectory`; dados em `userData` via `DEV_ASSISTENT_DATA_DIR`.
+- 2026-12-08: Reclaim de pedidos `running` no boot da API (`OrdersService.onModuleInit`) — evita “Em execução” eterno após restart/`nest --watch`; mensagem explícita de interrupção por restart.
+- 2026-12-08: Separação landing × mesa — `apps/web` = Next só landing; `apps/desk` = Vite+React (Ask); Electron carrega Vite `:5173` (dev) ou `desk/dist` (prod). CTAs da landing apontam para o app desktop.
 
 ## Riscos e etapas puladas (com confirmação do usuário)
 - STT/mic: fallback texto (T8).

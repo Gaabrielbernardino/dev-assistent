@@ -78,21 +78,22 @@ export function CompanionStage() {
   const timeLabel = `0:${String(elapsed).padStart(2, "0")}`;
 
   return (
-    <div className="relative overflow-hidden rounded-[22px] border border-[var(--line)] bg-[var(--stage)] shadow-[0_28px_70px_-28px_rgba(17,17,17,0.35)]">
-      <div className="relative aspect-[5/5.15] w-full sm:aspect-[6/5.35]">
+    <div className="relative overflow-hidden rounded-2xl border border-line bg-surface shadow-pop">
+      {/* Palco "de estúdio": sempre claro, casa com a foto em qualquer tema. */}
+      <div className="relative aspect-[5/5.15] w-full bg-[#e4e4e2] sm:aspect-[6/5.35]">
         <Image
           src="/brand/companion-black.webp"
           alt="Companheiro físico Dev Assistant, corpo preto fosco com viseira"
           fill
           priority
           sizes="(min-width: 1024px) 560px, 100vw"
-          className="companion-bob object-contain object-center p-8 sm:p-10"
+          className="companion-bob object-cover object-center"
         />
         <OrbitalRings />
 
         <div
           aria-hidden
-          className="eye-glow pointer-events-none absolute left-1/2 top-[42%] h-3 w-16 -translate-x-1/2 rounded-full bg-[var(--accent)]/25 blur-md"
+          className="eye-glow pointer-events-none absolute left-1/2 top-[42%] h-3 w-16 -translate-x-1/2 rounded-full bg-accent/25 blur-md"
         />
 
         <ol
@@ -108,10 +109,10 @@ export function CompanionStage() {
                   type="button"
                   onClick={() => setActive(index)}
                   aria-pressed={isActive}
-                  className={`flex items-baseline gap-2 font-[family-name:var(--font-mono)] text-[11px] uppercase tracking-[0.1em] transition-colors sm:text-xs ${
+                  className={`flex items-baseline gap-2 font-mono text-[11px] uppercase tracking-[0.1em] transition-colors sm:text-xs ${
                     isActive
-                      ? "text-[var(--ink)]"
-                      : "text-[#111]/40 hover:text-[#111]/70"
+                      ? "text-[#111]"
+                      : "text-[#111]/45 hover:text-[#111]/75"
                   }`}
                 >
                   <span className="tabular-nums">
@@ -133,25 +134,25 @@ export function CompanionStage() {
         </ol>
       </div>
 
-      <div className="flex flex-col gap-3 border-t border-[var(--line)] bg-[#d0d0d0]/55 px-5 py-4 backdrop-blur-[2px] sm:px-6">
+      <div className="flex flex-col gap-3 border-t border-line bg-subtle px-5 py-4 sm:px-6">
         <p
           key={BEHAVIORS[active].id}
-          className="rise font-[family-name:var(--font-mono)] text-xs text-[#111]/70"
+          className="rise font-mono text-xs text-fg/70"
           aria-live="polite"
         >
           {BEHAVIORS[active].caption}
         </p>
         <div className="flex items-center gap-4">
-          <span className="font-[family-name:var(--font-mono)] text-[11px] tabular-nums text-[#111]/55">
+          <span className="font-mono text-[11px] tabular-nums text-fg/55">
             {timeLabel} / interactive
           </span>
-          <div className="relative h-px flex-1 bg-[#111]/15">
+          <div className="relative h-px flex-1 bg-fg/15">
             <div
-              className="absolute left-0 top-0 h-px bg-[var(--ink)] transition-[width] duration-700 ease-out"
+              className="absolute left-0 top-0 h-px bg-fg transition-[width] duration-700 ease-out"
               style={{ width: `${progress}%` }}
             />
             <div
-              className="absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--ink)] transition-[left] duration-700 ease-out"
+              className="absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg transition-[left] duration-700 ease-out"
               style={{ left: `${progress}%` }}
             />
           </div>

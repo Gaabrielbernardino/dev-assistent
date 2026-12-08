@@ -1,14 +1,82 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Tokens semânticos (inspiração: dashboard do Expo — neutros "slate",
+ * superfícies brancas, bordas finas e um azul como acento).
+ * Use as classes Tailwind geradas pelo @theme: bg-canvas, bg-surface,
+ * bg-subtle, text-fg, text-fg-muted, border-line, bg-accent, text-success…
+ */
 :root {
-  --paper: #f3f2ee;
-  --stage: #d8d8d8;
-  --ink: #111111;
-  --muted: #5a5a56;
-  --line: rgba(17, 17, 17, 0.1);
-  --grid: rgba(17, 17, 17, 0.055);
-  --accent: #1ad4c5;
-  --selection: #c9efe9;
+  --canvas: #f9f9fb;
+  --surface: #ffffff;
+  --subtle: #f0f0f3;
+  --sidebar: #fcfcfd;
+  --line: #e2e3e8;
+  --line-strong: #cdced6;
+  --fg: #1c2024;
+  --fg-muted: #60646c;
+  --on-fg: #ffffff;
+  --accent: #0d74ce;
+  --accent-soft: #e6f4fe;
+  --success: #218358;
+  --warning: #ab6400;
+  --danger: #ce2c31;
+  --shadow-color: 220 3% 15%;
+  --grid: rgba(28, 32, 36, 0.045);
+  --selection: #c2e5ff;
+
+  /* Aliases legados (estilos inline/SVG antigos). */
+  --ink: var(--fg);
+  --paper: var(--canvas);
+  --muted: var(--fg-muted);
+  --stage: var(--subtle);
+
+  color-scheme: light;
+}
+
+.dark {
+  --canvas: #0f1011;
+  --surface: #161719;
+  --subtle: #212225;
+  --sidebar: #121314;
+  --line: #2b2d31;
+  --line-strong: #3d4046;
+  --fg: #edeef0;
+  --fg-muted: #a0a4ab;
+  --on-fg: #111113;
+  --accent: #70b8ff;
+  --accent-soft: #0d2847;
+  --success: #3dd68c;
+  --warning: #ffca16;
+  --danger: #ff9592;
+  --shadow-color: 0 0% 0%;
+  --grid: rgba(237, 238, 240, 0.04);
+  --selection: #104d87;
+
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
+  --color-sidebar: var(--sidebar);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-on-fg: var(--on-fg);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --font-sans: var(--font-inter), "Segoe UI", system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+  --shadow-card: 0 1px 2px hsl(var(--shadow-color) / 0.06), 0 1px 1px hsl(var(--shadow-color) / 0.04);
+  --shadow-pop: 0 12px 32px -12px hsl(var(--shadow-color) / 0.28), 0 2px 6px -2px hsl(var(--shadow-color) / 0.12);
 }
 
 @layer base {
@@ -19,25 +87,342 @@
   body {
     margin: 0;
     min-height: 100vh;
-    color: var(--ink);
-    background: var(--paper);
-    font-family: var(--font-sans), "Segoe UI", sans-serif;
+    color: var(--fg);
+    background: var(--canvas);
+    font-family: var(--font-inter), "Segoe UI", system-ui, sans-serif;
+    font-feature-settings: "cv11", "ss01";
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   ::selection {
     background: var(--selection);
-    color: var(--ink);
+    color: var(--fg);
   }
 
   :focus-visible {
-    outline: 2px solid var(--ink);
-    outline-offset: 3px;
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  * {
+    border-color: var(--line);
   }
 
   a {
     color: inherit;
     text-decoration: none;
+  }
+}
+
+/*
+ * Primitivas de UI (linguagem do dashboard do Expo): controles de 32px,
+ * raio 8px, borda fina, sombra mínima. Utilitários Tailwind no JSX
+ * sobrescrevem estas classes quando necessário.
+ */
+@layer components {
+  .ui-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    height: 2.25rem;
+    padding: 0 0.875rem;
+    border-radius: 0.5rem;
+    border: 1px solid transparent;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease,
+      color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+  .ui-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .ui-btn-sm {
+    height: 2rem;
+    padding: 0 0.7rem;
+    font-size: 0.8125rem;
+  }
+  .ui-btn-lg {
+    height: 2.75rem;
+    padding: 0 1.25rem;
+    font-size: 0.9375rem;
+  }
+  .ui-btn-primary {
+    background: var(--fg);
+    color: var(--on-fg);
+    box-shadow: var(--shadow-card);
+  }
+  .ui-btn-primary:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--fg) 86%, var(--canvas));
+  }
+  .ui-btn-secondary {
+    background: var(--surface);
+    border-color: var(--line);
+    color: var(--fg);
+    box-shadow: var(--shadow-card);
+  }
+  .ui-btn-secondary:hover:not(:disabled) {
+    background: var(--subtle);
+    border-color: var(--line-strong);
+  }
+  .ui-btn-ghost {
+    color: var(--fg-muted);
+  }
+  .ui-btn-ghost:hover:not(:disabled) {
+    background: var(--subtle);
+    color: var(--fg);
+  }
+  .ui-btn-danger {
+    background: color-mix(in oklab, var(--danger) 9%, var(--surface));
+    border-color: color-mix(in oklab, var(--danger) 30%, transparent);
+    color: var(--danger);
+  }
+  .ui-btn-danger:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--danger) 15%, var(--surface));
+  }
+
+  .ui-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 2rem;
+    width: 2rem;
+    flex-shrink: 0;
+    border-radius: 0.5rem;
+    color: var(--fg-muted);
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease;
+  }
+  .ui-icon-btn:hover:not(:disabled) {
+    background: var(--subtle);
+    color: var(--fg);
+  }
+  .ui-icon-btn:disabled {
+    opacity: 0.4;
+  }
+
+  /* Gatilhos dos pickers da barra superior. */
+  .ui-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    height: 2rem;
+    padding: 0 0.625rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--line);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    white-space: nowrap;
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease;
+  }
+  .ui-chip-idle {
+    background: var(--surface);
+    color: var(--fg);
+  }
+  .ui-chip-idle:hover:not(:disabled) {
+    background: var(--subtle);
+    border-color: var(--line-strong);
+  }
+  .ui-chip-open {
+    background: var(--subtle);
+    border-color: var(--line-strong);
+    color: var(--fg);
+  }
+
+  .ui-popover {
+    border-radius: 0.75rem;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: var(--shadow-pop);
+  }
+
+  .ui-card {
+    border-radius: 0.75rem;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: var(--shadow-card);
+  }
+
+  .ui-field {
+    width: 100%;
+    height: 2.25rem;
+    padding: 0 0.75rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.875rem;
+    outline: none;
+    transition:
+      border-color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+  .ui-field:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent);
+  }
+
+  .ui-eyebrow {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+  }
+
+  .ui-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    height: 1.375rem;
+    padding: 0 0.5rem;
+    border-radius: 999px;
+    font-size: 0.6875rem;
+    font-weight: 600;
+  }
+
+  .ui-kbd {
+    display: inline-flex;
+    align-items: center;
+    height: 1.25rem;
+    padding: 0 0.35rem;
+    border-radius: 0.3rem;
+    border: 1px solid var(--line);
+    background: var(--subtle);
+    font-family: var(--font-jetbrains), ui-monospace, monospace;
+    font-size: 0.6875rem;
+    color: var(--fg-muted);
+  }
+
+  /* Abas com sublinhado (sub-navegação estilo Expo). */
+  .ui-tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    height: 2.75rem;
+    padding: 0 0.25rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--fg-muted);
+    white-space: nowrap;
+    transition: color 0.15s ease;
+  }
+  .ui-tab:hover:not(:disabled) {
+    color: var(--fg);
+  }
+  .ui-tab[aria-current="true"] {
+    color: var(--fg);
+  }
+  .ui-tab[aria-current="true"]::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 -1px 0;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--fg);
+  }
+
+  .ui-btn-danger-solid {
+    background: var(--danger);
+    color: #ffffff;
+    box-shadow: var(--shadow-card);
+  }
+  .ui-btn-danger-solid:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--danger) 88%, var(--fg));
+  }
+
+  /* Modais: overlay + painel com rodapé destacado (padrão Expo). */
+  .ui-overlay {
+    background: color-mix(in oklab, var(--canvas) 30%, rgb(0 0 0 / 0.55));
+    backdrop-filter: blur(2px);
+    animation: ui-fade 120ms ease-out;
+  }
+  .ui-dialog {
+    overflow: hidden;
+    border-radius: 0.875rem;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--fg);
+    box-shadow: var(--shadow-pop);
+    animation: ask-pop 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .ui-dialog-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding: 0.75rem 1.25rem;
+    border-top: 1px solid var(--line);
+    background: var(--subtle);
+  }
+
+  /* Cabeçalho de card: título à esquerda, ações à direita. */
+  .ui-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-height: 3rem;
+    padding: 0.5rem 0.75rem 0.5rem 1rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  /* Item de lista navegável (histórico, sessões). */
+  .ui-row {
+    display: block;
+    width: 100%;
+    border-radius: 0.625rem;
+    border: 1px solid transparent;
+    text-align: left;
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+  .ui-row:hover {
+    background: var(--subtle);
+  }
+  .ui-row[aria-current="true"] {
+    background: var(--surface);
+    border-color: var(--line);
+    box-shadow: var(--shadow-card);
+  }
+
+  .ui-divider-v {
+    width: 1px;
+    height: 1.25rem;
+    flex-shrink: 0;
+    background: var(--line);
+  }
+}
+
+@keyframes ui-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
 
@@ -99,7 +484,7 @@
 }
 
 .history-scroll::-webkit-scrollbar-thumb {
-  background-color: rgba(17, 17, 17, 0.14);
+  background-color: color-mix(in oklab, var(--fg) 14%, transparent);
   border: 3px solid transparent;
   border-radius: 999px;
   background-clip: padding-box;
@@ -107,11 +492,11 @@
 }
 
 .history-scroll:hover::-webkit-scrollbar-thumb {
-  background-color: rgba(17, 17, 17, 0.26);
+  background-color: color-mix(in oklab, var(--fg) 26%, transparent);
 }
 
 .history-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(17, 17, 17, 0.42);
+  background-color: color-mix(in oklab, var(--fg) 42%, transparent);
 }
 
 .history-scroll::-webkit-scrollbar-thumb:active {
@@ -127,7 +512,7 @@
 @supports not selector(::-webkit-scrollbar) {
   .history-scroll {
     scrollbar-width: thin;
-    scrollbar-color: rgba(17, 17, 17, 0.22) transparent;
+    scrollbar-color: color-mix(in oklab, var(--fg) 22%, transparent) transparent;
   }
 }
 
@@ -253,9 +638,9 @@
 .ui-skeleton {
   background-image: linear-gradient(
     90deg,
-    rgba(17, 17, 17, 0.055) 0%,
-    rgba(17, 17, 17, 0.11) 42%,
-    rgba(17, 17, 17, 0.055) 84%
+    color-mix(in oklab, var(--fg) 6%, transparent) 0%,
+    color-mix(in oklab, var(--fg) 11%, transparent) 42%,
+    color-mix(in oklab, var(--fg) 6%, transparent) 84%
   );
   background-size: 220% 100%;
   animation: ui-shimmer 1.35s ease-in-out infinite;
@@ -329,7 +714,7 @@
 }
 .mascot-badge text {
   fill: #fff;
-  font: 700 32px var(--font-sans), sans-serif;
+  font: 700 32px var(--font-inter), sans-serif;
 }
 
 .mascot--idle .mascot-rig {
@@ -671,13 +1056,13 @@
 .think-shimmer {
   background-image: linear-gradient(
     100deg,
-    var(--ink) 0%,
-    var(--ink) 38%,
-    #3a3a37 46%,
-    #8a8a84 50%,
-    #3a3a37 54%,
-    var(--ink) 62%,
-    var(--ink) 100%
+    var(--fg) 0%,
+    var(--fg) 38%,
+    color-mix(in oklab, var(--fg) 70%, transparent) 46%,
+    color-mix(in oklab, var(--fg) 40%, transparent) 50%,
+    color-mix(in oklab, var(--fg) 70%, transparent) 54%,
+    var(--fg) 62%,
+    var(--fg) 100%
   );
   background-size: 260% 100%;
   -webkit-background-clip: text;
@@ -731,12 +1116,12 @@
   .think-shimmer {
     animation: none;
     background: none;
-    color: var(--ink);
+    color: var(--fg);
   }
 
   .ui-skeleton {
     animation: none;
-    background: rgba(17, 17, 17, 0.08);
+    background: color-mix(in oklab, var(--fg) 8%, transparent);
   }
 
   .ui-spinner {
@@ -767,7 +1152,7 @@
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.25;
-  color: var(--ink);
+  color: var(--fg);
 }
 
 .agent-md h1 {
@@ -813,18 +1198,18 @@
 }
 
 .agent-md code {
-  font-family: var(--font-mono), ui-monospace, monospace;
+  font-family: var(--font-jetbrains), ui-monospace, monospace;
   font-size: 0.8em;
   padding: 0.1em 0.35em;
   border-radius: 0.3rem;
-  background: rgba(17, 17, 17, 0.06);
+  background: var(--subtle);
 }
 
 .agent-md pre {
   padding: 0.75rem 0.9rem;
   border-radius: 0.75rem;
   border: 1px solid var(--line);
-  background: rgba(17, 17, 17, 0.04);
+  background: var(--subtle);
   overflow-x: auto;
 }
 
@@ -837,8 +1222,8 @@
 .agent-md blockquote {
   margin-left: 0;
   padding-left: 0.85rem;
-  border-left: 3px solid rgba(17, 17, 17, 0.18);
-  color: var(--muted);
+  border-left: 3px solid var(--line-strong);
+  color: var(--fg-muted);
 }
 
 .agent-md table {
@@ -850,7 +1235,7 @@
 }
 
 .agent-md thead {
-  background: rgba(17, 17, 17, 0.04);
+  background: var(--subtle);
 }
 
 .agent-md th,

@@ -3,12 +3,21 @@
   "private": true,
   "workspaces": [
     "apps/web",
-    "apps/api"
+    "apps/api",
+    "apps/desktop",
+    "apps/desk"
   ],
   "scripts": {
     "dev:web": "npm run dev -w apps/web",
+    "dev:desk": "npm run dev -w apps/desk",
     "dev:api": "npm run start:dev -w apps/api",
     "dev:orchestrator": "cd apps/orchestrator && .venv\\Scripts\\python.exe -m uvicorn app.main:app --reload --port 8000",
-    "dev": "echo Run dev:web, dev:api and dev:orchestrator in separate terminals"
+    "dev:desktop": "npm run build -w apps/api && npm run start -w apps/desktop",
+    "desktop": "npm run start -w apps/desktop",
+    "dev": "echo Landing: dev:web · Mesa: dev:desktop (API+Vite+Electron) · ou dev:desk + dev:api"
+  },
+  "allowScripts": {
+    "electron@39.8.10": true,
+    "esbuild@0.28.2": true
   }
 }

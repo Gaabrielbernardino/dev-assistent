@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "project": {
+    "name": "web",
+    "productType": "developer-tool dashboard (voice desk for coding agents)",
+    "stack": [
+      "nextjs",
+      "react",
+      "tailwind-v4"
+    ]
+  },
+  "sources": {
+    "tokens": [
+      "src/app/globals.css"
+    ],
+    "components": [],
+    "assets": [
+      "public/brand",
+      "src/assets"
+    ],
+    "instructions": []
+  },
+  "design": {
+    "colorMode": "light+dark (class .dark, persisted in localStorage)",
+    "colors": {
+      "--muted": {
+        "value": "#5a5a56",
+        "source": "src/app/globals.css"
+      },
+      "--accent": {
+        "value": "#1ad4c5",
+        "source": "src/app/globals.css"
+      }
+    },
+    "typography": {
+      "sans": "Inter",
+      "mono": "JetBrains Mono"
+    },
+    "spacing": {},
+    "radius": {
+      "control": "0.5rem",
+      "card": "0.75rem",
+      "dialog": "0.875rem"
+    },
+    "shadows": {},
+    "motion": {},
+    "density": "compact"
+  },
+  "components": {
+    "installed": [],
+    "preferredPrimitives": [
+      "ui-btn (primary|secondary|ghost|danger|danger-solid, sm|lg)",
+      "ui-icon-btn",
+      "ui-chip",
+      "ui-popover",
+      "ui-card + ui-card-header",
+      "ui-field",
+      "ui-badge",
+      "ui-kbd",
+      "ui-row",
+      "ui-tab",
+      "ui-overlay + ui-dialog + ui-dialog-footer",
+      "ui-eyebrow"
+    ],
+    "patterns": []
+  },
+  "constraints": {
+    "must": [
+      "Use semantic tokens (bg-canvas/surface/subtle/sidebar, text-fg/fg-muted, border-line, accent/success/warning/danger) — never raw hex in components",
+      "Every surface must work in light and dark",
+      "Controls 32–36px tall, 8px radius, 1px borders, minimal shadows",
+      "Copy in pt-BR"
+    ],
+    "avoid": [
+      "rounded-full pill buttons for actions (reserve pills for status badges)",
+      "decorative gradients and glass effects",
+      "hardcoded light-only colors (e.g. #fff, rgba(17,17,17,…))"
+    ]
+  },
+  "decisions": [
+    {
+      "date": "2026-12-08",
+      "decision": "Expo-dashboard-inspired redesign: top bar with breadcrumb (project / branch), agent toolbar row, sidebar with sessions + orders list, focused order page with sticky header and cards; centered Expo-style landing hero.",
+      "source": "user request"
+    }
+  ],
+  "evidence": [
+    {
+      "fact": "design.colorMode:light",
+      "source": "src/app/globals.css"
+    },
+    {
+      "fact": "design.tokens",
+      "source": "src/app/globals.css"
+    },
+    {
+      "fact": "project.stack:nextjs",
+      "source": "package.json"
+    },
+    {
+      "fact": "project.stack:react",
+      "source": "package.json"
+    },
+    {
+      "fact": "project.stack:tailwind-v4",
+      "source": "package.json"
+    }
+  ],
+  "generatedAt": "2026-12-08T19:53:01.652Z"
+}

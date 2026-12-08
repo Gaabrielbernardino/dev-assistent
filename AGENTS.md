@@ -6,10 +6,13 @@ Memória do projeto: `docs/projeto/PROJETO.md`. Regras completas: `docs/projeto/
 
 ## Stack
 
-- **Web:** Next.js + TypeScript — landing + config + pedido/confirmação
+- **Desktop (host):** Electron (`apps/desktop`) — sobe API + orchestrator + mesa Vite; bridge `deskAssistant.pickDirectory`
+- **Mesa:** Vite + React (`apps/desk`) — Ask/pedido/confirmação (bundle estático; sem Next)
+- **Web:** Next.js (`apps/web`) — **só landing**
 - **API:** NestJS + TypeScript — projetos, pedidos, confirmações
 - **Orquestração:** Python — intenção, confiança, gates
 - Docs de produto em português; código/APIs em inglês
+- App: `npm run desktop` / `npm run dev:desktop`
 
 ## Confirmação (inegociável)
 

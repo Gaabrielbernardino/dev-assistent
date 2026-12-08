@@ -1,0 +1,2178 @@
+import { AnimatedMascot, type MascotMood } from "./animated-mascot";
+import { headerStatus } from "./agent-activity";
+import {
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from "@/lib/navigation";
+import {
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  activateWorkSession,
+  cancelOrder,
+  clearSession,
+  confirmOrder,
+  createOrder,
+  createWorkSession,
+  deleteWorkSession,
+  getOrder,
+  getSession,
+  listAgentBackends,
+  listAgentModels,
+  listOrders,
+  listProjects,
+  listWorkSessions,
+  rejectOrder,
+  retryOrder,
+  setSessionBranch,
+  setSessionModel,
+  setSessionProvider,
+  startAgentBackendLogin,
+  getAgentBackendLogin,
+  submitAgentBackendLoginCode,
+  cancelAgentBackendLogin,
+  undoOrder,
+  type AgentBackendId,
+  type AgentBackendStatus,
+  type CursorModelInfo,
+  type DeskSession,
+  type ModelSelection,
+  type Order,
+  type Project,
+  type WorkSession,
+} from "@/lib/api";
+import {
+  AgentMarkdown,
+  markdownPlainText,
+} from "@/components/AgentMarkdown";
+import { AuthCodeDialog } from "@/components/AuthCodeDialog";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
+import {
+  bucketFor,
+  groupOrdersByDay,
+  intentLabel,
+  shortTime,
+} from "./ask-labels";
+import {
+  askContextHref,
+  askContextQueryMatches,
+  orderContextFromAsk,
+  readAskContextQuery,
+} from "./ask-context-url";
+import { modelBrandIconSrc, providerIconSrc } from "./agent-icons";
+import { BranchPicker } from "./branch-picker";
+import { formatModelSelectionLabel, ModelPicker } from "./model-picker";
+import { ProjectPicker } from "./project-picker";
+import { ProviderPicker } from "./provider-picker";
+import { AccountUsageMenu } from "./account-usage-panel";
+import { AgentUsagePanel } from "./agent-usage-ui";
+import { GitTerminalPanel } from "./git-terminal-panel";
+import { ProjectToolingPanel } from "./project-tooling-panel";
+import {
+  AgentRunningPanel,
+  OrderOutcomeHint,
+  StatusPill,
+} from "./order-status-ui";
+import {
+  FloatingComposer,
+  type PendingAttachment,
+} from "./floating-composer";
+import {
+  AskDeskSkeleton,
+  LoadingLabel,
+  SkeletonListRows,
+  SkeletonPill,
+} from "./loading-ui";
+
+function sourceLabel(source: Order["source"] | undefined): string {
+  if (source === "voice") return "voz";
+  if (source === "device") return "dispositivo";
+  return "texto";
+}
+
+function AskPageContent() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const contextQueryKey = searchParams.toString();
+  const skipUrlSyncRef = useRef(false);
+  const loginCancelledByUserRef = useRef(false);
+  const speech = useSpeechRecognition("pt-BR");
+  const [order, setOrder] = useState<Order | null>(null);
+  const [history, setHistory] = useState<Order[]>([]);
+  const [session, setSession] = useState<DeskSession | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [deskBooting, setDeskBooting] = useState(true);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [workSessions, setWorkSessions] = useState<WorkSession[]>([]);
+  const [confirmProjectSlug, setConfirmProjectSlug] = useState("");
+  const [namingSession, setNamingSession] = useState(false);
+  const [sessionToRemove, setSessionToRemove] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
+  const [loginAuthPrompt, setLoginAuthPrompt] = useState<{
+    id: AgentBackendId;
+    label: string;
+  } | null>(null);
+  const [authCode, setAuthCode] = useState("");
+  const [authCodeBusy, setAuthCodeBusy] = useState(false);
+  const [authCodeError, setAuthCodeError] = useState<string | null>(null);
+  const [newSessionTitle, setNewSessionTitle] = useState("");
+  const [agentModels, setAgentModels] = useState<CursorModelInfo[]>([]);
+  const [modelSelection, setModelSelection] = useState<ModelSelection | null>(
+    null,
+  );
+  const [agentBackends, setAgentBackends] = useState<AgentBackendStatus[]>([]);
+  const [agentProvider, setAgentProvider] = useState<AgentBackendId | null>(
+    null,
+  );
+  const [defaultAgentProvider, setDefaultAgentProvider] =
+    useState<AgentBackendId>("cursor");
+  const [summaryCopied, setSummaryCopied] = useState(false);
+  const queueScrollRef = useRef<HTMLDivElement | null>(null);
+  const newSessionInputRef = useRef<HTMLInputElement | null>(null);
+  const summaryCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+
+  async function refreshHistory() {
+    const scope = orderContextFromAsk(searchParams, session);
+    setHistoryLoading(true);
+    try {
+      const items = await listOrders(
+        Object.keys(scope).length > 0 ? scope : undefined,
+      );
+      setHistory(items.slice(0, 80));
+    } catch {
+      // histórico é auxiliar
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  async function refreshSession() {
+    try {
+      setSession(await getSession());
+    } catch {
+      // sessão é auxiliar
+    }
+  }
+
+  async function refreshWorkSessions(projectSlug: string | null | undefined) {
+    if (!projectSlug) {
+      setWorkSessions([]);
+      return;
+    }
+    try {
+      setWorkSessions(await listWorkSessions(projectSlug));
+    } catch {
+      setWorkSessions([]);
+    }
+  }
+
+  async function refreshAgentBackends() {
+    try {
+      const payload = await listAgentBackends();
+      setAgentBackends(payload.backends);
+      setDefaultAgentProvider(payload.default);
+    } catch {
+      setAgentBackends([]);
+    }
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      await Promise.all([
+        refreshSession(),
+        listProjects()
+          .then(setProjects)
+          .catch(() => setProjects([])),
+        refreshAgentBackends(),
+      ]);
+      if (!cancelled) setDeskBooting(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (session?.modelSelection) {
+      setModelSelection(session.modelSelection);
+    }
+  }, [session?.modelSelection]);
+
+  useEffect(() => {
+    if (session?.agentProvider) {
+      setAgentProvider(session.agentProvider);
+      return;
+    }
+    if (session && session.agentProvider === null) {
+      setAgentProvider(defaultAgentProvider);
+    }
+  }, [session?.agentProvider, session, defaultAgentProvider]);
+
+  useEffect(() => {
+    void refreshHistory();
+  }, [
+    contextQueryKey,
+    session?.activeProjectSlug,
+    session?.activeWorkSessionId,
+  ]);
+
+  useEffect(() => {
+    const { projeto, sessao } = readAskContextQuery(searchParams);
+    if (!projeto && !sessao) return;
+
+    let cancelled = false;
+    (async () => {
+      skipUrlSyncRef.current = true;
+      try {
+        const desk = await getSession();
+        if (sessao) {
+          if (
+            desk.activeWorkSessionId === sessao &&
+            desk.active &&
+            (!projeto || desk.activeProjectSlug === projeto)
+          ) {
+            if (!cancelled) setSession(desk);
+            return;
+          }
+          const ws = await activateWorkSession(sessao);
+          if (projeto && ws.projectSlug !== projeto && !cancelled) {
+            setError("A sessão da URL não pertence a esse projeto.");
+          }
+        } else if (projeto) {
+          if (
+            desk.active &&
+            desk.activeProjectSlug === projeto &&
+            desk.activeWorkSessionId
+          ) {
+            if (!cancelled) setSession(desk);
+            return;
+          }
+          const list = await listWorkSessions(projeto);
+          if (list.length > 0) {
+            await activateWorkSession(list[list.length - 1]!.id);
+          } else {
+            await createWorkSession({ projectSlug: projeto });
+          }
+        }
+        if (!cancelled) {
+          const next = await getSession();
+          setSession(next);
+          void refreshWorkSessions(next.activeProjectSlug ?? projeto);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error ? err.message : "Contexto da URL inválido",
+          );
+        }
+      } finally {
+        skipUrlSyncRef.current = false;
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [contextQueryKey, searchParams]);
+
+  useEffect(() => {
+    if (skipUrlSyncRef.current) return;
+
+    const { projeto: qProjeto, sessao: qSessao } =
+      readAskContextQuery(searchParams);
+    const hasQuery = Boolean(qProjeto || qSessao);
+
+    if (
+      !session?.active ||
+      !session.activeProjectSlug ||
+      !session.activeWorkSessionId
+    ) {
+      if (hasQuery) {
+        router.replace(pathname, { scroll: false });
+      }
+      return;
+    }
+
+    if (
+      askContextQueryMatches(
+        searchParams,
+        session.activeProjectSlug,
+        session.activeWorkSessionId,
+      )
+    ) {
+      return;
+    }
+
+    router.replace(
+      askContextHref(
+        pathname,
+        session.activeProjectSlug,
+        session.activeWorkSessionId,
+      ),
+      { scroll: false },
+    );
+  }, [
+    session?.active,
+    session?.activeProjectSlug,
+    session?.activeWorkSessionId,
+    pathname,
+    router,
+    searchParams,
+    contextQueryKey,
+  ]);
+
+  useEffect(() => {
+    if (!order || order.status !== "needs_confirmation") {
+      setConfirmProjectSlug("");
+      return;
+    }
+    setConfirmProjectSlug(
+      order.projectSlug ??
+        session?.activeProjectSlug ??
+        projects[0]?.slug ??
+        "",
+    );
+  }, [order, session?.activeProjectSlug, projects]);
+
+  useEffect(() => {
+    if (!order || order.status !== "running") return;
+    const timer = window.setInterval(() => {
+      void getOrder(order.id)
+        .then((next) => {
+          setOrder(next);
+          if (
+            next.status === "done" ||
+            next.status === "failed" ||
+            next.status === "cancelled"
+          ) {
+            void refreshHistory();
+          }
+        })
+        .catch(() => undefined);
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [order]);
+
+  useEffect(() => {
+    const root = queueScrollRef.current;
+    if (!root) return;
+    root.scrollTop = 0;
+  }, [history.length]);
+
+  const sessionsProjectSlug = session?.activeProjectSlug ?? null;
+
+  useEffect(() => {
+    void refreshWorkSessions(sessionsProjectSlug);
+  }, [sessionsProjectSlug]);
+
+  async function submitUtterance(
+    utterance: string,
+    source: "voice" | "text",
+    pendingAttachments: PendingAttachment[] = [],
+  ) {
+    const text = utterance.trim();
+    if (!text && pendingAttachments.length === 0) {
+      setError("Diga, escreva ou anexe um arquivo.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const scope = orderContextFromAsk(searchParams, session);
+      const created = await createOrder({
+        utterance: text || "Analise os arquivos anexados a este pedido.",
+        source,
+        projectSlug: scope.projectSlug ?? null,
+        workSessionId: scope.workSessionId ?? null,
+        attachments: pendingAttachments.map((item) => ({
+          name: item.name,
+          mimeType: item.mimeType,
+          contentBase64: item.contentBase64,
+        })),
+      });
+      setOrder(created);
+      if (created.projectSlug) {
+        void refreshWorkSessions(created.projectSlug);
+      }
+      void refreshHistory();
+      void refreshSession();
+      speech.setTranscript("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao enviar pedido");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onModelChange(next: ModelSelection) {
+    setModelSelection(next);
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await setSessionModel(next);
+      setSession(updated);
+      setModelSelection(updated.modelSelection ?? next);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao salvar modelo",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onProviderChange(next: AgentBackendId) {
+    setAgentProvider(next);
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await setSessionProvider(next);
+      setSession(updated);
+      setAgentProvider(updated.agentProvider ?? next);
+      // Restaura o modelo salvo deste agente (ou limpa até o catálogo escolher)
+      setModelSelection(updated.modelSelection ?? null);
+      void refreshAgentBackends();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao salvar executor",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onAgentLogin(
+    backend: AgentBackendStatus,
+    opts?: { popup?: Window | null },
+  ) {
+    const action = backend.loginAction;
+    if (!action || action.kind !== "cli-login") return;
+    const popup = opts?.popup ?? null;
+
+    let openedInUi = false;
+    const openCapturedUrl = (url: string | null) => {
+      if (!url || openedInUi) return;
+      openedInUi = true;
+      try {
+        if (popup && !popup.closed) {
+          popup.location.href = url;
+          return;
+        }
+      } catch {
+        // ignore
+      }
+      window.open(url, "_blank", "noopener,noreferrer");
+    };
+
+    await onProviderChange(backend.id);
+    loginCancelledByUserRef.current = false;
+    setLoginAuthPrompt(null);
+    setAuthCode("");
+    setAuthCodeError(null);
+    const started = await startAgentBackendLogin(backend.id);
+    if (started.login.phase === "failed") {
+      try {
+        popup?.close();
+      } catch {
+        // ignore
+      }
+      throw new Error(started.login.detail || "Falha ao iniciar login");
+    }
+    openCapturedUrl(started.login.openedUrl);
+    if (
+      started.login.needsAuthCode ||
+      started.login.phase === "awaiting_code" ||
+      backend.id === "claude-code"
+    ) {
+      setLoginAuthPrompt({ id: backend.id, label: started.login.label });
+    }
+
+    // Antigravity: login é numa janela do `agy` (sem URL pra mesa).
+    if (backend.id === "antigravity") {
+      const deadline = Date.now() + 15 * 60_000;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 2500));
+        const fresh = await listAgentBackends();
+        setAgentBackends(fresh.backends);
+        if (fresh.backends.find((item) => item.id === backend.id)?.ready) {
+          try {
+            popup?.close();
+          } catch {
+            // ignore
+          }
+          setLoginAuthPrompt(null);
+          return;
+        }
+      }
+      throw new Error(
+        "Login Antigravity ainda não confirmado — conclua no agy e clique Atualizar.",
+      );
+    }
+
+    // Claude / Codex: acompanha OAuth até o CLI terminar.
+    const deadline = Date.now() + 15 * 60_000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const { login } = await getAgentBackendLogin(backend.id);
+      openCapturedUrl(login.openedUrl);
+      if (
+        login.needsAuthCode ||
+        login.phase === "awaiting_code"
+      ) {
+        setLoginAuthPrompt({ id: backend.id, label: login.label });
+      }
+      if (login.phase === "succeeded") {
+        setLoginAuthPrompt(null);
+        setAuthCode("");
+        await refreshAgentBackends();
+        try {
+          popup?.close();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      if (login.phase === "failed" || login.phase === "cancelled") {
+        setLoginAuthPrompt(null);
+        if (
+          login.phase === "cancelled" &&
+          loginCancelledByUserRef.current
+        ) {
+          return;
+        }
+        throw new Error(login.detail || "Login não concluído");
+      }
+      const fresh = await listAgentBackends();
+      setAgentBackends(fresh.backends);
+      if (fresh.backends.find((item) => item.id === backend.id)?.ready) {
+        setLoginAuthPrompt(null);
+        setAuthCode("");
+        try {
+          popup?.close();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+    }
+    setLoginAuthPrompt(null);
+    throw new Error("Login expirou — tente de novo.");
+  }
+
+  async function onSubmitLoginAuthCode() {
+    if (!loginAuthPrompt) return;
+    const code = authCode.trim();
+    if (!code) {
+      setAuthCodeError("Cole o código da página de autenticação.");
+      return;
+    }
+    setAuthCodeBusy(true);
+    setAuthCodeError(null);
+    try {
+      await submitAgentBackendLoginCode(loginAuthPrompt.id, code);
+      setAuthCode("");
+      // Mantém o diálogo aberto até o poll confirmar sucesso;
+      // só esconde o erro/busy.
+    } catch (err) {
+      setAuthCodeError(
+        err instanceof Error ? err.message : "Falha ao enviar código",
+      );
+    } finally {
+      setAuthCodeBusy(false);
+    }
+  }
+
+  async function onCancelLoginAuthCode() {
+    if (!loginAuthPrompt) return;
+    const id = loginAuthPrompt.id;
+    loginCancelledByUserRef.current = true;
+    setLoginAuthPrompt(null);
+    setAuthCode("");
+    setAuthCodeError(null);
+    try {
+      await cancelAgentBackendLogin(id);
+    } catch {
+      // ignore
+    }
+    await refreshAgentBackends();
+  }
+
+  const effectiveProvider =
+    agentProvider ?? session?.agentProvider ?? defaultAgentProvider;
+
+  useEffect(() => {
+    let cancelled = false;
+    void listAgentModels(effectiveProvider)
+      .then((payload) => {
+        if (cancelled) return;
+        setAgentModels(payload.models);
+        if (payload.models.length === 0) return;
+
+        const savedForProvider =
+          (effectiveProvider &&
+            session?.modelSelectionByProvider?.[effectiveProvider]) ||
+          null;
+        const current =
+          modelSelection &&
+          payload.models.some((model) => model.id === modelSelection.id)
+            ? modelSelection
+            : null;
+        const restored =
+          savedForProvider &&
+          payload.models.some((model) => model.id === savedForProvider.id)
+            ? savedForProvider
+            : null;
+
+        if (current) return;
+        if (restored) {
+          void onModelChange(restored);
+          return;
+        }
+
+        // Primeira vez neste agente: só então cai no primeiro do catálogo
+        const first = payload.models[0];
+        if (!first) return;
+        const next: ModelSelection = first.parameters?.[0]?.values[0]
+          ? {
+              id: first.id,
+              params: [
+                {
+                  id: first.parameters[0].id,
+                  value: first.parameters[0].values[0].value,
+                },
+              ],
+            }
+          : { id: first.id };
+        void onModelChange(next);
+      })
+      .catch(() => {
+        if (!cancelled) setAgentModels([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // modelSelection de propósito fora: só recarrega ao trocar de agente
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveProvider]);
+
+  const showModelPicker = agentModels.length > 0;
+  const modelFocusLabel = formatModelSelectionLabel(
+    modelSelection,
+    agentModels,
+  );
+
+  function startNamingSession() {
+    if (!sessionsProjectSlug) {
+      setError("Ative ou filtre um projeto para criar uma sessão.");
+      return;
+    }
+    setError(null);
+    setNewSessionTitle(`Sessão ${workSessions.length + 1}`);
+    setNamingSession(true);
+    requestAnimationFrame(() => {
+      const input = newSessionInputRef.current;
+      if (!input) return;
+      input.focus();
+      input.select();
+    });
+  }
+
+  function cancelNamingSession() {
+    setNamingSession(false);
+    setNewSessionTitle("");
+  }
+
+  async function confirmNewWorkSession() {
+    const slug = sessionsProjectSlug;
+    if (!slug) {
+      setError("Ative ou filtre um projeto para criar uma sessão.");
+      cancelNamingSession();
+      return;
+    }
+    const title = newSessionTitle.trim() || `Sessão ${workSessions.length + 1}`;
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await createWorkSession({ projectSlug: slug, title });
+      cancelNamingSession();
+      await activateWorkSession(created.id);
+      await refreshSession();
+      await refreshWorkSessions(slug);
+      didInitialAutoFocusRef.current = true;
+      setOrder(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao criar sessão");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onSelectWorkSession(id: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await activateWorkSession(id);
+      await refreshSession();
+      didInitialAutoFocusRef.current = true;
+      setOrder(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao trocar sessão");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onSelectProject(slug: string) {
+    if (!slug.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const listed = await listWorkSessions(slug);
+      if (listed.length > 0) {
+        await activateWorkSession(listed[listed.length - 1].id);
+      } else {
+        await createWorkSession({ projectSlug: slug });
+      }
+      await refreshSession();
+      await refreshWorkSessions(slug);
+      didInitialAutoFocusRef.current = true;
+      setOrder(null);
+      void refreshHistory();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao ativar projeto",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onOpenProjectInNewTab(slug: string) {
+    if (!slug.trim()) return;
+    const previousSessionId = session?.activeWorkSessionId ?? null;
+    const previousProjectSlug = session?.activeProjectSlug ?? null;
+    setBusy(true);
+    setError(null);
+    try {
+      // Outro projeto = nova aba; esta aba (e o pedido em curso) permanece.
+      const listed = await listWorkSessions(slug);
+      let targetId: string;
+      let deskChanged = false;
+      if (listed.length > 0) {
+        targetId = listed[listed.length - 1]!.id;
+      } else {
+        const created = await createWorkSession({ projectSlug: slug });
+        targetId = created.id;
+        deskChanged = true;
+      }
+      const href = askContextHref(pathname, slug, targetId);
+      window.open(href, "_blank", "noopener,noreferrer");
+      if (
+        deskChanged &&
+        previousSessionId &&
+        previousSessionId !== targetId
+      ) {
+        await activateWorkSession(previousSessionId);
+        await refreshSession();
+        await refreshWorkSessions(previousProjectSlug);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Falha ao abrir projeto em nova aba",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onProjectCreated(project: Project) {
+    setProjects((prev) => {
+      if (prev.some((item) => item.id === project.id)) return prev;
+      return [...prev, project].sort((a, b) =>
+        a.name.localeCompare(b.name, "pt-BR"),
+      );
+    });
+  }
+
+  async function onProjectDeleted(project: Project) {
+    setProjects((prev) => prev.filter((item) => item.id !== project.id));
+    if (session?.activeProjectSlug === project.slug) {
+      try {
+        const next = await clearSession();
+        setSession(next);
+        setWorkSessions([]);
+        didInitialAutoFocusRef.current = true;
+        setOrder(null);
+        router.replace(pathname, { scroll: false });
+      } catch {
+        await refreshSession();
+      }
+    }
+  }
+
+  async function onBranchChange(branch: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await setSessionBranch(branch);
+      setSession(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao trocar branch");
+      throw err;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function onRemoveWorkSession(id: string, title: string) {
+    setSessionToRemove({ id, title });
+  }
+
+  async function confirmRemoveWorkSession() {
+    if (!sessionToRemove) return;
+    const target = sessionToRemove;
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteWorkSession(target.id);
+      setSessionToRemove(null);
+      await refreshSession();
+      await refreshWorkSessions(sessionsProjectSlug);
+      didInitialAutoFocusRef.current = true;
+      setOrder(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao remover sessão");
+      setSessionToRemove(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onComposerSubmit(payload: {
+    text: string;
+    attachments: PendingAttachment[];
+  }) {
+    const source = speech.status === "listening" ? "voice" : "text";
+    if (speech.status === "listening") speech.stop();
+    await submitUtterance(payload.text, source, payload.attachments);
+  }
+
+  async function onConfirm() {
+    if (!order) return;
+    const projectSlug =
+      confirmProjectSlug.trim() ||
+      order.projectSlug ||
+      session?.activeProjectSlug ||
+      null;
+    if (!projectSlug) {
+      setError("Escolha um projeto antes de confirmar.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      setOrder(await confirmOrder(order.id, { projectSlug }));
+      void refreshHistory();
+      void refreshSession();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao confirmar");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onReject() {
+    if (!order) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setOrder(await rejectOrder(order.id));
+      void refreshHistory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao rejeitar");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onStop() {
+    if (!order || order.status !== "running") return;
+    setBusy(true);
+    setError(null);
+    try {
+      setOrder(await cancelOrder(order.id));
+      void refreshHistory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao parar");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onRetry() {
+    if (!order) return;
+    const retryable =
+      order.status === "failed" ||
+      order.status === "error" ||
+      order.status === "cancelled" ||
+      order.status === "rejected";
+    if (!retryable) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await retryOrder(order.id);
+      setOrder(created);
+      if (created.projectSlug) {
+        void refreshWorkSessions(created.projectSlug);
+      }
+      void refreshHistory();
+      void refreshSession();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao tentar de novo",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const latestDoneOrderIdForSession = useMemo(() => {
+    if (!order) return null;
+    return (
+      history.find((item) => {
+        if (item.status !== "done") return false;
+        if (order.workSessionId) {
+          return item.workSessionId === order.workSessionId;
+        }
+        return (
+          item.projectSlug === order.projectSlug && !item.workSessionId
+        );
+      })?.id ?? null
+    );
+  }, [history, order]);
+
+  async function onUndo() {
+    if (!order?.undoBaseline) return;
+    if (
+      !window.confirm(
+        "Desfazer só as alterações deste pedido nesta sessão? O working tree volta ao estado de antes desta execução.",
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      setOrder(await undoOrder(order.id));
+      void refreshHistory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao desfazer");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyAgentSummary() {
+    const text = order?.agentSummary?.trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setSummaryCopied(true);
+      if (summaryCopyTimerRef.current) {
+        clearTimeout(summaryCopyTimerRef.current);
+      }
+      summaryCopyTimerRef.current = setTimeout(() => {
+        setSummaryCopied(false);
+        summaryCopyTimerRef.current = null;
+      }, 1800);
+    } catch {
+      setError("Não foi possível copiar a resposta");
+    }
+  }
+
+  useEffect(() => {
+    setSummaryCopied(false);
+    if (summaryCopyTimerRef.current) {
+      clearTimeout(summaryCopyTimerRef.current);
+      summaryCopyTimerRef.current = null;
+    }
+  }, [order?.id, order?.agentSummary]);
+
+  useEffect(() => {
+    return () => {
+      if (summaryCopyTimerRef.current) {
+        clearTimeout(summaryCopyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const canUndo =
+    Boolean(order?.undoBaseline) &&
+    order?.status === "done" &&
+    order.id === latestDoneOrderIdForSession;
+
+  const canRetry =
+    Boolean(order) &&
+    (order!.status === "failed" ||
+      order!.status === "error" ||
+      order!.status === "cancelled" ||
+      order!.status === "rejected");
+
+  const listening = speech.status === "listening";
+  const showFallbackHint =
+    speech.status === "unsupported" ||
+    speech.status === "denied" ||
+    speech.status === "error";
+
+  const stageHint = useMemo(() => {
+    if (busy) {
+      return "Agente ocupado — processando seu pedido…";
+    }
+    if (listening) {
+      return "Agente pronto — ouvindo o próximo pedido.";
+    }
+    if (order?.status === "running") {
+      // Só a fase/status do agente — nunca `detail` (arquivos, JSON bruto).
+      return headerStatus(order.agentProgress);
+    }
+    if (order?.status === "needs_confirmation") {
+      return (
+        order.confirmationPrompt?.trim() ||
+        "Agente aguardando sua confirmação para seguir."
+      );
+    }
+    if (order?.status === "failed" || order?.status === "error") {
+      return (
+        order.agentSummary?.trim() ||
+        order.message?.trim() ||
+        "Agente falhou — tente de novo ou ajuste o pedido."
+      );
+    }
+    if (order?.status === "cancelled") {
+      return (
+        order.agentSummary?.trim() ||
+        "Agente parado — pronto para um novo pedido."
+      );
+    }
+    if (order?.status === "rejected") {
+      return "Pedido recusado — agente pronto para outro pedido.";
+    }
+    if (order?.status === "undone") {
+      return "Alterações desfeitas — agente pronto.";
+    }
+    if (order?.status === "done") {
+      return "Agente pronto — pedido concluído.";
+    }
+    if (showFallbackHint) {
+      return "Agente pronto — mic indisponível; use o campo de texto.";
+    }
+    if (!order) {
+      return "Agente pronto — digite, fale ou anexe um arquivo.";
+    }
+    return "Agente pronto.";
+  }, [busy, listening, showFallbackHint, order]);
+
+  const mascotMood: MascotMood = (() => {
+    if (listening) return "listening";
+    if (busy || order?.status === "running") return "working";
+    if (order?.status === "needs_confirmation") return "attention";
+    if (order?.status === "failed" || order?.status === "error") return "error";
+    if (order?.status === "done") return "done";
+    return "idle";
+  })();
+
+  const filteredQueue = useMemo(() => {
+    const scope = orderContextFromAsk(searchParams, session);
+    return history.filter((item) => {
+      if (scope.projectSlug && item.projectSlug !== scope.projectSlug) {
+        return false;
+      }
+      if (
+        scope.workSessionId &&
+        item.workSessionId &&
+        item.workSessionId !== scope.workSessionId
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [history, searchParams, session]);
+
+  const datedQueue = useMemo(
+    () => groupOrdersByDay(filteredQueue),
+    [filteredQueue],
+  );
+
+  const attentionCount = history.filter(
+    (item) => bucketFor(item) === "attention",
+  ).length;
+  const runningCount = history.filter(
+    (item) => bucketFor(item) === "running",
+  ).length;
+
+  const didInitialAutoFocusRef = useRef(false);
+  const previousWorkSessionIdRef = useRef<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    const currentId = session?.activeWorkSessionId ?? null;
+    if (previousWorkSessionIdRef.current === undefined) {
+      if (session) {
+        previousWorkSessionIdRef.current = currentId;
+      }
+      return;
+    }
+    if (previousWorkSessionIdRef.current !== currentId) {
+      previousWorkSessionIdRef.current = currentId;
+      didInitialAutoFocusRef.current = true;
+      setOrder(null);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    if (order || didInitialAutoFocusRef.current) return;
+    if (filteredQueue.length === 0) return;
+    const preferred =
+      filteredQueue.find((item) => bucketFor(item) === "attention") ??
+      filteredQueue.find((item) => bucketFor(item) === "running") ??
+      filteredQueue[0];
+    if (preferred) {
+      didInitialAutoFocusRef.current = true;
+      setOrder(preferred);
+    }
+  }, [filteredQueue, order]);
+
+  const deskProject = projects.find(
+    (project) => project.slug === session?.activeProjectSlug,
+  );
+  const deskLocked = busy || order?.status === "running";
+  const deskToolingEnabled = Boolean(
+    session?.active && session.activeProjectSlug && deskProject?.localPath,
+  );
+  const deskProjectLabel = deskProject?.name ?? session?.activeProjectSlug;
+  const statusDotClass =
+    mascotMood === "working"
+      ? "bg-accent run-pulse"
+      : mascotMood === "listening"
+        ? "bg-accent"
+        : mascotMood === "attention"
+          ? "bg-warning"
+          : mascotMood === "error"
+            ? "bg-danger"
+            : "bg-success";
+
+  return (
+    <main className="flex h-dvh max-h-dvh flex-col overflow-hidden bg-canvas text-fg">
+      {/* Barra superior: marca + breadcrumb (projeto / branch), estilo Expo */}
+      <header className="shrink-0 border-b border-line bg-surface">
+        <div className="flex h-14 items-center gap-1.5 px-3 sm:gap-2 sm:px-4">
+          <div
+            aria-label="Dev Assistant"
+            className="flex shrink-0 items-center gap-2 rounded-lg pr-1"
+          >
+            <span className="relative h-9 w-9 shrink-0">
+              <AnimatedMascot mood={mascotMood} className="h-full w-full" />
+            </span>
+            <span className="hidden text-[15px] font-semibold tracking-tight lowercase md:inline">
+              dev assistant
+            </span>
+          </div>
+          <BreadcrumbSlash />
+          {deskBooting ? (
+            <SkeletonPill className="h-8 w-32" />
+          ) : (
+            <ProjectPicker
+              projects={projects}
+              activeSlug={session?.activeProjectSlug}
+              disabled={deskLocked}
+              onSelect={(slug) => onSelectProject(slug)}
+              onOpenInNewTab={(slug) => onOpenProjectInNewTab(slug)}
+              onCreated={(project) => onProjectCreated(project)}
+              onDeleted={(project) => onProjectDeleted(project)}
+            />
+          )}
+          {!deskBooting && session?.active && session.activeProjectSlug ? (
+            <>
+              <BreadcrumbSlash />
+              <BranchPicker
+                currentBranch={session.activeBranch}
+                disabled={deskLocked}
+                onChange={(branch) => onBranchChange(branch)}
+              />
+            </>
+          ) : null}
+
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {attentionCount > 0 ? (
+              <span className="ui-badge bg-warning/12 text-warning">
+                <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-warning" />
+                {attentionCount}
+                <span className="hidden sm:inline"> aguardando você</span>
+              </span>
+            ) : null}
+            {runningCount > 0 ? (
+              <span className="ui-badge bg-accent-soft text-accent">
+                <span
+                  aria-hidden
+                  className="run-pulse h-1.5 w-1.5 rounded-full bg-accent"
+                />
+                {runningCount}
+                <span className="hidden sm:inline"> em execução</span>
+              </span>
+            ) : null}
+            <ThemeToggle />
+          </div>
+        </div>
+
+        {/* Ferramentas do agente + status ao vivo */}
+        <div className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 sm:px-4">
+          {deskBooting ? (
+            <>
+              <SkeletonPill className="h-8 w-28" />
+              <SkeletonPill className="h-8 w-32" />
+              <SkeletonPill className="h-8 w-20" />
+              <SkeletonPill className="h-8 w-20" />
+            </>
+          ) : (
+            <>
+              {agentBackends.length > 0 ? (
+                <ProviderPicker
+                  backends={agentBackends}
+                  selectedId={effectiveProvider}
+                  disabled={deskLocked}
+                  onChange={(next) => void onProviderChange(next)}
+                  onRefresh={() => void refreshAgentBackends()}
+                  onLogin={(backend, opts) => onAgentLogin(backend, opts)}
+                />
+              ) : null}
+              {showModelPicker ? (
+                <ModelPicker
+                  models={agentModels}
+                  selection={modelSelection}
+                  disabled={deskLocked}
+                  onChange={(next) => void onModelChange(next)}
+                  label="Modelos"
+                />
+              ) : null}
+              <span aria-hidden className="ui-divider-v mx-0.5 hidden sm:block" />
+              <GitTerminalPanel
+                enabled={deskToolingEnabled}
+                disabled={deskLocked}
+                projectLabel={deskProjectLabel}
+              />
+              <ProjectToolingPanel
+                enabled={deskToolingEnabled}
+                disabled={deskLocked}
+                projectLabel={deskProjectLabel}
+              />
+              <AccountUsageMenu />
+            </>
+          )}
+          <p
+            className="flex min-w-0 basis-full items-center gap-2 pt-0.5 text-[13px] text-fg-muted md:ml-auto md:max-w-[42%] md:basis-auto md:pt-0"
+            aria-live="polite"
+            title={stageHint}
+          >
+            <span
+              aria-hidden
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`}
+            />
+            <span className="truncate">{stageHint}</span>
+          </p>
+        </div>
+
+        {(error || speech.error) && (
+          <div className="border-t border-line px-3 py-2 sm:px-4">
+            <p
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger/8 px-3 py-2 text-sm text-danger"
+            >
+              <AlertIcon />
+              <span className="min-w-0 break-words">{error ?? speech.error}</span>
+            </p>
+          </div>
+        )}
+      </header>
+
+      <div className="grid min-h-0 w-full flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,0.95fr)_minmax(0,1.1fr)] lg:grid-cols-[minmax(280px,24rem)_minmax(0,1fr)] lg:grid-rows-1">
+        <aside
+          aria-label="Histórico"
+          className="flex min-h-0 flex-col border-b border-line bg-sidebar lg:border-b-0 lg:border-r"
+        >
+          {sessionsProjectSlug ? (
+            <div className="shrink-0 border-b border-line px-3 pb-2.5 pt-3 sm:px-4">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h2 className="ui-eyebrow">Sessões</h2>
+                {session?.active && session.activeProjectSlug ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void clearSession()
+                        .then((next) => {
+                          setSession(next);
+                          router.replace(pathname, { scroll: false });
+                        })
+                        .catch(() => undefined);
+                    }}
+                    title="Sai do projeto ativo e limpa o contexto da mesa"
+                    className="rounded-md px-1.5 py-0.5 text-xs font-medium text-fg-muted transition hover:bg-subtle hover:text-fg"
+                  >
+                    Limpar sessão
+                  </button>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {workSessions.map((ws) => {
+                  const active = session?.activeWorkSessionId === ws.id;
+                  const canRemove = workSessions.length > 1;
+                  return (
+                    <div
+                      key={ws.id}
+                      className={`group inline-flex h-7 max-w-full items-center overflow-hidden rounded-md border text-xs font-medium transition ${
+                        active
+                          ? "border-line-strong bg-surface text-fg shadow-card"
+                          : "border-line bg-transparent text-fg-muted hover:bg-subtle hover:text-fg"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-current={active || undefined}
+                        onClick={() => void onSelectWorkSession(ws.id)}
+                        className="flex h-full min-w-0 items-center gap-1.5 px-2.5 disabled:opacity-45"
+                      >
+                        {active ? (
+                          <span
+                            aria-hidden
+                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-success"
+                          />
+                        ) : null}
+                        <span className="truncate">{ws.title}</span>
+                      </button>
+                      {canRemove ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          title={`Remover ${ws.title}`}
+                          aria-label={`Remover ${ws.title}`}
+                          onClick={() => onRemoveWorkSession(ws.id, ws.title)}
+                          className="flex h-full items-center border-l border-line px-1.5 text-fg-muted transition hover:bg-danger/10 hover:text-danger disabled:opacity-45"
+                        >
+                          <CloseIcon />
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })}
+                {namingSession ? (
+                  <form
+                    className="inline-flex h-7 items-center overflow-hidden rounded-md border border-accent bg-surface shadow-[0_0_0_3px_color-mix(in_oklab,var(--accent)_18%,transparent)]"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void confirmNewWorkSession();
+                    }}
+                  >
+                    <label htmlFor="new-session-title" className="sr-only">
+                      Nome da nova sessão
+                    </label>
+                    <input
+                      id="new-session-title"
+                      ref={newSessionInputRef}
+                      value={newSessionTitle}
+                      disabled={busy}
+                      onChange={(e) => setNewSessionTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          cancelNamingSession();
+                        }
+                      }}
+                      onBlur={() => {
+                        if (busy) return;
+                        window.setTimeout(() => {
+                          if (
+                            document.activeElement ===
+                            newSessionInputRef.current
+                          ) {
+                            return;
+                          }
+                          cancelNamingSession();
+                        }, 0);
+                      }}
+                      placeholder={`Sessão ${workSessions.length + 1}`}
+                      className="h-full w-[8.5rem] bg-transparent px-2.5 text-xs font-medium text-fg outline-none placeholder:text-fg-muted/70 disabled:opacity-45"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      title="Criar e abrir sessão"
+                      aria-label="Criar e abrir sessão"
+                      onMouseDown={(e) => e.preventDefault()}
+                      className="flex h-full items-center border-l border-line px-2 text-fg transition hover:bg-subtle disabled:opacity-45"
+                    >
+                      <CheckIcon />
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={startNamingSession}
+                    title="Cria e abre uma sessão limpa nesta mesa"
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-dashed border-line-strong px-2.5 text-xs font-medium text-fg-muted transition hover:border-fg-muted hover:text-fg disabled:opacity-45"
+                  >
+                    <PlusIcon />
+                    Nova sessão
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="flex h-11 shrink-0 items-center justify-between gap-2 px-4">
+            <h1 className="text-sm font-semibold tracking-tight">Pedidos</h1>
+            {filteredQueue.length > 0 ? (
+              <span className="ui-badge bg-subtle text-fg-muted tabular-nums">
+                {filteredQueue.length}
+              </span>
+            ) : null}
+          </div>
+
+          <div
+            ref={queueScrollRef}
+            className="history-scroll flex min-h-0 flex-1 flex-col overflow-y-auto"
+          >
+            <div className="flex-1 px-2 pb-3 sm:px-3">
+              {historyLoading && datedQueue.length === 0 ? (
+                <SkeletonListRows count={5} />
+              ) : datedQueue.length === 0 ? (
+                <div className="mx-1 flex min-h-[9rem] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong px-4 py-8 text-center">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface text-fg-muted shadow-card">
+                    <InboxIcon />
+                  </span>
+                  <p className="text-sm font-medium text-fg">
+                    Nenhum pedido ainda
+                  </p>
+                  <p className="max-w-[16rem] text-xs leading-relaxed text-fg-muted">
+                    Escreva, fale ou anexe um arquivo no campo abaixo para
+                    criar o primeiro.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {datedQueue.map((group) => (
+                    <section key={group.key}>
+                      <div className="sticky top-0 z-[1] bg-sidebar/95 px-2 py-1.5 backdrop-blur-sm">
+                        <h2 className="ui-eyebrow">{group.label}</h2>
+                      </div>
+                      <ul className="space-y-0.5">
+                        {group.items.map((item) => {
+                          const selected = order?.id === item.id;
+                          return (
+                            <li key={item.id}>
+                              <button
+                                type="button"
+                                onClick={() => setOrder(item)}
+                                aria-current={selected || undefined}
+                                className="ui-row px-2.5 py-2"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <p
+                                    className="min-w-0 flex-1 line-clamp-2 break-words text-[13px] font-medium leading-snug text-fg"
+                                    title={item.utterance || "(vazio)"}
+                                  >
+                                    {item.utterance || "(vazio)"}
+                                  </p>
+                                  <StatusPill status={item.status} />
+                                </div>
+                                <p className="mt-1 truncate text-[11px] text-fg-muted">
+                                  <span className="tabular-nums">
+                                    {shortTime(item.createdAt)}
+                                  </span>
+                                  {item.projectSlug
+                                    ? ` · ${item.projectSlug}`
+                                    : ""}
+                                  {item.intent
+                                    ? ` · ${intentLabel(item.intent)}`
+                                    : ""}
+                                </p>
+                                {item.agentSummary ? (
+                                  <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-fg-muted/85">
+                                    {markdownPlainText(item.agentSummary, 120)}
+                                  </p>
+                                ) : null}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <FloatingComposer
+            value={speech.transcript}
+            onChange={speech.setTranscript}
+            onSubmit={onComposerSubmit}
+            busy={deskLocked}
+            listening={listening}
+            canUseVoice={speech.canUseVoice}
+            onMicToggle={() => (listening ? speech.stop() : speech.start())}
+            showFallbackHint={showFallbackHint}
+          />
+        </aside>
+
+        <section
+          aria-label="Mesa de trabalho"
+          className="flex min-h-0 min-w-0 flex-col bg-canvas"
+        >
+          {!order ? (
+            <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+              <span className="relative h-20 w-20">
+                <AnimatedMascot mood={mascotMood} className="h-full w-full" />
+              </span>
+              <div className="space-y-1.5">
+                <p className="text-lg font-semibold tracking-tight">
+                  Nenhum pedido em foco
+                </p>
+                <p className="max-w-sm text-sm leading-relaxed text-fg-muted">
+                  Crie um pedido no painel ao lado ou escolha um do histórico.
+                  Aqui você acompanha confirmação, execução e resultado.
+                </p>
+              </div>
+              <ul className="mt-2 grid w-full max-w-xl gap-2 text-left sm:grid-cols-3">
+                {[
+                  ["1", "Peça", "Por texto, voz ou anexo."],
+                  ["2", "Confirme", "Ações de alto impacto pedem seu sim."],
+                  ["3", "Acompanhe", "Progresso e resultado ao vivo."],
+                ].map(([n, title, body]) => (
+                  <li key={n} className="ui-card px-3.5 py-3">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-md bg-subtle font-mono text-[11px] font-semibold text-fg-muted">
+                      {n}
+                    </span>
+                    <p className="mt-2 text-sm font-medium">{title}</p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-fg-muted">
+                      {body}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <>
+              {/* Cabeçalho do pedido em foco (fixo, ações sempre visíveis) */}
+              <div className="shrink-0 border-b border-line bg-surface px-4 py-4 sm:px-6">
+                <div className="mx-auto flex w-full max-w-4xl flex-wrap items-start justify-between gap-x-4 gap-y-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+                      <StatusPill status={order.status} size="md" />
+                      <span className="tabular-nums">
+                        {shortTime(order.createdAt)}
+                      </span>
+                      <span aria-hidden>·</span>
+                      <span>{sourceLabel(order.source)}</span>
+                    </div>
+                    <h2
+                      className="mt-2 line-clamp-3 min-w-0 break-words text-lg font-semibold leading-snug tracking-tight sm:text-xl"
+                      title={order.utterance || "(pedido vazio)"}
+                    >
+                      {order.utterance || "(pedido vazio)"}
+                    </h2>
+                    {order.attachments && order.attachments.length > 0 ? (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {order.attachments.map((a) => (
+                          <span
+                            key={a.name}
+                            className="inline-flex max-w-[14rem] items-center gap-1 rounded-md border border-line bg-subtle px-2 py-0.5 text-[11px] text-fg-muted"
+                          >
+                            <PaperclipIcon />
+                            <span className="truncate">{a.name}</span>
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {order.status === "running" ? (
+                      <button
+                        type="button"
+                        onClick={() => void onStop()}
+                        disabled={busy}
+                        aria-busy={busy || undefined}
+                        className="ui-btn ui-btn-danger ui-btn-sm"
+                      >
+                        {busy ? (
+                          <LoadingLabel loading loadingText="Parando…">
+                            Parar
+                          </LoadingLabel>
+                        ) : (
+                          <>
+                            <span
+                              aria-hidden
+                              className="inline-block h-2.5 w-2.5 rounded-[2px] bg-danger"
+                            />
+                            Parar
+                          </>
+                        )}
+                      </button>
+                    ) : null}
+                    {canRetry ? (
+                      <button
+                        type="button"
+                        onClick={() => void onRetry()}
+                        disabled={busy}
+                        aria-busy={busy || undefined}
+                        className="ui-btn ui-btn-primary ui-btn-sm"
+                        title="Reenvia este mesmo pedido (texto e anexos) sem digitar de novo"
+                      >
+                        <LoadingLabel loading={busy} loadingText="Reenviando…">
+                          <>
+                            <RetryIcon />
+                            Tentar de novo
+                          </>
+                        </LoadingLabel>
+                      </button>
+                    ) : null}
+                    {canUndo ? (
+                      <button
+                        type="button"
+                        onClick={() => void onUndo()}
+                        disabled={busy}
+                        aria-busy={busy || undefined}
+                        className="ui-btn ui-btn-secondary ui-btn-sm"
+                        title="Restaura o código ao estado de antes deste pedido"
+                      >
+                        <LoadingLabel loading={busy} loadingText="Desfazendo…">
+                          <>
+                            <UndoIcon />
+                            Desfazer
+                          </>
+                        </LoadingLabel>
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+
+              <div className="history-scroll min-h-0 flex-1 overflow-y-auto">
+                <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 py-5 sm:px-6">
+                  {order.message &&
+                  order.status !== "rejected" &&
+                  order.status !== "running" ? (
+                    <p className="flex items-start gap-2 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-fg-muted">
+                      <InfoIcon />
+                      <span className="min-w-0">{order.message}</span>
+                    </p>
+                  ) : null}
+
+                  <OrderOutcomeHint order={order} />
+
+                  {order.status === "needs_confirmation" ? (
+                    <div className="ui-card overflow-hidden border-warning/40">
+                      <div className="flex items-start gap-3 border-b border-line bg-warning/8 px-4 py-3">
+                        <span className="mt-0.5 text-warning">
+                          <AlertIcon />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-fg">
+                            Sua decisão é necessária
+                          </p>
+                          <p className="mt-0.5 text-sm leading-relaxed text-fg">
+                            {order.confirmationPrompt ??
+                              "Confirma este pedido?"}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="space-y-3 p-4">
+                        <label className="block space-y-1.5">
+                          <span className="text-xs font-medium text-fg-muted">
+                            Projeto
+                          </span>
+                          <select
+                            value={confirmProjectSlug}
+                            onChange={(event) =>
+                              setConfirmProjectSlug(event.target.value)
+                            }
+                            disabled={busy || projects.length === 0}
+                            className="ui-field"
+                          >
+                            <option value="">
+                              {projects.length
+                                ? "Selecione o projeto…"
+                                : "Nenhum projeto cadastrado"}
+                            </option>
+                            {projects.map((project) => (
+                              <option key={project.id} value={project.slug}>
+                                {project.name}
+                                {session?.activeProjectSlug === project.slug
+                                  ? " (ativo)"
+                                  : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <div className="flex flex-wrap justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void onReject()}
+                            disabled={busy}
+                            aria-busy={busy || undefined}
+                            className="ui-btn ui-btn-secondary"
+                          >
+                            <LoadingLabel
+                              loading={busy}
+                              loadingText="Recusando…"
+                            >
+                              Recusar
+                            </LoadingLabel>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void onConfirm()}
+                            disabled={busy || !confirmProjectSlug}
+                            aria-busy={busy || undefined}
+                            className="ui-btn ui-btn-primary"
+                          >
+                            <LoadingLabel
+                              loading={busy}
+                              loadingText="Confirmando…"
+                            >
+                              Confirmar e seguir
+                            </LoadingLabel>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {order.agentSummary ? (
+                    <article className="ui-card overflow-hidden">
+                      <header className="ui-card-header">
+                        <h3 className="text-sm font-semibold tracking-tight">
+                          Resultado do agente
+                        </h3>
+                        <div className="flex items-center gap-2">
+                          {order.agentRunId ? (
+                            <span className="ui-kbd">
+                              run {order.agentRunId.slice(0, 8)}
+                            </span>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => void copyAgentSummary()}
+                            className="ui-icon-btn"
+                            title={
+                              summaryCopied
+                                ? "Copiado"
+                                : "Copiar resposta do agente"
+                            }
+                            aria-label={
+                              summaryCopied
+                                ? "Resposta copiada"
+                                : "Copiar resposta do agente"
+                            }
+                          >
+                            {summaryCopied ? <CheckIcon /> : <CopyIcon />}
+                          </button>
+                        </div>
+                      </header>
+                      <div className="p-4">
+                        {order.agentUsage ? (
+                          <div className="mb-3">
+                            <AgentUsagePanel usage={order.agentUsage} />
+                          </div>
+                        ) : null}
+                        <AgentMarkdown content={order.agentSummary} />
+                      </div>
+                    </article>
+                  ) : order.status === "running" ? (
+                    <AgentRunningPanel order={order} />
+                  ) : null}
+
+                  {order.status === "done" &&
+                  (order.followUps?.length ?? 0) > 0 ? (
+                    <section className="space-y-2">
+                      <h3 className="ui-eyebrow">Próximos passos</h3>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {order.followUps!.map((step) => (
+                          <button
+                            key={`${step.label}:${step.utterance}`}
+                            type="button"
+                            disabled={busy}
+                            aria-busy={busy || undefined}
+                            onClick={() =>
+                              void submitUtterance(step.utterance, "text")
+                            }
+                            title={step.utterance}
+                            className={`group flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-left text-sm font-medium transition disabled:opacity-50 ${
+                              step.recommended
+                                ? "border-fg bg-fg text-on-fg hover:bg-fg/90"
+                                : "border-line bg-surface text-fg shadow-card hover:border-line-strong hover:bg-subtle"
+                            }`}
+                          >
+                            <span className="flex min-w-0 flex-col gap-0.5">
+                              <LoadingLabel
+                                loading={busy}
+                                loadingText="Enviando…"
+                                className="justify-start"
+                              >
+                                {step.label}
+                              </LoadingLabel>
+                              {step.recommended && !busy ? (
+                                <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-on-fg/70">
+                                  Recomendado
+                                </span>
+                              ) : null}
+                            </span>
+                            <span
+                              aria-hidden
+                              className="shrink-0 transition-transform group-hover:translate-x-0.5"
+                            >
+                              →
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  ) : null}
+
+                  <section className="ui-card overflow-hidden">
+                    <header className="ui-card-header">
+                      <h3 className="text-sm font-semibold tracking-tight">
+                        Detalhes
+                      </h3>
+                    </header>
+                    <dl className="grid grid-cols-2 gap-x-6 gap-y-4 p-4 text-sm sm:grid-cols-3">
+                      <DetailItem label="Projeto">
+                        {order.projectSlug ?? "—"}
+                      </DetailItem>
+                      <DetailItem label="Intenção">
+                        {intentLabel(order.intent)}
+                      </DetailItem>
+                      <DetailItem label="Agente">
+                        {effectiveProvider ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={providerIconSrc(effectiveProvider)}
+                              alt=""
+                              width={14}
+                              height={14}
+                              className="h-3.5 w-3.5 object-contain"
+                            />
+                            {providerLabel(effectiveProvider)}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </DetailItem>
+                      <DetailItem label="Modelo">
+                        {modelFocusLabel ? (
+                          <span
+                            className="inline-flex min-w-0 items-center gap-1.5"
+                            title="Modelo e nível (effort) do agente ativo"
+                          >
+                            {modelBrandIconSrc(modelSelection?.id) ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={modelBrandIconSrc(modelSelection?.id)!}
+                                alt=""
+                                width={14}
+                                height={14}
+                                className="h-3.5 w-3.5 shrink-0 object-contain"
+                              />
+                            ) : null}
+                            <span className="truncate">{modelFocusLabel}</span>
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </DetailItem>
+                      <DetailItem label="Alto impacto">
+                        {order.highImpact ? (
+                          <span className="text-warning">
+                            Sim — exige confirmação
+                          </span>
+                        ) : (
+                          "Não"
+                        )}
+                      </DetailItem>
+                      <DetailItem label="Confiança">
+                        <span className="flex items-center gap-2">
+                          <span className="tabular-nums">
+                            {Math.round((order.confidence ?? 0) * 100)}%
+                          </span>
+                          <span
+                            aria-hidden
+                            className="h-1.5 w-14 overflow-hidden rounded-full bg-subtle"
+                          >
+                            <span
+                              className="block h-full rounded-full bg-fg/70"
+                              style={{
+                                width: `${Math.round((order.confidence ?? 0) * 100)}%`,
+                              }}
+                            />
+                          </span>
+                        </span>
+                      </DetailItem>
+                      {order.agentId ? (
+                        <DetailItem label="Sessão do agente">
+                          <span className="text-success">Cursor ligada</span>
+                        </DetailItem>
+                      ) : null}
+                    </dl>
+                  </section>
+
+                  {order.status === "done" && order.projectSlug ? (
+                    <p className="text-xs leading-relaxed text-fg-muted">
+                      Próximos pedidos sem citar o projeto usam{" "}
+                      <strong className="font-medium text-fg">
+                        {order.projectSlug}
+                      </strong>{" "}
+                      enquanto a sessão estiver ativa.
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+      </div>
+      <ConfirmDialog
+        open={Boolean(sessionToRemove)}
+        title={
+          sessionToRemove
+            ? `Remover a sessão “${sessionToRemove.title}”?`
+            : "Remover sessão?"
+        }
+        description="O histórico dos pedidos permanece; o contexto do agente desta aba deixa de ser usado."
+        confirmLabel="Remover sessão"
+        cancelLabel="Cancelar"
+        busy={busy}
+        busyLabel="Removendo…"
+        tone="danger"
+        onConfirm={() => void confirmRemoveWorkSession()}
+        onCancel={() => setSessionToRemove(null)}
+      />
+      <AuthCodeDialog
+        open={Boolean(loginAuthPrompt)}
+        title={
+          loginAuthPrompt
+            ? `Autenticar ${loginAuthPrompt.label}`
+            : "Código de autenticação"
+        }
+        description="A página do navegador mostra um código. Copie e cole aqui para concluir o login no CLI."
+        value={authCode}
+        busy={authCodeBusy}
+        error={authCodeError}
+        onChange={setAuthCode}
+        onSubmit={() => void onSubmitLoginAuthCode()}
+        onCancel={() => void onCancelLoginAuthCode()}
+      />
+    </main>
+  );
+}
+
+function AskPageLoading() {
+  return <AskDeskSkeleton />;
+}
+
+function providerLabel(id: AgentBackendId): string {
+  switch (id) {
+    case "claude-code":
+      return "Claude Code";
+    case "antigravity":
+      return "Antigravity";
+    case "codex":
+      return "Codex";
+    default:
+      return "Cursor";
+  }
+}
+
+function DetailItem({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-fg-muted">{label}</dt>
+      <dd className="mt-1 truncate font-medium text-fg">{children}</dd>
+    </div>
+  );
+}
+
+function Glyph({ children }: { children: React.ReactNode }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 16 16"
+      className="h-3.5 w-3.5 shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {children}
+    </svg>
+  );
+}
+
+function BreadcrumbSlash() {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 16 16"
+      className="h-4 w-4 shrink-0 text-line-strong"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+    >
+      <path d="M10.5 2.5 5.5 13.5" />
+    </svg>
+  );
+}
+
+function PlusIcon() {
+  return (
+    <Glyph>
+      <path d="M8 3.5v9M3.5 8h9" />
+    </Glyph>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <Glyph>
+      <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
+    </Glyph>
+  );
+}
+
+function RetryIcon() {
+  return (
+    <Glyph>
+      <path d="M3 8a5 5 0 0 1 8.9-3.1M13 3v3.2H9.8" />
+      <path d="M13 8a5 5 0 0 1-8.9 3.1M3 13v-3.2h3.2" />
+    </Glyph>
+  );
+}
+
+function UndoIcon() {
+  return (
+    <Glyph>
+      <path d="M3.5 7.5H11a3 3 0 0 1 0 6H8" />
+      <path d="M6 4.5 3.5 7.5 6 10.5" />
+    </Glyph>
+  );
+}
+
+function AlertIcon() {
+  return (
+    <span className="mt-[3px] inline-flex">
+      <Glyph>
+        <path d="M8 2.2 14.2 13H1.8L8 2.2Z" />
+        <path d="M8 6.5v2.8M8 11.2v.05" />
+      </Glyph>
+    </span>
+  );
+}
+
+function InfoIcon() {
+  return (
+    <span className="mt-[3px] inline-flex">
+      <Glyph>
+        <circle cx="8" cy="8" r="6" />
+        <path d="M8 7.3v3.6M8 5.2v.05" />
+      </Glyph>
+    </span>
+  );
+}
+
+function PaperclipIcon() {
+  return (
+    <Glyph>
+      <path d="M12.5 7.5 8 12a3 3 0 0 1-4.2-4.2l4.6-4.6a2 2 0 0 1 2.8 2.8L6.6 10.6a1 1 0 0 1-1.4-1.4L9.3 5" />
+    </Glyph>
+  );
+}
+
+function InboxIcon() {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 16 16"
+      className="h-4 w-4"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinejoin="round"
+    >
+      <path d="M2 9.5 3.8 3.5h8.4L14 9.5v3H2v-3Z" />
+      <path d="M2 9.5h3.5l.8 1.5h3.4l.8-1.5H14" />
+    </svg>
+  );
+}
+
+function CopyIcon() {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 16 16"
+      className="h-3.5 w-3.5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+    >
+      <rect x="5.5" y="5.5" width="7" height="7" rx="1.2" />
+      <path d="M10.5 5.5V4.2A1.2 1.2 0 0 0 9.3 3H4.2A1.2 1.2 0 0 0 3 4.2v5.1A1.2 1.2 0 0 0 4.2 10.5H5.5" />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 16 16"
+      className="h-3.5 w-3.5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+    >
+      <path d="M3.5 8.2 6.4 11l6.1-6.5" />
+    </svg>
+  );
+}
+
+export default function AskPage() {
+  return (
+    <Suspense fallback={<AskPageLoading />}>
+      <AskPageContent />
+    </Suspense>
+  );
+}
