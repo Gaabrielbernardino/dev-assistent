@@ -10,7 +10,12 @@ import {
   type ActivityEntry,
   type ActivityKind,
 } from "./agent-activity";
-import { TetrisLoader } from "./loader-tetris";
+import {
+  ThinkingOrbs,
+  StatusOrb,
+  activityToOrbState,
+  orderStatusToOrb,
+} from "./panel-thinking-orbs";
 import {
   ThinkingDots,
   ThinkingText,
@@ -109,39 +114,6 @@ function elapsedTone(
   return preferred;
 }
 
-function DoneIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 12 12"
-      className={className}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M2.5 6.2 4.8 8.5 9.5 3.5" />
-    </svg>
-  );
-}
-
-function RejectedIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 12 12"
-      className={className}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-    >
-      <path d="M3.5 3.5 8.5 8.5M8.5 3.5 3.5 8.5" />
-    </svg>
-  );
-}
-
 export function StatusPill({
   status,
   size = "sm",
@@ -149,12 +121,8 @@ export function StatusPill({
   status: Order["status"];
   size?: "sm" | "md";
 }) {
-  const icon =
-    status === "done" ? (
-      <DoneIcon className="h-2.5 w-2.5 shrink-0 opacity-90" />
-    ) : status === "rejected" ? (
-      <RejectedIcon className="h-2.5 w-2.5 shrink-0 opacity-85" />
-    ) : null;
+  const orb = orderStatusToOrb(status);
+  const orbSize = size === "md" ? 16 : 14;
 
   return (
     <span
@@ -162,7 +130,7 @@ export function StatusPill({
         size === "md" ? "px-2.5 py-0.5 text-xs" : "px-2 py-0.5 text-[10px]"
       }`}
     >
-      {icon}
+      <StatusOrb state={orb.state} tone={orb.tone} size={orbSize} />
       {statusLabel(status)}
     </span>
   );
@@ -172,17 +140,25 @@ export function OrderOutcomeHint({ order }: { order: Order }) {
   if (order.status === "rejected") {
     return (
       <div className="flex items-start gap-2.5 rounded-lg border border-danger/20 bg-danger/5 px-3.5 py-2.5">
-        <span
-          aria-hidden
-          className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-danger/10 text-danger"
-        >
-          <RejectedIcon className="h-3 w-3" />
-        </span>
+        <StatusOrb state="error" tone="destructive" size={22} className="mt-0.5" />
         <p className="text-sm leading-relaxed text-fg/68">
           <span className="font-medium text-fg/82">Recusado</span>
           {" — "}
           {order.message?.trim() ||
             "nenhuma execução foi iniciada neste pedido."}
+        </p>
+      </div>
+    );
+  }
+
+  if (order.status === "error" || order.status === "failed") {
+    return (
+      <div className="flex items-start gap-2.5 rounded-lg border border-danger/20 bg-danger/5 px-3.5 py-2.5">
+        <StatusOrb state="error" tone="destructive" size={22} className="mt-0.5" />
+        <p className="text-sm leading-relaxed text-fg/68">
+          <span className="font-medium text-fg/82">Falhou</span>
+          {" — "}
+          {order.message?.trim() || "algo deu errado na execução."}
         </p>
       </div>
     );
@@ -321,14 +297,13 @@ export function AgentRunningPanel({ order }: { order: Order }) {
     >
       {/* Header: orbe + o que o agente está fazendo + relógio */}
       <div className="flex items-start gap-4">
-        <TetrisLoader
+        <ThinkingOrbs
           className="shrink-0"
-          columns={8}
-          rows={14}
-          cellSize={4}
-          gap={1}
-          speed={40}
-          label="Agente em execução"
+          state={activityToOrbState({ mode, kind })}
+          size={72}
+          finish="dots"
+          tone="auto"
+          label={headline}
         />
 
         <div className="min-w-0 flex-1 pt-0.5">

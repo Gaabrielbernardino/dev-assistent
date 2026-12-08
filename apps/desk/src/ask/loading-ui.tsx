@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import { StatusOrb } from "./panel-thinking-orbs";
 
 export function UiSkeleton({
   className = "",
@@ -23,30 +24,18 @@ export function UiSpinner({
   className?: string;
   label?: string;
 }) {
+  // Mantém API antiga; visual usa Thinking Orbs em tamanho de botão.
+  const match = /h-(\d+(?:\.\d+)?)/.exec(className);
+  const rem = match ? Number(match[1]) : 3.5;
+  const size = Math.max(14, Math.round(rem * 4));
   return (
-    <svg
-      className={`ui-spinner shrink-0 ${className}`}
-      viewBox="0 0 16 16"
-      fill="none"
-      aria-hidden={label ? undefined : true}
-      role={label ? "img" : undefined}
-      aria-label={label || undefined}
-    >
-      <circle
-        cx="8"
-        cy="8"
-        r="6"
-        stroke="currentColor"
-        strokeOpacity="0.22"
-        strokeWidth="2"
-      />
-      <path
-        d="M14 8a6 6 0 0 0-6-6"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-    </svg>
+    <StatusOrb
+      state="thinking"
+      size={size}
+      tone="current"
+      label={label || "Carregando"}
+      className={className}
+    />
   );
 }
 
@@ -64,7 +53,9 @@ export function LoadingLabel({
 }) {
   return (
     <span className={`inline-flex items-center justify-center gap-1.5 ${className}`}>
-      {loading ? <UiSpinner className="h-3 w-3" label="" /> : null}
+      {loading ? (
+        <StatusOrb state="thinking" size={14} tone="current" label="Carregando" />
+      ) : null}
       {loading && loadingText != null ? loadingText : children}
     </span>
   );

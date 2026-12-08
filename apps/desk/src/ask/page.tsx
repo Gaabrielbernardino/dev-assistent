@@ -89,6 +89,7 @@ import {
   OrderOutcomeHint,
   StatusPill,
 } from "./order-status-ui";
+import { StatusOrb } from "./panel-thinking-orbs";
 import {
   FloatingComposer,
   type PendingAttachment,
@@ -1708,7 +1709,7 @@ function AskPageContent() {
               role="alert"
               className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger/8 px-3 py-2 text-sm text-danger"
             >
-              <AlertIcon />
+              <StatusOrb state="error" tone="destructive" size={20} />
               <span className="min-w-0 break-words">{error ?? speech.error}</span>
             </p>
           </div>
@@ -2093,14 +2094,22 @@ function AskPageContent() {
 
                   {order.status === "needs_confirmation" ? (
                     <div className="flex items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/8 px-3.5 py-3">
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-fg">
-                          Aguardando sua decisão
-                        </p>
-                        <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-fg-muted">
-                          {order.confirmationPrompt ??
-                            "Confirma este pedido de alto impacto?"}
-                        </p>
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <StatusOrb
+                          state="waiting"
+                          tone="warning"
+                          size={28}
+                          className="mt-0.5"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-fg">
+                            Aguardando sua decisão
+                          </p>
+                          <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-fg-muted">
+                            {order.confirmationPrompt ??
+                              "Confirma este pedido de alto impacto?"}
+                          </p>
+                        </div>
                       </div>
                       <button
                         type="button"
@@ -2115,7 +2124,17 @@ function AskPageContent() {
                   {order.agentSummary ? (
                     <article className="ui-card overflow-hidden">
                       <header className="ui-card-header">
-                        <h3 className="text-sm font-semibold tracking-tight">
+                        <h3 className="flex items-center gap-2 text-sm font-semibold tracking-tight">
+                          {order.status === "done" ? (
+                            <StatusOrb state="done" tone="success" size={22} />
+                          ) : order.status === "error" ||
+                            order.status === "failed" ? (
+                            <StatusOrb
+                              state="error"
+                              tone="destructive"
+                              size={22}
+                            />
+                          ) : null}
                           Resultado do agente
                         </h3>
                         <div className="flex items-center gap-2">
@@ -2497,17 +2516,6 @@ function UndoIcon() {
       <path d="M3.5 7.5H11a3 3 0 0 1 0 6H8" />
       <path d="M6 4.5 3.5 7.5 6 10.5" />
     </Glyph>
-  );
-}
-
-function AlertIcon() {
-  return (
-    <span className="mt-[3px] inline-flex">
-      <Glyph>
-        <path d="M8 2.2 14.2 13H1.8L8 2.2Z" />
-        <path d="M8 6.5v2.8M8 11.2v.05" />
-      </Glyph>
-    </span>
   );
 }
 
