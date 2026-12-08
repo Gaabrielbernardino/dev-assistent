@@ -10,10 +10,9 @@ import {
   type ActivityEntry,
   type ActivityKind,
 } from "./agent-activity";
+import { TetrisLoader } from "./loader-tetris";
 import {
-  ThinkingOrbs,
   StatusOrb,
-  activityToOrbState,
   orderStatusToOrb,
 } from "./panel-thinking-orbs";
 import {
@@ -297,13 +296,14 @@ export function AgentRunningPanel({ order }: { order: Order }) {
     >
       {/* Header: orbe + o que o agente está fazendo + relógio */}
       <div className="flex items-start gap-4">
-        <ThinkingOrbs
+        <TetrisLoader
           className="shrink-0"
-          state={activityToOrbState({ mode, kind })}
-          size={72}
-          finish="dots"
-          tone="auto"
-          label={headline}
+          columns={8}
+          rows={14}
+          cellSize={4}
+          gap={1}
+          speed={40}
+          label="Agente em execução"
         />
 
         <div className="min-w-0 flex-1 pt-0.5">

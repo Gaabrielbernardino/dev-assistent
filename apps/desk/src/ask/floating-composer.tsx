@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { UiSpinner } from "./loading-ui";
+import { ThinkingOrbs } from "./panel-thinking-orbs";
 
 export type PendingAttachment = {
   id: string;
@@ -384,10 +385,16 @@ export function FloatingComposer({
                 title={busy ? "Enviando…" : "Enviar pedido"}
                 aria-label={busy ? "Enviando…" : "Enviar pedido"}
                 aria-busy={busy || undefined}
-                className="flex h-8 w-8 items-center justify-center rounded-lg bg-fg text-on-fg shadow-card transition hover:bg-fg/85 disabled:cursor-default disabled:opacity-30"
+                className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg bg-fg text-on-fg shadow-card transition hover:bg-fg/85 disabled:cursor-default disabled:opacity-30"
               >
                 {busy ? (
-                  <UiSpinner className="h-3.5 w-3.5" label="" />
+                  <ThinkingOrbs
+                    state="thinking"
+                    size={28}
+                    tone="current"
+                    interactive={false}
+                    label="Pensando"
+                  />
                 ) : (
                   <SendIcon />
                 )}
