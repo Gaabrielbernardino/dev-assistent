@@ -40,10 +40,24 @@ function sanitizeAgentProvider(raw: unknown): AgentBackendId | null {
   return isAgentBackendId(value) ? value : null;
 }
 
+function sanitizeModelSelectionByProvider(
+  raw: unknown,
+): Partial<Record<AgentBackendId, ModelSelection>> | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const out: Partial<Record<AgentBackendId, ModelSelection>> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isAgentBackendId(key)) continue;
+    const selection = sanitizeModelSelection(value);
+    if (selection) out[key] = selection;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 const EMPTY: DeskSession = {
   activeProjectSlug: null,
   activeWorkSessionId: null,
   modelSelection: null,
+  modelSelectionByProvider: null,
   agentProvider: null,
   updatedAt: null,
 };
@@ -53,11 +67,28 @@ export class SessionStore {
     try {
       const raw = await readFile(dataFile, 'utf8');
       const parsed = JSON.parse(raw) as DeskSession;
+      const agentProvider = sanitizeAgentProvider(parsed.agentProvider);
+      const modelSelection = sanitizeModelSelection(parsed.modelSelection);
+      let modelSelectionByProvider = sanitizeModelSelectionByProvider(
+        parsed.modelSelectionByProvider,
+      );
+      // Migração: se só há modelSelection atual, seed no provider ativo
+      if (
+        modelSelection &&
+        agentProvider &&
+        !modelSelectionByProvider?.[agentProvider]
+      ) {
+        modelSelectionByProvider = {
+          ...(modelSelectionByProvider ?? {}),
+          [agentProvider]: modelSelection,
+        };
+      }
       return {
         activeProjectSlug: parsed.activeProjectSlug ?? null,
         activeWorkSessionId: parsed.activeWorkSessionId ?? null,
-        modelSelection: sanitizeModelSelection(parsed.modelSelection),
-        agentProvider: sanitizeAgentProvider(parsed.agentProvider),
+        modelSelection,
+        modelSelectionByProvider,
+        agentProvider,
         updatedAt: parsed.updatedAt ?? null,
       };
     } catch (error) {

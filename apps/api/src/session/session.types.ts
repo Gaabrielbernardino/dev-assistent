@@ -11,8 +11,12 @@ export type DeskSession = {
   activeProjectSlug: string | null;
   /** Aba de trabalho (sessão Cursor) ativa neste projeto. */
   activeWorkSessionId: string | null;
-  /** Modelo Cursor escolhido na mesa (Auto ou ID fixo). */
+  /** Modelo do agente ativo na mesa. */
   modelSelection: ModelSelection | null;
+  /** Último modelo escolhido por agente (para restaurar ao voltar). */
+  modelSelectionByProvider: Partial<
+    Record<AgentBackendId, ModelSelection>
+  > | null;
   /** Provider de execução escolhido na mesa. */
   agentProvider: AgentBackendId | null;
   updatedAt: string | null;

@@ -294,6 +294,9 @@ export type DeskSession = {
   activeProjectSlug: string | null;
   activeWorkSessionId: string | null;
   modelSelection?: ModelSelection | null;
+  modelSelectionByProvider?: Partial<
+    Record<AgentBackendId, ModelSelection>
+  > | null;
   agentProvider?: AgentBackendId | null;
   activeBranch: string | null;
   updatedAt: string | null;

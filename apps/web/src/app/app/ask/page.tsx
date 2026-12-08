@@ -47,6 +47,7 @@ import {
   AgentMarkdown,
   markdownPlainText,
 } from "@/components/AgentMarkdown";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import {
   bucketFor,
@@ -109,6 +110,10 @@ function AskPageContent() {
   const [workSessions, setWorkSessions] = useState<WorkSession[]>([]);
   const [confirmProjectSlug, setConfirmProjectSlug] = useState("");
   const [namingSession, setNamingSession] = useState(false);
+  const [sessionToRemove, setSessionToRemove] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
   const [newSessionTitle, setNewSessionTitle] = useState("");
   const [agentModels, setAgentModels] = useState<CursorModelInfo[]>([]);
   const [modelSelection, setModelSelection] = useState<ModelSelection | null>(
@@ -426,6 +431,8 @@ function AskPageContent() {
       const updated = await setSessionProvider(next);
       setSession(updated);
       setAgentProvider(updated.agentProvider ?? next);
+      // Restaura o modelo salvo deste agente (ou limpa até o catálogo escolher)
+      setModelSelection(updated.modelSelection ?? null);
       void refreshAgentBackends();
     } catch (err) {
       setError(
@@ -523,26 +530,44 @@ function AskPageContent() {
       .then((payload) => {
         if (cancelled) return;
         setAgentModels(payload.models);
-        if (
+        if (payload.models.length === 0) return;
+
+        const savedForProvider =
+          (effectiveProvider &&
+            session?.modelSelectionByProvider?.[effectiveProvider]) ||
+          null;
+        const current =
           modelSelection &&
-          payload.models.length > 0 &&
-          !payload.models.some((model) => model.id === modelSelection.id)
-        ) {
-          const first = payload.models[0];
-          if (!first) return;
-          const next: ModelSelection = first.parameters?.[0]?.values[0]
-            ? {
-                id: first.id,
-                params: [
-                  {
-                    id: first.parameters[0].id,
-                    value: first.parameters[0].values[0].value,
-                  },
-                ],
-              }
-            : { id: first.id };
-          void onModelChange(next);
+          payload.models.some((model) => model.id === modelSelection.id)
+            ? modelSelection
+            : null;
+        const restored =
+          savedForProvider &&
+          payload.models.some((model) => model.id === savedForProvider.id)
+            ? savedForProvider
+            : null;
+
+        if (current) return;
+        if (restored) {
+          void onModelChange(restored);
+          return;
         }
+
+        // Primeira vez neste agente: só então cai no primeiro do catálogo
+        const first = payload.models[0];
+        if (!first) return;
+        const next: ModelSelection = first.parameters?.[0]?.values[0]
+          ? {
+              id: first.id,
+              params: [
+                {
+                  id: first.parameters[0].id,
+                  value: first.parameters[0].values[0].value,
+                },
+              ],
+            }
+          : { id: first.id };
+        void onModelChange(next);
       })
       .catch(() => {
         if (!cancelled) setAgentModels([]);
@@ -589,20 +614,16 @@ function AskPageContent() {
       return;
     }
     const title = newSessionTitle.trim() || `Sessão ${workSessions.length + 1}`;
-    const previousSessionId = session?.activeWorkSessionId ?? null;
     setBusy(true);
     setError(null);
     try {
-      // Nova sessão = nova aba limpa; esta aba (e o pedido em curso) permanece.
       const created = await createWorkSession({ projectSlug: slug, title });
       cancelNamingSession();
-      const href = askContextHref(pathname, slug, created.id);
-      window.open(href, "_blank", "noopener,noreferrer");
-      if (previousSessionId && previousSessionId !== created.id) {
-        await activateWorkSession(previousSessionId);
-      }
+      await activateWorkSession(created.id);
       await refreshSession();
       await refreshWorkSessions(slug);
+      didInitialAutoFocusRef.current = true;
+      setOrder(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao criar sessão");
     } finally {
@@ -616,6 +637,7 @@ function AskPageContent() {
     try {
       await activateWorkSession(id);
       await refreshSession();
+      didInitialAutoFocusRef.current = true;
       setOrder(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao trocar sessão");
@@ -637,6 +659,7 @@ function AskPageContent() {
       }
       await refreshSession();
       await refreshWorkSessions(slug);
+      didInitialAutoFocusRef.current = true;
       setOrder(null);
       void refreshHistory();
     } catch (err) {
@@ -704,6 +727,7 @@ function AskPageContent() {
         const next = await clearSession();
         setSession(next);
         setWorkSessions([]);
+        didInitialAutoFocusRef.current = true;
         setOrder(null);
         router.replace(pathname, { scroll: false });
       } catch {
@@ -726,23 +750,25 @@ function AskPageContent() {
     }
   }
 
-  async function onRemoveWorkSession(id: string, title: string) {
-    if (
-      !window.confirm(
-        `Remover a sessão “${title}”? O histórico dos pedidos permanece; o contexto Cursor desta aba deixa de ser usado.`,
-      )
-    ) {
-      return;
-    }
+  function onRemoveWorkSession(id: string, title: string) {
+    setSessionToRemove({ id, title });
+  }
+
+  async function confirmRemoveWorkSession() {
+    if (!sessionToRemove) return;
+    const target = sessionToRemove;
     setBusy(true);
     setError(null);
     try {
-      await deleteWorkSession(id);
+      await deleteWorkSession(target.id);
+      setSessionToRemove(null);
       await refreshSession();
       await refreshWorkSessions(sessionsProjectSlug);
+      didInitialAutoFocusRef.current = true;
       setOrder(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao remover sessão");
+      setSessionToRemove(null);
     } finally {
       setBusy(false);
     }
@@ -1010,14 +1036,36 @@ function AskPageContent() {
     (item) => bucketFor(item) === "running",
   ).length;
 
+  const didInitialAutoFocusRef = useRef(false);
+  const previousWorkSessionIdRef = useRef<string | null | undefined>(undefined);
+
   useEffect(() => {
-    if (order) return;
+    const currentId = session?.activeWorkSessionId ?? null;
+    if (previousWorkSessionIdRef.current === undefined) {
+      if (session) {
+        previousWorkSessionIdRef.current = currentId;
+      }
+      return;
+    }
+    if (previousWorkSessionIdRef.current !== currentId) {
+      previousWorkSessionIdRef.current = currentId;
+      didInitialAutoFocusRef.current = true;
+      setOrder(null);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    if (order || didInitialAutoFocusRef.current) return;
+    if (filteredQueue.length === 0) return;
     const preferred =
-      history.find((item) => bucketFor(item) === "attention") ??
-      history.find((item) => bucketFor(item) === "running") ??
-      history[0];
-    if (preferred) setOrder(preferred);
-  }, [history, order]);
+      filteredQueue.find((item) => bucketFor(item) === "attention") ??
+      filteredQueue.find((item) => bucketFor(item) === "running") ??
+      filteredQueue[0];
+    if (preferred) {
+      didInitialAutoFocusRef.current = true;
+      setOrder(preferred);
+    }
+  }, [filteredQueue, order]);
 
   return (
     <main className="page-grid flex h-dvh max-h-dvh flex-col overflow-hidden bg-[var(--paper)] text-[var(--ink)]">
@@ -1192,7 +1240,7 @@ function AskPageContent() {
                       disabled={busy}
                       title={`Remover ${ws.title}`}
                       aria-label={`Remover ${ws.title}`}
-                      onClick={() => void onRemoveWorkSession(ws.id, ws.title)}
+                      onClick={() => onRemoveWorkSession(ws.id, ws.title)}
                       className={`border-l px-2 py-1 transition disabled:opacity-45 ${
                         active
                           ? "border-white/25 hover:bg-white/15"
@@ -1214,7 +1262,7 @@ function AskPageContent() {
                 }}
               >
                 <label htmlFor="new-session-title" className="sr-only">
-                  Nome da nova aba
+                  Nome da nova sessão
                 </label>
                 <input
                   id="new-session-title"
@@ -1243,8 +1291,8 @@ function AskPageContent() {
                 <button
                   type="submit"
                   disabled={busy}
-                  title="Abrir sessão limpa em nova aba"
-                  aria-label="Abrir sessão limpa em nova aba"
+                  title="Criar e abrir sessão"
+                  aria-label="Criar e abrir sessão"
                   onMouseDown={(e) => e.preventDefault()}
                   className="border-l border-[#111]/12 px-2.5 py-1 text-xs font-medium text-[var(--ink)] transition hover:bg-[#111]/06 disabled:opacity-45"
                 >
@@ -1256,10 +1304,10 @@ function AskPageContent() {
                 type="button"
                 disabled={busy}
                 onClick={startNamingSession}
-                title="Abre uma Ask limpa em nova aba e mantém esta"
+                title="Cria e abre uma sessão limpa nesta Ask"
                 className="shrink-0 rounded-full border border-dashed border-[#111]/28 px-3 py-1 text-xs font-medium text-[var(--muted)] transition hover:border-[#111]/55 hover:text-[var(--ink)] disabled:opacity-45"
               >
-                + Nova aba
+                + Nova sessão
               </button>
             )}
           </div>
@@ -1739,6 +1787,22 @@ function AskPageContent() {
           )}
         </section>
       </div>
+      <ConfirmDialog
+        open={Boolean(sessionToRemove)}
+        title={
+          sessionToRemove
+            ? `Remover a sessão “${sessionToRemove.title}”?`
+            : "Remover sessão?"
+        }
+        description="O histórico dos pedidos permanece; o contexto do agente desta aba deixa de ser usado."
+        confirmLabel="Remover sessão"
+        cancelLabel="Cancelar"
+        busy={busy}
+        busyLabel="Removendo…"
+        tone="danger"
+        onConfirm={() => void confirmRemoveWorkSession()}
+        onCancel={() => setSessionToRemove(null)}
+      />
     </main>
   );
 }

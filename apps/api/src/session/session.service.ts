@@ -84,6 +84,7 @@ export class SessionService {
       activeProjectSlug: slug,
       activeWorkSessionId: keepWorkSession,
       modelSelection: current.modelSelection,
+      modelSelectionByProvider: current.modelSelectionByProvider,
       agentProvider: current.agentProvider,
       updatedAt: new Date().toISOString(),
     };
@@ -95,9 +96,18 @@ export class SessionService {
     selection: ModelSelection | null,
   ): Promise<DeskSessionView> {
     const current = await this.store.read();
+    const byProvider: Partial<Record<AgentBackendId, ModelSelection>> = {
+      ...(current.modelSelectionByProvider ?? {}),
+    };
+    if (current.agentProvider) {
+      if (selection) byProvider[current.agentProvider] = selection;
+      else delete byProvider[current.agentProvider];
+    }
     const session: DeskSession = {
       ...current,
       modelSelection: selection,
+      modelSelectionByProvider:
+        Object.keys(byProvider).length > 0 ? byProvider : null,
       updatedAt: current.updatedAt ?? new Date().toISOString(),
     };
     await this.store.write(session);
@@ -111,9 +121,20 @@ export class SessionService {
       throw new BadRequestException('agentProvider inválido');
     }
     const current = await this.store.read();
+    const byProvider: Partial<Record<AgentBackendId, ModelSelection>> = {
+      ...(current.modelSelectionByProvider ?? {}),
+    };
+    if (current.agentProvider && current.modelSelection) {
+      byProvider[current.agentProvider] = current.modelSelection;
+    }
+    const restored =
+      provider && byProvider[provider] ? byProvider[provider]! : null;
     const session: DeskSession = {
       ...current,
       agentProvider: provider,
+      modelSelection: restored,
+      modelSelectionByProvider:
+        Object.keys(byProvider).length > 0 ? byProvider : null,
       updatedAt: current.updatedAt ?? new Date().toISOString(),
     };
     await this.store.write(session);
@@ -126,6 +147,7 @@ export class SessionService {
       activeProjectSlug: null,
       activeWorkSessionId: null,
       modelSelection: current.modelSelection,
+      modelSelectionByProvider: current.modelSelectionByProvider,
       agentProvider: current.agentProvider,
       updatedAt: null,
     };
@@ -232,6 +254,7 @@ export class SessionService {
         activeProjectSlug: null,
         activeWorkSessionId: null,
         modelSelection: session.modelSelection ?? null,
+        modelSelectionByProvider: session.modelSelectionByProvider ?? null,
         agentProvider,
         updatedAt: session.updatedAt,
         expiresAt: null,
@@ -253,6 +276,7 @@ export class SessionService {
       activeProjectSlug,
       activeWorkSessionId: active ? (session.activeWorkSessionId ?? null) : null,
       modelSelection: session.modelSelection ?? null,
+      modelSelectionByProvider: session.modelSelectionByProvider ?? null,
       agentProvider,
       updatedAt: session.updatedAt,
       expiresAt: Number.isFinite(expiresMs)
