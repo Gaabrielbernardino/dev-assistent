@@ -385,10 +385,10 @@ export function FloatingComposer({
                 title={busy ? "Trabalhando…" : "Enviar pedido"}
                 aria-label={busy ? "Trabalhando…" : "Enviar pedido"}
                 aria-busy={busy || undefined}
-                className={`flex items-center justify-center overflow-hidden rounded-lg bg-fg text-on-fg shadow-card transition hover:bg-fg/85 disabled:cursor-default ${
+                className={`flex items-center justify-center overflow-hidden rounded-lg shadow-card transition disabled:cursor-default ${
                   busy
-                    ? "h-9 w-9 opacity-100"
-                    : "h-8 w-8 disabled:opacity-30"
+                    ? "h-9 w-9 bg-surface text-white opacity-100 hover:bg-surface"
+                    : "h-8 w-8 bg-fg text-on-fg hover:bg-fg/85 disabled:opacity-30"
                 }`}
               >
                 {busy ? (
@@ -398,7 +398,7 @@ export function FloatingComposer({
                     tone="current"
                     interactive={false}
                     label="Pensando"
-                    className="text-on-fg"
+                    className="text-white"
                   />
                 ) : (
                   <SendIcon />
