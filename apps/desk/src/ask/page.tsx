@@ -1719,7 +1719,7 @@ function AskPageContent() {
       <div className="grid min-h-0 w-full flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,0.95fr)_minmax(0,1.1fr)] lg:grid-cols-[minmax(280px,24rem)_minmax(0,1fr)] lg:grid-rows-1">
         <aside
           aria-label="Histórico"
-          className="flex min-h-0 flex-col border-b border-line bg-sidebar lg:border-b-0 lg:border-r"
+          className="flex min-h-0 flex-col overflow-hidden border-b border-line bg-sidebar lg:border-b-0 lg:border-r"
         >
           {sessionsProjectSlug ? (
             <div className="shrink-0 border-b border-line px-3 pb-2.5 pt-3 sm:px-4">
@@ -1949,7 +1949,7 @@ function AskPageContent() {
 
         <section
           aria-label="Mesa de trabalho"
-          className="flex min-h-0 min-w-0 flex-col bg-canvas"
+          className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-canvas"
         >
           {!order ? (
             <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">

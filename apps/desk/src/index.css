@@ -83,18 +83,26 @@
 
 @layer base {
   html {
+    height: 100%;
+    overflow: hidden;
     scroll-behavior: smooth;
   }
 
   body {
     margin: 0;
-    min-height: 100vh;
+    height: 100%;
+    overflow: hidden;
     color: var(--fg);
     background: var(--canvas);
     font-family: var(--font-inter), "Segoe UI", system-ui, sans-serif;
     font-feature-settings: "cv11", "ss01";
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  #root {
+    height: 100%;
+    overflow: hidden;
   }
 
   ::selection {
@@ -472,9 +480,11 @@
   display: none;
 }
 
-/* Scrollbar fina e discreta no histórico (tons do papel/tinta). */
+/* Scrollbar fina e discreta no histórico (tons do papel/tinta).
+ * Sem scrollbar-gutter:stable — no Electron o gutter vazio virava uma
+ * faixa de scroll permanente entre a lista e a mesa. */
 .history-scroll {
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
 }
 
 .history-scroll::-webkit-scrollbar {

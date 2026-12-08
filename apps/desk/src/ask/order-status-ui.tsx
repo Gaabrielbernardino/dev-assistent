@@ -121,12 +121,12 @@ export function StatusPill({
   size?: "sm" | "md";
 }) {
   const orb = orderStatusToOrb(status);
-  const orbSize = size === "md" ? 16 : 14;
+  const orbSize = size === "md" ? 14 : 12;
 
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1 rounded-full font-medium ${statusTone(status)} ${
-        size === "md" ? "px-2.5 py-0.5 text-xs" : "px-2 py-0.5 text-[10px]"
+      className={`inline-flex h-5 shrink-0 items-center gap-1 rounded-full font-medium leading-none ${statusTone(status)} ${
+        size === "md" ? "px-2 text-[11px]" : "px-1.5 text-[10px]"
       }`}
     >
       <StatusOrb state={orb.state} tone={orb.tone} size={orbSize} />
