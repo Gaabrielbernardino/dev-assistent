@@ -9,10 +9,14 @@ import {
 import type {
   ConfirmOrderDto,
   CreateOrderDto,
+  DeferOrderDto,
   FileDiff,
   Order,
   OrderChanges,
+  OrderInbox,
 } from './order.types.js';
+import type { AuditTrailExport } from './audit-export.js';
+import type { ReliabilityMetrics } from '../metrics/reliability.js';
 import { OrdersService } from './orders.service.js';
 
 @Controller('orders')
@@ -23,10 +27,61 @@ export class OrdersController {
   list(
     @Query('projectSlug') projectSlug?: string,
     @Query('workSessionId') workSessionId?: string,
+    @Query('status') status?: string,
   ): Promise<Order[]> {
+    const allowed = new Set([
+      'accepted_stub',
+      'needs_confirmation',
+      'running',
+      'done',
+      'failed',
+      'cancelled',
+      'undone',
+      'error',
+      'rejected',
+    ]);
+    const normalizedStatus = status?.trim();
     return this.ordersService.list({
       projectSlug: projectSlug?.trim() || undefined,
       workSessionId: workSessionId?.trim() || undefined,
+      status:
+        normalizedStatus && allowed.has(normalizedStatus)
+          ? (normalizedStatus as Order['status'])
+          : undefined,
+    });
+  }
+
+  /** Inbox priorizada (confirmações + erros + adiados), agrupada por projeto. */
+  @Get('inbox')
+  inbox(): Promise<OrderInbox> {
+    return this.ordersService.inbox();
+  }
+
+  /** Export da trilha de decisões/eventos (sem segredos/paths). */
+  @Get('export/audit-trail')
+  exportAuditTrail(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('projectSlug') projectSlug?: string,
+  ): Promise<AuditTrailExport> {
+    return this.ordersService.exportAuditTrail({
+      from: from?.trim() || null,
+      to: to?.trim() || null,
+      projectSlug: projectSlug?.trim() || null,
+    });
+  }
+
+  /** Métricas de confiabilidade agregadas (sem dados sensíveis). */
+  @Get('metrics/reliability')
+  reliabilityMetrics(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('projectSlug') projectSlug?: string,
+  ): Promise<ReliabilityMetrics> {
+    return this.ordersService.reliabilityMetrics({
+      from: from?.trim() || null,
+      to: to?.trim() || null,
+      projectSlug: projectSlug?.trim() || null,
     });
   }
 
@@ -64,6 +119,14 @@ export class OrdersController {
   @Post(':id/reject')
   reject(@Param('id') id: string): Promise<Order> {
     return this.ordersService.reject(id);
+  }
+
+  @Post(':id/defer')
+  defer(
+    @Param('id') id: string,
+    @Body() body: DeferOrderDto = {},
+  ): Promise<Order> {
+    return this.ordersService.defer(id, body);
   }
 
   @Post(':id/cancel')

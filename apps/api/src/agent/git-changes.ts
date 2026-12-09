@@ -10,8 +10,8 @@ const execFileAsync = promisify(execFile);
 
 /** Teto de arquivos devolvidos para a UI (o total real vem em `total`). */
 export const MAX_CHANGED_FILES = 500;
-/** Teto do patch de um arquivo enviado para a UI. */
-export const MAX_FILE_DIFF_BYTES = 256 * 1024;
+/** Teto do patch de um arquivo enviado para a UI (arquivo completo com -U alto). */
+export const MAX_FILE_DIFF_BYTES = 1024 * 1024;
 
 export type ChangedFileStatus =
   | 'added'
@@ -189,7 +189,10 @@ export async function listChangedFilesBetween(
     .sort((a, b) => a.path.localeCompare(b.path));
 }
 
-/** Patch unificado de um arquivo entre `from` e `to`. */
+/**
+ * Patch unificado do arquivo inteiro entre `from` e `to`
+ * (`-U` alto = contexto completo, não só o hunk alterado).
+ */
 export async function diffFileBetween(
   cwd: string,
   from: string,
@@ -198,10 +201,12 @@ export async function diffFileBetween(
   oldPath?: string | null,
 ): Promise<FileDiff> {
   const paths = oldPath && oldPath !== filePath ? [oldPath, filePath] : [filePath];
+  // Contexto enorme para a UI mostrar o arquivo completo com +/- nas mudanças.
   const result = await git(cwd, [
     'diff',
     '-M',
     '--no-color',
+    '-U1000000',
     from,
     to,
     '--',

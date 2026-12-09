@@ -1,6 +1,6 @@
 # Dev Assistant (assistente de mesa por voz)
 
-**Etapa atual:** 5 Implementação — Fatia 6 (Landing)
+**Etapa atual:** 5 Implementação — Bets Orca/T3 (governança + confiabilidade)
 **Última atualização:** 2026-12-08
 
 ## Progresso
@@ -20,7 +20,11 @@
 - [x] 3 Orchestrator intent (aceito 2026-12-06)
 - [x] 4 Orders API + confirmação (aceito 2026-12-06)
 - [x] 5 Ask UI com voz (aceito 2026-12-06)
-- [ ] 6 Landing
+- [ ] 6 Landing _(adiada 2026-12-08 — priorizar bets dos relatos Orca/T3)_
+- [x] Ciclo 1 Orca/T3 — contrato `needs_confirmation` + desambiguação + `executionState` (2026-12-08)
+- [x] Ciclo 2 Orca/T3 — erros acionáveis + retry idempotente + retomada + telemetria opt-in (2026-12-08)
+- [x] Ciclo 3 Orca/T3 — painel privacidade + inbox multi-projeto + contexto de decisão (2026-12-08)
+- [x] Ciclo 4 Orca/T3 — export auditoria + métricas + taxonomia interpretação + piloto medido (2026-12-08)
 
 ## Decisões (data, decisão, motivo)
 - 2026-12-06: Nome provisório "Dev Assistant"; controlador por voz de agentes em vários projetos.
@@ -47,7 +51,13 @@
 - 2026-12-08: Shell Electron (`apps/desktop`) — main sobe API (`dist`, sem `--watch`) + orchestrator (sem `--reload`) + mesa Vite; preload `deskAssistant.pickDirectory`; dados em `userData` via `DEV_ASSISTENT_DATA_DIR`.
 - 2026-12-08: Reclaim de pedidos `running` no boot da API (`OrdersService.onModuleInit`) — evita “Em execução” eterno após restart/`nest --watch`; mensagem explícita de interrupção por restart.
 - 2026-12-08: Separação landing × mesa — `apps/web` = Next só landing; `apps/desk` = Vite+React (Ask); Electron carrega Vite `:5173` (dev) ou `desk/dist` (prod). CTAs da landing apontam para o app desktop.
-- 2026-12-08: Commit/push (e “subir/sobe/suba”) após confirmação rodam **git direto na mesa** (`direct-git.ts`), sem Claude/Codex — evita explore/vitest eternos. Prompt do agente reforça “não rode test suite sem pedido”.- 2026-12-08: Mensagem de commit — usuário/agente define na fala (`mensagem: …` / aspas) ou edita no popup de confirmação; git local usa `order.commitMessage`.
+- 2026-12-08: Commit/push (e “subir/sobe/suba”) após confirmação rodam **git direto na mesa** (`direct-git.ts`), sem Claude/Codex — evita explore/vitest eternos. Prompt do agente reforça “não rode test suite sem pedido”.
+- 2026-12-08: Mensagem de commit — usuário/agente define na fala (`mensagem: …` / aspas) ou edita no popup de confirmação; git local usa `order.commitMessage`.
+- 2026-12-08: **Landing (fatia 6) adiada** — focar melhorias alinhadas aos relatos Orca ADE / T3 Code: governança de confirmação, confiabilidade de sessão/erro, privacidade opt-in; ver `reports/Roadmap de bets Dev Assistant.md` e `reports/Backlog técnico por app.md`.
+- 2026-12-08: **Ciclo 1 Orca/T3 fechado** — payload estável `risk`/`reason`/`interpretedAction`/`alternatives`/`highImpact`; UI “Interpretei X — quis Y?” (desk + popup nativo); `ConfirmOrderDto.selectedAlternative`; `executionState` com transições validadas + banner de phase na mesa (sem silêncio). Próximo: Ciclo 2 (privacidade opt-in / Bet T3).
+- 2026-12-08: **Ciclo 2 Orca/T3 fechado** — `errorClass`/`errorNextStep` em falhas; retry idempotente (`retriedFromOrderId`); `GET /orders?status=needs_confirmation` + notificação de retomada no desktop/mesa; telemetria opt-in (`telemetryConsent`/`telemetryEnabled`, default off) com diálogo na 1ª execução; `ORCH_CONFIDENCE_THRESHOLD` calibrável. Próximo: Ciclo 3 (painel privacidade + inbox multi-projeto).
+- 2026-12-08: **Ciclo 3 Orca/T3 fechado** — painel de privacidade com status/listas; `GET /orders/inbox` priorizado por projeto; `POST /orders/:id/defer`; inbox na mesa com confirmar/negar/adiar/retry; card de decisão com branch/alvo/risco (`gitBranch` no Order). Próximo: Ciclo 4 (export de eventos + métricas / integração piloto).
+- 2026-12-08: **Ciclo 4 Orca/T3 fechado** — `GET /orders/export/audit-trail` (JSON mascarado); `GET /orders/metrics/reliability` + painel em Configurações → Confiabilidade; `interpretationErrorCode` no orquestrador; fatia 5.1 tratada como **piloto medido** sobre backends reais já existentes (Cursor/CLI/local — stub removido). Roadmap Orca/T3 dos 4 ciclos concluído.
 
 
 ## Riscos e etapas puladas (com confirmação do usuário)

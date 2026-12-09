@@ -132,6 +132,8 @@ describe('OrdersService.reclaimOrphanedRuns', () => {
     expect(orphan.status).toBe('failed');
     expect(orphan.message).toBe(ORPHANED_RUN_MESSAGE);
     expect(orphan.agentProgress).toBeNull();
+    expect(orphan.errorClass).toBe('transient');
+    expect(orphan.errorNextStep).toMatch(/Tentar de novo/i);
 
     const done = await service.getById('done-1');
     expect(done.status).toBe('done');

@@ -14,6 +14,11 @@ export type OrderStatus =
   | 'rejected';
 
 export type OrderRisk = 'low' | 'medium' | 'high';
+export type OrderErrorClass =
+  | 'transient'
+  | 'permission'
+  | 'ambiguity'
+  | 'fatal';
 export type OrderExecutionState =
   | 'idle'
   | 'processing'
@@ -126,6 +131,19 @@ export type Order = {
   highImpact: boolean;
   status: OrderStatus;
   executionState: OrderExecutionState;
+  /** Classificação acionável quando status=failed|error. */
+  errorClass: OrderErrorClass | null;
+  /** Próximo passo sugerido para a mesa. */
+  errorNextStep: string | null;
+  /** Código de interpretação (orquestrador) — distinto de falha de execução. */
+  interpretationErrorCode: string | null;
+  /** Pedido original quando este veio de retry idempotente. */
+  retriedFromOrderId: string | null;
+  /** Branch git no momento do pedido (contexto de decisão). */
+  gitBranch: string | null;
+  /** Se adiado: volta à fila ativa quando deferredUntil <= agora. */
+  deferredUntil: string | null;
+  deferReason: string | null;
   confirmationPrompt: string | null;
   /** Mensagem de commit proposta/confirmada (git local). */
   commitMessage: string | null;
@@ -173,6 +191,8 @@ export type CreateOrderDto = {
 export type ListOrdersQuery = {
   projectSlug?: string;
   workSessionId?: string;
+  /** Filtra por status exato (ex.: needs_confirmation para retomada). */
+  status?: OrderStatus;
 };
 
 export type ConfirmOrderDto = {
@@ -181,6 +201,61 @@ export type ConfirmOrderDto = {
   projectSlug?: string | null;
   /** Mensagem de commit definida/editada na confirmação. */
   commitMessage?: string | null;
+  /**
+   * Alternativa escolhida na UI (“Interpretei X — quis Y?”).
+   * Pode ser slug de projeto ou ação (review/commit/…).
+   */
+  selectedAlternative?: string | null;
+};
+
+export type DeferOrderDto = {
+  /** Minutos até voltar à fila (default 60, máx 24h). */
+  minutes?: number;
+  reason?: string | null;
+};
+
+export type OrderInboxItem = Order & {
+  /** true se ainda está no período de adiamento. */
+  isDeferred: boolean;
+  priority: number;
+};
+
+export type OrderInboxGroup = {
+  projectSlug: string | null;
+  items: OrderInboxItem[];
+};
+
+export type OrderInbox = {
+  groups: OrderInboxGroup[];
+  total: number;
+};
+
+/** Transições válidas de executionState (phase operacional). */
+export const VALID_EXECUTION_TRANSITIONS: Record<
+  OrderExecutionState,
+  OrderExecutionState[]
+> = {
+  idle: ['processing', 'waiting_confirmation', 'finished'],
+  processing: [
+    'waiting_confirmation',
+    'running',
+    'finished',
+    'retrying',
+  ],
+  waiting_confirmation: [
+    'processing',
+    'running',
+    'finished',
+    'retrying',
+  ],
+  retrying: [
+    'processing',
+    'waiting_confirmation',
+    'running',
+    'finished',
+  ],
+  running: ['finished', 'retrying'],
+  finished: ['processing', 'retrying', 'waiting_confirmation'],
 };
 
 /** Arquivos alterados pelo agente (diff base → resultado, ou → agora se rodando). */

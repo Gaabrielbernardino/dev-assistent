@@ -19,9 +19,12 @@ import {
   confirmOrder,
   createOrder,
   createWorkSession,
+  deferOrder,
   deleteWorkSession,
   getOrder,
+  getOrdersInbox,
   getSettings,
+  updateSettings,
   getSession,
   listAgentBackends,
   listAgentModels,
@@ -45,6 +48,8 @@ import {
   type DeskSession,
   type ModelSelection,
   type Order,
+  type OrderInbox,
+  type OrderInboxItem,
   type Project,
   type WorkSession,
 } from "@/lib/api";
@@ -55,6 +60,7 @@ import {
 import { AuthCodeDialog } from "@/components/AuthCodeDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DecisionDialog } from "@/components/DecisionDialog";
+import { TelemetryConsentDialog } from "@/components/TelemetryConsentDialog";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { WindowChrome } from "@/components/WindowChrome";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
@@ -73,13 +79,16 @@ import {
 import {
   canShowNativeDecisionPrompt,
   closeNativeDecisionPrompt,
+  notifyNativeAttention,
   showNativeDecisionPrompt,
 } from "@/lib/native-decision";
 import { modelBrandIconSrc, providerIconSrc } from "./agent-icons";
 import { BranchPicker } from "./branch-picker";
 import { formatModelSelectionLabel, ModelPicker } from "./model-picker";
-import { ProjectPicker } from "./project-picker";
+import { OrderDiffView } from "./order-diff-view";
+import { OrderFilesPanel } from "./order-files-panel";
 import { ProviderPicker } from "./provider-picker";
+import { WorkspaceEmptyState } from "./workspace-empty-state";
 import { AccountUsageMenu } from "./account-usage-panel";
 import { AgentUsagePanel } from "./agent-usage-ui";
 import { GitTerminalPanel } from "./git-terminal-panel";
@@ -87,8 +96,10 @@ import { ProjectToolingPanel } from "./project-tooling-panel";
 import {
   AgentRunningPanel,
   OrderOutcomeHint,
+  OrderPhaseBanner,
   StatusPill,
 } from "./order-status-ui";
+import { PendingInbox } from "./pending-inbox";
 import { StatusOrb } from "./panel-thinking-orbs";
 import {
   FloatingComposer,
@@ -141,6 +152,8 @@ function AskPageContent() {
   const speech = useSpeechRecognition("pt-BR");
   const [order, setOrder] = useState<Order | null>(null);
   const [history, setHistory] = useState<Order[]>([]);
+  const [inbox, setInbox] = useState<OrderInbox | null>(null);
+  const [sidebarTab, setSidebarTab] = useState<"inbox" | "history">("history");
   const [session, setSession] = useState<DeskSession | null>(null);
   const [busy, setBusy] = useState(false);
   const [deskBooting, setDeskBooting] = useState(true);
@@ -150,10 +163,14 @@ function AskPageContent() {
   const [openProjectTabs, setOpenProjectTabs] = useState<string[]>(() =>
     typeof window !== "undefined" ? readOpenProjectTabs() : [],
   );
+  const [showProjectBootstrap, setShowProjectBootstrap] = useState(false);
+  const [selectedDiffPath, setSelectedDiffPath] = useState<string | null>(null);
   const [workSessions, setWorkSessions] = useState<WorkSession[]>([]);
   const [confirmProjectSlug, setConfirmProjectSlug] = useState("");
   const [confirmCommitMessage, setConfirmCommitMessage] = useState("");
   const [decisionDialogOpen, setDecisionDialogOpen] = useState(false);
+  const [telemetryBusy, setTelemetryBusy] = useState(false);
+  const didNotifyPendingResumeRef = useRef(false);
   const decisionPromptOrderIdRef = useRef<string | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
   const [namingSession, setNamingSession] = useState(false);
@@ -186,6 +203,14 @@ function AskPageContent() {
     null,
   );
 
+  async function refreshInbox() {
+    try {
+      setInbox(await getOrdersInbox());
+    } catch {
+      // inbox é auxiliar
+    }
+  }
+
   async function refreshHistory(scopeOverride?: {
     projectSlug?: string;
     workSessionId?: string;
@@ -209,11 +234,83 @@ function AskPageContent() {
         Object.keys(scope).length > 0 ? scope : undefined,
       );
       setHistory(items.slice(0, 80));
+      void refreshInbox();
     } catch {
       // histórico é auxiliar
     } finally {
       setHistoryLoading(false);
     }
+  }
+
+  async function onInboxDefer(item: OrderInboxItem) {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await deferOrder(item.id, {
+        minutes: 60,
+        reason: "Adiado pela inbox",
+      });
+      if (order?.id === updated.id) setOrder(updated);
+      void refreshHistory();
+      void refreshInbox();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao adiar");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onInboxReject(item: OrderInboxItem) {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await rejectOrder(item.id);
+      if (order?.id === updated.id) setOrder(updated);
+      void refreshHistory();
+      void refreshInbox();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao recusar");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onInboxRetry(item: OrderInboxItem) {
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await retryOrder(item.id);
+      setOrder(created);
+      void refreshHistory();
+      void refreshInbox();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao tentar de novo");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function onInboxConfirm(item: OrderInboxItem) {
+    setOrder(item);
+    setSidebarTab("history");
+    setConfirmProjectSlug(
+      item.projectSlug || session?.activeProjectSlug || "",
+    );
+    void reopenDecisionPromptFor(item);
+  }
+
+  async function reopenDecisionPromptFor(current: Order) {
+    const useNative =
+      canShowNativeDecisionPrompt() &&
+      (appSettings?.nativeDecisionPopup ?? true);
+    if (!useNative) {
+      setDecisionDialogOpen(true);
+      return;
+    }
+    setDecisionDialogOpen(false);
+    decisionPromptOrderIdRef.current = current.id;
+    const result = await openNativeDecisionForOrder(current);
+    await applyNativeDecisionResult(result, current);
   }
 
   async function refreshSession() {
@@ -262,6 +359,15 @@ function AskPageContent() {
       cancelled = true;
     };
   }, []);
+
+  const previousOrderIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const nextId = order?.id ?? null;
+    if (previousOrderIdRef.current !== nextId) {
+      previousOrderIdRef.current = nextId;
+      setSelectedDiffPath(null);
+    }
+  }, [order?.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -882,6 +988,7 @@ function AskPageContent() {
 
   async function onSelectProject(slug: string) {
     if (!slug.trim()) return;
+    setShowProjectBootstrap(false);
     ensureProjectTab(slug);
     setBusy(true);
     setError(null);
@@ -954,6 +1061,18 @@ function AskPageContent() {
       );
     });
     ensureProjectTab(project.slug);
+  }
+
+  async function onBootstrapProjectReady(project: Project) {
+    setShowProjectBootstrap(false);
+    await onProjectCreated(project);
+    await onSelectProject(project.slug);
+  }
+
+  function openProjectBootstrap() {
+    if (deskLocked) return;
+    setOrder(null);
+    setShowProjectBootstrap(true);
   }
 
   async function onProjectDeleted(project: Project) {
@@ -1061,8 +1180,11 @@ function AskPageContent() {
       title: "Decisão necessária",
       body,
       risk: current.risk ?? (current.highImpact ? "high" : "low"),
+      reason: current.reason ?? null,
       interpretedAction:
         current.interpretedAction ?? current.intent ?? null,
+      alternatives: current.alternatives ?? [],
+      gitBranch: current.gitBranch ?? session?.activeBranch ?? null,
       projectSlug: project.slug || null,
       projectName: project.name,
       requireCommitMessage,
@@ -1111,17 +1233,29 @@ function AskPageContent() {
       confirmCommitMessage.trim() ||
       current.commitMessage ||
       null;
+    const selectedAlternative = result.selectedAlternative?.trim() || null;
+    if (selectedAlternative) {
+      const asProject = projects.find((p) => p.slug === selectedAlternative);
+      if (asProject) {
+        setConfirmProjectSlug(asProject.slug);
+      }
+    }
     if (orderNeedsCommitMessage(current) && !commitMessage) {
       setError("Defina a mensagem do commit antes de confirmar.");
       setDecisionDialogOpen(true);
       return;
     }
+    const confirmedProjectSlug =
+      (selectedAlternative &&
+      projects.some((p) => p.slug === selectedAlternative)
+        ? selectedAlternative
+        : null) || projectSlug;
     setBusy(true);
     setError(null);
     // Feedback imediato na mesa enquanto a API confirma/prepara.
     setOrder({
       ...current,
-      projectSlug,
+      projectSlug: confirmedProjectSlug,
       status: "running",
       executionState: "running",
       confirmationPrompt: null,
@@ -1136,7 +1270,11 @@ function AskPageContent() {
     });
     try {
       setOrder(
-        await confirmOrder(current.id, { projectSlug, commitMessage }),
+        await confirmOrder(current.id, {
+          projectSlug: confirmedProjectSlug,
+          commitMessage,
+          selectedAlternative,
+        }),
       );
       void refreshHistory();
       void refreshSession();
@@ -1164,9 +1302,13 @@ function AskPageContent() {
     await applyNativeDecisionResult(result, order);
   }
 
-  async function onConfirm() {
+  async function onConfirm(selectedAlternative?: string | null) {
     if (!order) return;
+    const alt = selectedAlternative?.trim() || null;
+    const altAsProject =
+      alt && projects.some((p) => p.slug === alt) ? alt : null;
     const projectSlug =
+      altAsProject ||
       confirmProjectSlug.trim() ||
       order.projectSlug ||
       session?.activeProjectSlug ||
@@ -1174,6 +1316,9 @@ function AskPageContent() {
     if (!projectSlug) {
       setError("Escolha um projeto antes de confirmar.");
       return;
+    }
+    if (altAsProject) {
+      setConfirmProjectSlug(altAsProject);
     }
     const commitMessage =
       confirmCommitMessage.trim() || order.commitMessage || null;
@@ -1202,7 +1347,11 @@ function AskPageContent() {
     });
     try {
       setOrder(
-        await confirmOrder(previous.id, { projectSlug, commitMessage }),
+        await confirmOrder(previous.id, {
+          projectSlug,
+          commitMessage,
+          selectedAlternative: alt,
+        }),
       );
       void refreshHistory();
       void refreshSession();
@@ -1481,6 +1630,42 @@ function AskPageContent() {
     }
   }, [filteredQueue, order]);
 
+  // Retomada pós-restart: avisa pendências de confirmação uma vez no boot.
+  useEffect(() => {
+    if (didNotifyPendingResumeRef.current) return;
+    const pending = filteredQueue.filter(
+      (item) => item.status === "needs_confirmation",
+    );
+    if (pending.length === 0) return;
+    didNotifyPendingResumeRef.current = true;
+    void notifyNativeAttention({
+      title:
+        pending.length === 1
+          ? "Confirmação pendente"
+          : `${pending.length} confirmações pendentes`,
+      body:
+        pending[0]?.confirmationPrompt?.trim() ||
+        "Há pedidos aguardando sua decisão após reinício.",
+    });
+  }, [filteredQueue]);
+
+  async function saveTelemetryConsent(accepted: boolean) {
+    setTelemetryBusy(true);
+    try {
+      const next = await updateSettings({
+        telemetryConsent: accepted ? "accepted" : "declined",
+        telemetryEnabled: accepted,
+      });
+      setAppSettings(next);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao salvar privacidade",
+      );
+    } finally {
+      setTelemetryBusy(false);
+    }
+  }
+
   const deskProject = projects.find(
     (project) => project.slug === session?.activeProjectSlug,
   );
@@ -1577,16 +1762,31 @@ function AskPageContent() {
                 })
               )}
             </div>
-            <ProjectPicker
-              projects={projects}
-              activeSlug={session?.activeProjectSlug}
+            <button
+              type="button"
               disabled={deskLocked}
-              triggerMode="plus"
-              onSelect={(slug) => onSelectProject(slug)}
-              onOpenInNewTab={(slug) => onOpenProjectInNewTab(slug)}
-              onCreated={(project) => onProjectCreated(project)}
-              onDeleted={(project) => onProjectDeleted(project)}
-            />
+              onClick={openProjectBootstrap}
+              title="Abrir ou adicionar projeto"
+              aria-label="Abrir ou adicionar projeto"
+              aria-pressed={showProjectBootstrap}
+              className={`inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-lg border px-2 text-sm font-semibold text-fg transition disabled:opacity-45 ${
+                showProjectBootstrap
+                  ? "border-accent bg-accent-soft text-accent"
+                  : "border-line-strong bg-subtle hover:border-accent hover:bg-accent-soft hover:text-accent"
+              }`}
+            >
+              <svg
+                aria-hidden
+                viewBox="0 0 16 16"
+                className="h-4 w-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+              >
+                <path d="M8 3.5v9M3.5 8h9" />
+              </svg>
+            </button>
           </div>
 
           <div className="desk-no-drag ml-auto flex h-full shrink-0 items-center gap-1.5 pl-1">
@@ -1716,7 +1916,13 @@ function AskPageContent() {
         )}
       </header>
 
-      <div className="grid min-h-0 w-full flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,0.95fr)_minmax(0,1.1fr)] lg:grid-cols-[minmax(280px,24rem)_minmax(0,1fr)] lg:grid-rows-1">
+      <div
+        className={`grid min-h-0 w-full flex-1 grid-cols-[minmax(0,1fr)] lg:grid-rows-1 ${
+          order && !showProjectBootstrap
+            ? "grid-rows-[minmax(0,0.7fr)_minmax(0,1fr)_minmax(12rem,0.7fr)] lg:grid-cols-[minmax(260px,22rem)_minmax(0,1fr)_minmax(220px,18rem)]"
+            : "grid-rows-[minmax(0,0.95fr)_minmax(0,1.1fr)] lg:grid-cols-[minmax(280px,24rem)_minmax(0,1fr)]"
+        }`}
+      >
         <aside
           aria-label="Histórico"
           className="flex min-h-0 flex-col overflow-hidden border-b border-line bg-sidebar lg:border-b-0 lg:border-r"
@@ -1852,19 +2058,64 @@ function AskPageContent() {
           ) : null}
 
           <div className="flex h-11 shrink-0 items-center justify-between gap-2 px-4">
-            <h1 className="text-sm font-semibold tracking-tight">Pedidos</h1>
-            {filteredQueue.length > 0 ? (
-              <span className="ui-badge bg-subtle text-fg-muted tabular-nums">
-                {filteredQueue.length}
-              </span>
-            ) : null}
+            <div className="flex items-center gap-1 rounded-lg border border-line bg-subtle/60 p-0.5">
+              <button
+                type="button"
+                onClick={() => setSidebarTab("history")}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                  sidebarTab === "history"
+                    ? "bg-surface text-fg shadow-card"
+                    : "text-fg-muted hover:text-fg"
+                }`}
+              >
+                Pedidos
+                {filteredQueue.length > 0 ? (
+                  <span className="ml-1 tabular-nums text-fg-muted">
+                    {filteredQueue.length}
+                  </span>
+                ) : null}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSidebarTab("inbox")}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                  sidebarTab === "inbox"
+                    ? "bg-surface text-fg shadow-card"
+                    : "text-fg-muted hover:text-fg"
+                }`}
+              >
+                Inbox
+                {(inbox?.total ?? 0) > 0 ? (
+                  <span className="ml-1 tabular-nums text-fg-muted">
+                    {inbox!.total}
+                  </span>
+                ) : null}
+              </button>
+            </div>
           </div>
 
           <div
             ref={queueScrollRef}
             className="history-scroll flex min-h-0 flex-1 flex-col overflow-y-auto"
           >
-            <div className="flex-1 px-2 pb-3 sm:px-3">
+            {sidebarTab === "inbox" ? (
+              <PendingInbox
+                inbox={inbox}
+                projects={projects}
+                selectedId={order?.id}
+                busy={busy}
+                onSelect={(item) => setOrder(item)}
+                onConfirm={(item) => onInboxConfirm(item)}
+                onReject={(item) => void onInboxReject(item)}
+                onDefer={(item) => void onInboxDefer(item)}
+                onRetry={(item) => void onInboxRetry(item)}
+              />
+            ) : null}
+            <div
+              className={`flex-1 px-2 pb-3 sm:px-3 ${
+                sidebarTab === "history" ? "" : "hidden"
+              }`}
+            >
               {historyLoading && datedQueue.length === 0 ? (
                 <SkeletonListRows count={5} />
               ) : datedQueue.length === 0 ? (
@@ -1951,43 +2202,29 @@ function AskPageContent() {
           aria-label="Mesa de trabalho"
           className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-canvas"
         >
-          {!order ? (
-            <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
-              <span className="relative h-20 w-20">
-                <AnimatedMascot mood={mascotMood} className="h-full w-full" />
-              </span>
-              <div className="space-y-1.5">
-                <p className="text-lg font-semibold tracking-tight">
-                  Nenhum pedido em foco
-                </p>
-                <p className="max-w-sm text-sm leading-relaxed text-fg-muted">
-                  Crie um pedido no painel ao lado ou escolha um do histórico.
-                  Aqui você acompanha confirmação, execução e resultado.
-                </p>
-              </div>
-              <ul className="mt-2 grid w-full max-w-xl gap-2 text-left sm:grid-cols-3">
-                {[
-                  ["1", "Peça", "Por texto, voz ou anexo."],
-                  ["2", "Confirme", "Ações de alto impacto pedem seu sim."],
-                  ["3", "Acompanhe", "Progresso e resultado ao vivo."],
-                ].map(([n, title, body]) => (
-                  <li key={n} className="ui-card px-3.5 py-3">
-                    <span className="flex h-5 w-5 items-center justify-center rounded-md bg-subtle font-mono text-[11px] font-semibold text-fg-muted">
-                      {n}
-                    </span>
-                    <p className="mt-2 text-sm font-medium">{title}</p>
-                    <p className="mt-0.5 text-xs leading-relaxed text-fg-muted">
-                      {body}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            </div>
+          {!order || showProjectBootstrap ? (
+            <WorkspaceEmptyState
+              hasActiveProject={Boolean(session?.activeProjectSlug)}
+              forceOpenProjects={
+                showProjectBootstrap || !session?.activeProjectSlug
+              }
+              projects={projects}
+              mascotMood={mascotMood}
+              disabled={deskLocked}
+              onReady={onBootstrapProjectReady}
+              onSelectExisting={(slug) => onSelectProject(slug)}
+            />
+          ) : selectedDiffPath ? (
+            <OrderDiffView
+              orderId={order.id}
+              path={selectedDiffPath}
+              onClose={() => setSelectedDiffPath(null)}
+            />
           ) : (
             <>
               {/* Cabeçalho do pedido em foco (fixo, ações sempre visíveis) */}
               <div className="shrink-0 border-b border-line bg-surface px-4 py-4 sm:px-6">
-                <div className="mx-auto flex w-full max-w-4xl flex-wrap items-start justify-between gap-x-4 gap-y-3">
+                <div className="mx-auto flex w-full max-w-3xl flex-wrap items-start justify-between gap-x-4 gap-y-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
                       <span className="tabular-nums">
@@ -2079,7 +2316,7 @@ function AskPageContent() {
               </div>
 
               <div className="history-scroll min-h-0 flex-1 overflow-y-auto">
-                <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 py-5 sm:px-6">
+                <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-5 sm:px-6">
                   {order.message &&
                   order.status !== "rejected" &&
                   order.status !== "running" ? (
@@ -2090,6 +2327,10 @@ function AskPageContent() {
                   ) : null}
 
                   <OrderOutcomeHint order={order} />
+
+                  {order.status !== "running" ? (
+                    <OrderPhaseBanner order={order} />
+                  ) : null}
 
                   {order.status === "needs_confirmation" ? (
                     <div className="flex items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/8 px-3.5 py-3">
@@ -2108,6 +2349,37 @@ function AskPageContent() {
                             {order.confirmationPrompt ??
                               "Confirma este pedido de alto impacto?"}
                           </p>
+                          <p className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-fg/55">
+                            {order.interpretedAction || order.intent ? (
+                              <span>
+                                Alvo:{" "}
+                                {order.interpretedAction || order.intent}
+                              </span>
+                            ) : null}
+                            {order.projectSlug ? (
+                              <span>Projeto: {order.projectSlug}</span>
+                            ) : null}
+                            {(order.gitBranch || session?.activeBranch) && (
+                              <span className="font-mono">
+                                {order.gitBranch || session?.activeBranch}
+                              </span>
+                            )}
+                            {order.risk ? (
+                              <span>
+                                Risco:{" "}
+                                {order.risk === "high"
+                                  ? "alto"
+                                  : order.risk === "medium"
+                                    ? "médio"
+                                    : "baixo"}
+                              </span>
+                            ) : null}
+                          </p>
+                          {order.reason ? (
+                            <p className="mt-1 line-clamp-2 text-[11px] text-fg/55">
+                              {order.reason}
+                            </p>
+                          ) : null}
                         </div>
                       </div>
                       <button
@@ -2373,7 +2645,20 @@ function AskPageContent() {
             </>
           )}
         </section>
+        {order && !showProjectBootstrap ? (
+          <OrderFilesPanel
+            order={order}
+            selectedPath={selectedDiffPath}
+            onSelectPath={setSelectedDiffPath}
+          />
+        ) : null}
       </div>
+      <TelemetryConsentDialog
+        open={appSettings?.telemetryConsent === "unset"}
+        busy={telemetryBusy}
+        onAccept={() => void saveTelemetryConsent(true)}
+        onDecline={() => void saveTelemetryConsent(false)}
+      />
       <DecisionDialog
         open={
           Boolean(order?.status === "needs_confirmation") && decisionDialogOpen
@@ -2387,6 +2672,8 @@ function AskPageContent() {
         interpretedAction={
           order?.interpretedAction ?? order?.intent ?? null
         }
+        alternatives={order?.alternatives ?? []}
+        gitBranch={order?.gitBranch ?? session?.activeBranch ?? null}
         projectSlug={confirmProjectSlug}
         projectLabel={
           projects.find((project) => project.slug === confirmProjectSlug)
@@ -2396,7 +2683,14 @@ function AskPageContent() {
         commitMessage={confirmCommitMessage}
         onCommitMessageChange={setConfirmCommitMessage}
         busy={busy}
-        onConfirm={() => void onConfirm()}
+        onConfirm={(selectedAlternative) =>
+          void onConfirm(selectedAlternative)
+        }
+        onSelectAlternative={(alt) => {
+          if (projects.some((p) => p.slug === alt)) {
+            setConfirmProjectSlug(alt);
+          }
+        }}
         onReject={() => void onReject()}
         onDismiss={() => setDecisionDialogOpen(false)}
       />

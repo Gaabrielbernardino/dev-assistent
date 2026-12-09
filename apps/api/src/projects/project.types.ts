@@ -24,6 +24,21 @@ export type CreateProjectDto = {
   localPath?: string;
 };
 
+/** Cria pasta vazia sob parentPath e cadastra o projeto. */
+export type CreateBlankProjectDto = {
+  name: string;
+  speakableAlias?: string;
+  parentPath: string;
+};
+
+/** Clona um repositório sob parentPath e cadastra o projeto. */
+export type CloneProjectDto = {
+  repoUrl: string;
+  parentPath: string;
+  name?: string;
+  speakableAlias?: string;
+};
+
 export type UpdateProjectDto = {
   name?: string;
   speakableAlias?: string;

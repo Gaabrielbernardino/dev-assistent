@@ -23,6 +23,7 @@ import {
 } from '../agent/direct-git.js';
 import {
   captureUndoBaseline,
+  getCurrentBranch,
   restoreUndoBaseline,
 } from '../agent/git-undo.js';
 import {
@@ -40,16 +41,52 @@ import {
   attachmentsToCreateDto,
   saveOrderAttachments,
 } from './order-attachments.js';
+import {
+  buildAuditTrailExport,
+  type AuditTrailExport,
+} from './audit-export.js';
+import { classifyOrderFailure } from './order-errors.js';
+import {
+  computeReliabilityMetrics,
+  type ReliabilityMetrics,
+} from '../metrics/reliability.js';
 import type {
   ConfirmOrderDto,
   CreateOrderDto,
+  DeferOrderDto,
   FileDiff,
   ListOrdersQuery,
   Order,
   OrderChanges,
+  OrderExecutionState,
+  OrderInbox,
+  OrderInboxItem,
+  OrderStatus,
 } from './order.types.js';
-import { RETRYABLE_ORDER_STATUSES } from './order.types.js';
+import {
+  RETRYABLE_ORDER_STATUSES,
+  VALID_EXECUTION_TRANSITIONS,
+} from './order.types.js';
 import { OrdersStore } from './orders.store.js';
+
+const ACTIVE_RETRY_CHILD_STATUSES: OrderStatus[] = [
+  'needs_confirmation',
+  'accepted_stub',
+  'running',
+];
+
+const ACTION_ALTERNATIVE_INTENTS = new Set([
+  'review',
+  'implement',
+  'question',
+  'commit',
+  'push',
+  'merge',
+  'delete',
+  'deploy',
+  'unknown',
+  'commit e push',
+]);
 
 export const ORPHANED_RUN_MESSAGE =
   'Execução interrompida: a API reiniciou. O processo do agente não sobrevive ao restart.';
@@ -83,12 +120,15 @@ export class OrdersService implements OnModuleInit {
         if (order.status !== 'running') return order;
         reclaimed += 1;
         changed = true;
+        const classified = classifyOrderFailure({ kind: 'orphan' });
         return {
           ...order,
           status: 'failed' as const,
           executionState: 'finished' as const,
           message: ORPHANED_RUN_MESSAGE,
           agentSummary: ORPHANED_RUN_MESSAGE,
+          errorClass: classified.errorClass,
+          errorNextStep: classified.errorNextStep,
           agentProgress: null,
           updatedAt: now,
         };
@@ -106,6 +146,7 @@ export class OrdersService implements OnModuleInit {
   async list(query: ListOrdersQuery = {}): Promise<Order[]> {
     const projectSlug = query.projectSlug?.trim();
     const workSessionId = query.workSessionId?.trim();
+    const status = query.status;
 
     let orders = (await this.store.readAll()).map((order) =>
       this.normalize(order),
@@ -115,6 +156,10 @@ export class OrdersService implements OnModuleInit {
       orders = orders.filter((item) => item.workSessionId === workSessionId);
     } else if (projectSlug) {
       orders = orders.filter((item) => item.projectSlug === projectSlug);
+    }
+
+    if (status) {
+      orders = orders.filter((item) => item.status === status);
     }
 
     return orders.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -139,6 +184,7 @@ export class OrdersService implements OnModuleInit {
     const orderId = randomUUID();
 
     if (!utterance && attachmentInputs.length === 0) {
+      const classified = classifyOrderFailure({ kind: 'empty' });
       const order = this.normalize({
         id: orderId,
         utterance: '',
@@ -153,6 +199,13 @@ export class OrdersService implements OnModuleInit {
         highImpact: false,
         status: 'error',
         executionState: 'finished',
+        errorClass: classified.errorClass,
+        errorNextStep: classified.errorNextStep,
+        interpretationErrorCode: 'empty_utterance',
+        retriedFromOrderId: null,
+        gitBranch: null,
+        deferredUntil: null,
+        deferReason: null,
         confirmationPrompt: null,
         commitMessage: null,
         message: 'Pedido vazio',
@@ -296,6 +349,33 @@ export class OrdersService implements OnModuleInit {
       highImpact: interpreted.highImpact,
       status,
       executionState,
+      errorClass:
+        interpreted.status === 'error'
+          ? classifyOrderFailure({
+              kind:
+                interpreted.interpretationErrorCode === 'unknown_project'
+                  ? 'no_project'
+                  : interpreted.interpretationErrorCode === 'empty_utterance'
+                    ? 'empty'
+                    : 'ambiguity',
+            }).errorClass
+          : null,
+      errorNextStep:
+        interpreted.status === 'error'
+          ? classifyOrderFailure({
+              kind:
+                interpreted.interpretationErrorCode === 'unknown_project'
+                  ? 'no_project'
+                  : interpreted.interpretationErrorCode === 'empty_utterance'
+                    ? 'empty'
+                    : 'ambiguity',
+            }).errorNextStep
+          : null,
+      interpretationErrorCode: interpreted.interpretationErrorCode ?? null,
+      retriedFromOrderId: null,
+      gitBranch: await this.resolveGitBranch(interpreted.projectSlug),
+      deferredUntil: null,
+      deferReason: null,
       confirmationPrompt,
       commitMessage,
       message,
@@ -327,9 +407,112 @@ export class OrdersService implements OnModuleInit {
     return order;
   }
 
+  async exportAuditTrail(filters: {
+    from?: string | null;
+    to?: string | null;
+    projectSlug?: string | null;
+  } = {}): Promise<AuditTrailExport> {
+    const orders = (await this.store.readAll()).map((order) =>
+      this.normalize(order),
+    );
+    return buildAuditTrailExport(orders, filters);
+  }
+
+  async reliabilityMetrics(filters: {
+    from?: string | null;
+    to?: string | null;
+    projectSlug?: string | null;
+  } = {}): Promise<ReliabilityMetrics> {
+    const orders = (await this.store.readAll()).map((order) =>
+      this.normalize(order),
+    );
+    return computeReliabilityMetrics(orders, filters);
+  }
+
+  /** Inbox multi-projeto: confirmações, erros e adiados, ordenados por prioridade. */
+  async inbox(): Promise<OrderInbox> {
+    const now = Date.now();
+    const orders = (await this.store.readAll()).map((order) =>
+      this.normalize(order),
+    );
+
+    const pending = orders.filter((order) =>
+      this.isInboxCandidate(order, now),
+    );
+
+    const items: OrderInboxItem[] = pending.map((order) => {
+      const isDeferred = this.isStillDeferred(order, now);
+      return {
+        ...order,
+        isDeferred,
+        priority: this.inboxPriority(order, isDeferred),
+      };
+    });
+
+    items.sort((a, b) => {
+      if (b.priority !== a.priority) return b.priority - a.priority;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
+
+    const groupMap = new Map<string | null, OrderInboxItem[]>();
+    for (const item of items) {
+      const key = item.projectSlug;
+      const list = groupMap.get(key) ?? [];
+      list.push(item);
+      groupMap.set(key, list);
+    }
+
+    const groups = Array.from(groupMap.entries()).map(
+      ([projectSlug, groupItems]) => ({
+        projectSlug,
+        items: groupItems,
+      }),
+    );
+
+    // Projetos com maior prioridade no topo (max do grupo).
+    groups.sort((a, b) => {
+      const pa = a.items[0]?.priority ?? 0;
+      const pb = b.items[0]?.priority ?? 0;
+      if (pb !== pa) return pb - pa;
+      return (a.projectSlug ?? '').localeCompare(b.projectSlug ?? '');
+    });
+
+    return { groups, total: items.length };
+  }
+
+  async defer(id: string, body: DeferOrderDto = {}): Promise<Order> {
+    const minutesRaw = body.minutes ?? 60;
+    const minutes = Math.min(Math.max(Math.floor(minutesRaw), 5), 24 * 60);
+    const reason = body.reason?.trim() || null;
+    const deferredUntil = new Date(Date.now() + minutes * 60_000).toISOString();
+
+    const updatedList = await this.store.update((orders) => {
+      const index = orders.findIndex((item) => item.id === id);
+      if (index < 0) {
+        throw new NotFoundException('Pedido não encontrado');
+      }
+      const current = this.normalize(orders[index]);
+      if (current.status !== 'needs_confirmation') {
+        throw new ConflictException(
+          'Só é possível adiar pedidos em needs_confirmation',
+        );
+      }
+      orders[index] = {
+        ...current,
+        deferredUntil,
+        deferReason: reason ?? `Adiado por ${minutes} min`,
+        message: `Adiado até ${new Date(deferredUntil).toLocaleString('pt-BR')}`,
+        updatedAt: new Date().toISOString(),
+      };
+      return orders;
+    });
+
+    return this.normalize(updatedList.find((item) => item.id === id)!);
+  }
+
   /**
    * Reenvia o mesmo pedido (texto + anexos + contexto) como um novo Order.
-   * Só para falha/erro/cancelado/rejeitado — gates de confirmação rodam de novo.
+   * Idempotente: se já existe filho ativo deste retry, devolve o existente.
    */
   async retry(id: string): Promise<Order> {
     const current = await this.getById(id);
@@ -343,8 +526,22 @@ export class OrdersService implements OnModuleInit {
       throw new BadRequestException('Pedido original está vazio.');
     }
 
+    const existingChild = (await this.store.readAll())
+      .map((order) => this.normalize(order))
+      .find(
+        (order) =>
+          order.retriedFromOrderId === id &&
+          (ACTIVE_RETRY_CHILD_STATUSES.includes(order.status) ||
+            order.executionState === 'retrying' ||
+            order.executionState === 'processing' ||
+            order.executionState === 'waiting_confirmation'),
+      );
+    if (existingChild) {
+      return existingChild;
+    }
+
     const attachments = await attachmentsToCreateDto(current.attachments);
-    return this.create({
+    const created = await this.create({
       utterance:
         utterance || 'Analise os arquivos anexados a este pedido.',
       source: current.source,
@@ -352,6 +549,18 @@ export class OrdersService implements OnModuleInit {
       workSessionId: current.workSessionId,
       attachments,
     });
+
+    const patch: Partial<Order> = {
+      retriedFromOrderId: id,
+    };
+    if (
+      created.executionState === 'processing' ||
+      created.executionState === 'waiting_confirmation'
+    ) {
+      patch.executionState = 'retrying';
+      patch.message = created.message ?? 'Tentando de novo…';
+    }
+    return this.patchOrder(created.id, patch);
   }
 
   async confirm(
@@ -363,6 +572,7 @@ export class OrdersService implements OnModuleInit {
     }
     const overrideSlug = body.projectSlug?.trim() || null;
     const overrideCommitMessage = body.commitMessage?.trim() || null;
+    const selectedAlternative = body.selectedAlternative?.trim() || null;
     const settings = await this.settingsService.get();
 
     await this.store.update(async (orders) => {
@@ -378,7 +588,13 @@ export class OrdersService implements OnModuleInit {
         );
       }
 
-      let projectSlug = overrideSlug ?? current.projectSlug;
+      const resolvedAlt = await this.resolveSelectedAlternative(
+        selectedAlternative,
+        current,
+      );
+
+      let projectSlug =
+        overrideSlug ?? resolvedAlt.projectSlug ?? current.projectSlug;
       if (!projectSlug) {
         projectSlug = await this.sessionService.getActiveProjectSlug();
       }
@@ -397,22 +613,42 @@ export class OrdersService implements OnModuleInit {
         current.projectSlug === projectSlug ? current.workSessionId : null,
       );
 
+      const nextState = this.transitionExecutionState(
+        current.executionState,
+        'processing',
+        current.id,
+      );
+
       const decidedAt = new Date().toISOString();
       orders[index] = {
         ...current,
         projectSlug,
         workSessionId,
+        intent: resolvedAlt.intent ?? current.intent,
+        interpretedAction:
+          resolvedAlt.interpretedAction ?? current.interpretedAction,
         status: 'accepted_stub',
-        executionState: 'processing',
+        executionState: nextState,
         confirmationPrompt: null,
+        deferredUntil: null,
+        deferReason: null,
         commitMessage:
           overrideCommitMessage || current.commitMessage || null,
-        message: `Confirmado pelo usuário (${projectSlug})`,
+        message: selectedAlternative
+          ? `Confirmado com alternativa “${selectedAlternative}” (${projectSlug})`
+          : `Confirmado pelo usuário (${projectSlug})`,
         decisionAudit: settings.recordDecisionAudit
           ? this.buildDecisionAudit({
               action: 'confirm',
               decidedAt,
-              order: current,
+              order: {
+                ...current,
+                interpretedAction:
+                  resolvedAlt.interpretedAction ?? current.interpretedAction,
+                reason: selectedAlternative
+                  ? `Alternativa escolhida: ${selectedAlternative}`
+                  : current.reason,
+              },
               projectSlug,
               workSessionId,
             })
@@ -720,10 +956,13 @@ export class OrdersService implements OnModuleInit {
     const normalized = this.normalize(current);
 
     if (!normalized.projectSlug) {
+      const classified = classifyOrderFailure({ kind: 'no_project' });
       return this.patchOrder(orderId, {
         status: 'failed',
         executionState: 'finished',
         message: 'Pedido sem projeto — não é possível executar no Cursor.',
+        errorClass: classified.errorClass,
+        errorNextStep: classified.errorNextStep,
       });
     }
 
@@ -786,11 +1025,14 @@ export class OrdersService implements OnModuleInit {
       this.logger.error(
         `prepareAndExecute falhou (${orderId}): ${error?.stack || error}`,
       );
+      const classified = classifyOrderFailure({ kind: 'prepare' });
       void this.patchOrder(orderId, {
         status: 'failed',
         executionState: 'finished',
         message: 'Falha ao preparar a execução.',
         agentSummary: String(error?.message || error),
+        errorClass: classified.errorClass,
+        errorNextStep: classified.errorNextStep,
       });
     });
 
@@ -844,8 +1086,10 @@ export class OrdersService implements OnModuleInit {
       const steps = status.installSteps
         .map((step, i) => `${i + 1}. ${step}`)
         .join('\n');
+      const classified = classifyOrderFailure({ kind: 'cli_unready' });
       await this.patchOrder(orderId, {
         status: 'failed',
+        executionState: 'finished',
         agentProvider: input.backendId,
         message: `${input.backendLabel} não está pronto neste ambiente.`,
         agentSummary: [
@@ -857,6 +1101,8 @@ export class OrdersService implements OnModuleInit {
           `Docs: ${status.docsUrl}`,
           `Verificar: ${status.verifyCommand}`,
         ].join('\n'),
+        errorClass: classified.errorClass,
+        errorNextStep: classified.errorNextStep,
       });
       return;
     }
@@ -991,14 +1237,101 @@ export class OrdersService implements OnModuleInit {
       if (index < 0) {
         throw new NotFoundException('Pedido não encontrado');
       }
+      const current = this.normalize(orders[index]);
+      const nextPatch = { ...patch };
+      if (nextPatch.executionState) {
+        nextPatch.executionState = this.transitionExecutionState(
+          current.executionState,
+          nextPatch.executionState,
+          orderId,
+        );
+      }
       orders[index] = {
-        ...this.normalize(orders[index]),
-        ...patch,
+        ...current,
+        ...nextPatch,
         updatedAt: new Date().toISOString(),
       };
       return orders;
     });
     return this.normalize(updatedList.find((item) => item.id === orderId)!);
+  }
+
+  /**
+   * Valida e aplica transição de phase/executionState.
+   * Transição inválida é logada e ainda assim aplicada (não trava o pedido).
+   */
+  private transitionExecutionState(
+    from: OrderExecutionState,
+    to: OrderExecutionState,
+    orderId: string,
+  ): OrderExecutionState {
+    if (from === to) return to;
+    const allowed = VALID_EXECUTION_TRANSITIONS[from] ?? [];
+    if (!allowed.includes(to)) {
+      this.logger.warn(
+        `Transição de phase inválida em ${orderId}: ${from} → ${to}`,
+      );
+    }
+    return to;
+  }
+
+  /** Interpreta alternativa da UI: slug de projeto ou ação. */
+  private async resolveSelectedAlternative(
+    selected: string | null,
+    current: Order,
+  ): Promise<{
+    projectSlug: string | null;
+    intent: string | null;
+    interpretedAction: string | null;
+  }> {
+    if (!selected) {
+      return {
+        projectSlug: null,
+        intent: null,
+        interpretedAction: null,
+      };
+    }
+
+    const normalized = selected.toLowerCase();
+    // Ações conhecidas têm prioridade sobre slug de projeto (ex.: "review").
+    if (ACTION_ALTERNATIVE_INTENTS.has(normalized)) {
+      if (normalized === 'commit e push') {
+        return {
+          projectSlug: null,
+          intent: 'commit',
+          interpretedAction: 'commit e push',
+        };
+      }
+      return {
+        projectSlug: null,
+        intent: normalized,
+        interpretedAction: normalized,
+      };
+    }
+
+    const asProject = await this.projectsService.getBySlug(selected);
+    if (asProject && asProject.slug === selected) {
+      return {
+        projectSlug: asProject.slug,
+        intent: null,
+        interpretedAction: null,
+      };
+    }
+
+    // Alternativa livre: trata como ação interpretada se estava na lista.
+    if (current.alternatives.includes(selected)) {
+      return {
+        projectSlug: null,
+        intent: current.intent,
+        interpretedAction: selected,
+      };
+    }
+
+    return {
+      projectSlug: null,
+      intent: null,
+      interpretedAction: null,
+    };
   }
 
   private async executeInBackground(
@@ -1166,6 +1499,16 @@ export class OrdersService implements OnModuleInit {
           : result.agentProvider
             ? getAgentBackend(result.agentProvider).label
             : 'agente';
+      const failedMessage = result.stalled
+        ? 'Agente sem resposta — interrompido automaticamente.'
+        : `Falha ao executar no ${providerLabel}.`;
+      const classified = result.ok
+        ? null
+        : classifyOrderFailure({
+            kind: result.stalled ? 'stalled' : 'agent',
+            message: failedMessage,
+            summary: result.summary,
+          });
       orders[index] = {
         ...current,
         changesResultTree: changesResultTree ?? current.changesResultTree,
@@ -1173,9 +1516,7 @@ export class OrdersService implements OnModuleInit {
         executionState: 'finished',
         message: result.ok
           ? `Pedido executado no ${providerLabel}.`
-          : result.stalled
-            ? 'Agente sem resposta — interrompido automaticamente.'
-            : `Falha ao executar no ${providerLabel}.`,
+          : failedMessage,
         agentSummary: result.summary,
         followUps: result.ok ? followUps : [],
         agentProgress: null,
@@ -1183,6 +1524,8 @@ export class OrdersService implements OnModuleInit {
         agentProvider: result.agentProvider ?? current.agentProvider,
         agentRunId: result.runId ?? null,
         agentId: result.ok ? (result.agentId ?? current.agentId) : null,
+        errorClass: result.ok ? null : classified!.errorClass,
+        errorNextStep: result.ok ? null : classified!.errorNextStep,
         updatedAt: new Date().toISOString(),
       };
       return orders;
@@ -1233,6 +1576,13 @@ export class OrdersService implements OnModuleInit {
       alternatives: Array.isArray(order.alternatives) ? order.alternatives : [],
       executionState:
         order.executionState ?? this.executionStateForStatus(order.status),
+      errorClass: order.errorClass ?? null,
+      errorNextStep: order.errorNextStep ?? null,
+      interpretationErrorCode: order.interpretationErrorCode ?? null,
+      retriedFromOrderId: order.retriedFromOrderId ?? null,
+      gitBranch: order.gitBranch ?? null,
+      deferredUntil: order.deferredUntil ?? null,
+      deferReason: order.deferReason ?? null,
       agentSummary: order.agentSummary ?? null,
       followUps: Array.isArray(order.followUps) ? order.followUps : [],
       agentProgress: order.agentProgress ?? null,
@@ -1296,5 +1646,46 @@ export class OrdersService implements OnModuleInit {
       default:
         return 'idle';
     }
+  }
+
+  private async resolveGitBranch(
+    projectSlug: string | null | undefined,
+  ): Promise<string | null> {
+    if (!projectSlug) return null;
+    try {
+      const project = await this.projectsService.getBySlug(projectSlug);
+      if (!project?.localPath) return null;
+      return await getCurrentBranch(project.localPath);
+    } catch {
+      return null;
+    }
+  }
+
+  private isStillDeferred(order: Order, nowMs: number): boolean {
+    if (!order.deferredUntil) return false;
+    const until = Date.parse(order.deferredUntil);
+    return Number.isFinite(until) && until > nowMs;
+  }
+
+  private isInboxCandidate(order: Order, _nowMs: number): boolean {
+    // needs_confirmation (incl. adiados) + falhas acionáveis.
+    if (order.status === 'needs_confirmation') return true;
+    if (order.status === 'failed' || order.status === 'error') return true;
+    return false;
+  }
+
+  private inboxPriority(order: Order, isDeferred: boolean): number {
+    if (isDeferred) return 10;
+    if (order.status === 'needs_confirmation' && order.risk === 'high') {
+      return 100;
+    }
+    if (order.status === 'needs_confirmation' && order.highImpact) return 90;
+    if (order.status === 'needs_confirmation') return 80;
+    if (order.status === 'failed' || order.status === 'error') {
+      if (order.errorClass === 'permission') return 70;
+      if (order.errorClass === 'transient') return 55;
+      return 60;
+    }
+    return 1;
   }
 }

@@ -9,6 +9,8 @@ import {
   Post,
 } from '@nestjs/common';
 import type {
+  CloneProjectDto,
+  CreateBlankProjectDto,
   CreateProjectDto,
   Project,
   UpdateProjectDto,
@@ -24,14 +26,24 @@ export class ProjectsController {
     return this.projectsService.list();
   }
 
-  @Get(':id')
-  getById(@Param('id') id: string): Promise<Project> {
-    return this.projectsService.getById(id);
-  }
-
   @Post()
   create(@Body() body: CreateProjectDto): Promise<Project> {
     return this.projectsService.create(body);
+  }
+
+  @Post('blank')
+  createBlank(@Body() body: CreateBlankProjectDto): Promise<Project> {
+    return this.projectsService.createBlank(body);
+  }
+
+  @Post('clone')
+  clone(@Body() body: CloneProjectDto): Promise<Project> {
+    return this.projectsService.cloneFromRemote(body);
+  }
+
+  @Get(':id')
+  getById(@Param('id') id: string): Promise<Project> {
+    return this.projectsService.getById(id);
   }
 
   @Patch(':id')

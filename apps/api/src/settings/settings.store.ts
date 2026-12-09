@@ -4,6 +4,7 @@ import { resolveDataDir } from '../data-dir.js';
 import {
   DEFAULT_APP_SETTINGS,
   type AppSettings,
+  type TelemetryConsent,
 } from './settings.types.js';
 
 function dataFilePath(): string {
@@ -14,11 +15,22 @@ function asBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
 
+function asTelemetryConsent(value: unknown): TelemetryConsent {
+  if (value === 'accepted' || value === 'declined' || value === 'unset') {
+    return value;
+  }
+  return DEFAULT_APP_SETTINGS.telemetryConsent;
+}
+
 export class SettingsStore {
   async read(): Promise<AppSettings> {
     try {
       const raw = await readFile(dataFilePath(), 'utf8');
       const parsed = JSON.parse(raw) as Partial<AppSettings>;
+      const telemetryConsent = asTelemetryConsent(parsed.telemetryConsent);
+      const telemetryEnabled =
+        telemetryConsent === 'accepted' &&
+        asBoolean(parsed.telemetryEnabled, false);
       return {
         requireHighImpactConfirmation: asBoolean(
           parsed.requireHighImpactConfirmation,
@@ -32,6 +44,8 @@ export class SettingsStore {
           parsed.recordDecisionAudit,
           DEFAULT_APP_SETTINGS.recordDecisionAudit,
         ),
+        telemetryConsent,
+        telemetryEnabled,
         updatedAt:
           typeof parsed.updatedAt === 'string' ? parsed.updatedAt : null,
       };

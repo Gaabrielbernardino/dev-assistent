@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import type { AgentBackendId, Order } from "@/lib/api";
 import { AgentUsagePanel } from "./agent-usage-ui";
-import { statusLabel, statusTone } from "./ask-labels";
+import {
+  executionStateLabel,
+  statusLabel,
+  statusTone,
+} from "./ask-labels";
 import {
   ACTIVITY_LABEL,
   appendActivity,
   classifyActivity,
-  touchedFilesFromActivity,
   type ActivityEntry,
   type ActivityKind,
 } from "./agent-activity";
@@ -113,6 +116,78 @@ function elapsedTone(
   return preferred;
 }
 
+/** Banner de phase/executionState — evita “silêncio” estilo Orca. */
+export function OrderPhaseBanner({ order }: { order: Order }) {
+  const phaseLabel =
+    executionStateLabel(order.executionState) ??
+    statusLabel(order.status);
+  const lastEvent =
+    order.agentProgress?.phase ||
+    order.message ||
+    order.confirmationPrompt ||
+    order.reason ||
+    null;
+  const detail = order.agentProgress?.detail;
+
+  if (order.status === "running") {
+    return null;
+  }
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex items-start gap-2.5 rounded-xl border border-line bg-surface/80 px-3.5 py-3"
+    >
+      <StatusOrb
+        state={
+          order.executionState === "waiting_confirmation"
+            ? "waiting"
+            : order.executionState === "processing" ||
+                order.executionState === "retrying"
+              ? "thinking"
+              : order.status === "done"
+                ? "done"
+                : order.status === "failed" || order.status === "error"
+                  ? "error"
+                  : "idle"
+        }
+        tone={
+          order.executionState === "waiting_confirmation"
+            ? "warning"
+            : order.status === "done"
+              ? "success"
+              : order.status === "failed" || order.status === "error"
+                ? "destructive"
+                : "current"
+        }
+        size={28}
+        className="mt-0.5 shrink-0"
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-sm font-semibold text-fg">{phaseLabel}</p>
+          <StatusPill status={order.status} />
+        </div>
+        {lastEvent ? (
+          <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-fg-muted">
+            {lastEvent}
+          </p>
+        ) : (
+          <p className="mt-1 text-xs text-fg-muted">
+            Sem evento recente — a mesa ainda acompanha este pedido.
+          </p>
+        )}
+        {detail ? (
+          <p className="mt-0.5 line-clamp-1 font-mono text-[11px] text-fg/45">
+            {detail}
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export function StatusPill({
   status,
   size = "sm",
@@ -135,6 +210,21 @@ export function StatusPill({
   );
 }
 
+function errorClassLabel(errorClass: Order["errorClass"]): string | null {
+  switch (errorClass) {
+    case "transient":
+      return "Temporário";
+    case "permission":
+      return "Permissão / setup";
+    case "ambiguity":
+      return "Ambiguidade";
+    case "fatal":
+      return "Falha";
+    default:
+      return null;
+  }
+}
+
 export function OrderOutcomeHint({ order }: { order: Order }) {
   if (order.status === "rejected") {
     return (
@@ -151,14 +241,28 @@ export function OrderOutcomeHint({ order }: { order: Order }) {
   }
 
   if (order.status === "error" || order.status === "failed") {
+    const classLabel = errorClassLabel(order.errorClass);
     return (
       <div className="flex items-start gap-2.5 rounded-lg border border-danger/20 bg-danger/5 px-3.5 py-2.5">
         <StatusOrb state="error" tone="destructive" size={32} className="mt-0.5" />
-        <p className="text-sm leading-relaxed text-fg/68">
-          <span className="font-medium text-fg/82">Falhou</span>
-          {" — "}
-          {order.message?.trim() || "algo deu errado na execução."}
-        </p>
+        <div className="min-w-0 space-y-1">
+          <p className="text-sm leading-relaxed text-fg/68">
+            <span className="font-medium text-fg/82">Falhou</span>
+            {classLabel ? (
+              <span className="ml-1.5 rounded-full border border-danger/25 bg-danger/10 px-1.5 py-0.5 text-[10px] font-medium text-danger">
+                {classLabel}
+              </span>
+            ) : null}
+            {" — "}
+            {order.message?.trim() || "algo deu errado na execução."}
+          </p>
+          {order.errorNextStep ? (
+            <p className="text-xs leading-relaxed text-fg-muted">
+              <span className="font-medium text-fg/70">Próximo passo:</span>{" "}
+              {order.errorNextStep}
+            </p>
+          ) : null}
+        </div>
       </div>
     );
   }
@@ -285,7 +389,6 @@ export function AgentRunningPanel({ order }: { order: Order }) {
   const ordered = [...activity].reverse();
   const visible = showAll ? ordered : ordered.slice(0, VISIBLE_ACTIVITY);
   const hidden = ordered.length - visible.length;
-  const touchedFiles = touchedFilesFromActivity(activity);
 
   return (
     <div
@@ -375,38 +478,6 @@ export function AgentRunningPanel({ order }: { order: Order }) {
           ) : null}
         </div>
       </div>
-
-      {touchedFiles.length > 0 ? (
-        <div className="mt-4 rounded-lg border border-line bg-subtle px-3.5 py-3">
-          <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-fg/45">
-            Arquivos em uso
-          </p>
-          <ul className="flex flex-col gap-1.5">
-            {touchedFiles.map((file) => (
-              <li
-                key={file.path}
-                className="flex items-center gap-2 min-w-0"
-              >
-                <span
-                  aria-hidden
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    file.writing ? "bg-accent" : "bg-fg/35"
-                  }`}
-                />
-                <span
-                  className="min-w-0 truncate font-mono text-[11px] text-fg/75"
-                  title={file.path}
-                >
-                  {file.path}
-                </span>
-                <span className="ml-auto shrink-0 text-[10px] font-medium text-fg/40">
-                  {file.writing ? "alterando" : "lendo"}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
 
       {/* Linha do tempo com os sinais reais recebidos do agente */}
       <div className="mt-5 rounded-lg border border-line bg-canvas px-3.5 py-3">

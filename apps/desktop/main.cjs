@@ -467,6 +467,62 @@ if (process.platform === 'win32') {
   app.setAppUserModelId('com.devassistent.desktop');
 }
 
+function fetchPendingConfirmations() {
+  return new Promise((resolve) => {
+    const req = http.get(
+      `http://127.0.0.1:${API_PORT}/orders?status=needs_confirmation`,
+      { timeout: 4000 },
+      (res) => {
+        let raw = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          raw += chunk;
+        });
+        res.on('end', () => {
+          try {
+            const parsed = JSON.parse(raw);
+            resolve(Array.isArray(parsed) ? parsed : []);
+          } catch {
+            resolve([]);
+          }
+        });
+      },
+    );
+    req.on('error', () => resolve([]));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve([]);
+    });
+  });
+}
+
+/** Após restart: avisa pendências que sobreviveram em orders.json. */
+async function resumePendingAttention() {
+  try {
+    const pending = await fetchPendingConfirmations();
+    if (!pending.length) {
+      log('resume', 'nenhuma confirmação pendente');
+      return;
+    }
+    const first = pending[0];
+    const title =
+      pending.length === 1
+        ? 'Confirmação pendente'
+        : `${pending.length} confirmações pendentes`;
+    const body =
+      (first && first.confirmationPrompt) ||
+      'Há pedidos aguardando decisão após reinício.';
+    log('resume', `pendências=${pending.length}`);
+    showOsNotification(title, body);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.flashFrame(true);
+      setTimeout(() => clearMainFlash(), 8000);
+    }
+  } catch (error) {
+    log('resume', error?.message || String(error));
+  }
+}
+
 app.whenReady().then(async () => {
   try {
     await startServices();
@@ -475,6 +531,8 @@ app.whenReady().then(async () => {
       await waitForHttp(`http://127.0.0.1:${DESK_PORT}`, HEALTH_TIMEOUT_MS);
     }
     await createWindow();
+    // Reclaim de running fica no Nest onModuleInit; aqui só notifica confirmações.
+    void resumePendingAttention();
   } catch (error) {
     log('lifecycle', error?.stack || error?.message || String(error));
     dialog.showErrorBox(

@@ -27,6 +27,7 @@ vi.mock('../agent/git-undo.js', () => ({
     summary: 'undo simulado',
     recoveryRef: 'refs/dev-assistent/pre-undo/test',
   })),
+  getCurrentBranch: vi.fn(async () => 'main'),
 }));
 
 const { interpretUtteranceMock } = vi.hoisted(() => ({
@@ -40,10 +41,10 @@ const { interpretUtteranceMock } = vi.hoisted(() => ({
           confidence: 0.9,
           risk: 'high' as const,
           reason: 'Ação classificada como alto impacto',
-          alternatives: [],
+          alternatives: ['commit', 'push', 'review'],
           highImpact: true,
           status: 'needs_confirmation',
-          confirmationPrompt: 'Confirma commit?',
+          confirmationPrompt: 'Interpretei commit e push. Confirma?',
           message: null,
           source: (body as { source?: string }).source ?? 'text',
         };
@@ -109,9 +110,11 @@ function makeDeps() {
   return {
     projectsService: {
       list: vi.fn(async () => [project, outro]),
-      getBySlug: vi.fn(async (slug: string) =>
-        slug === 'outro-projeto' ? outro : project,
-      ),
+      getBySlug: vi.fn(async (slug: string) => {
+        if (slug === 'outro-projeto') return outro;
+        if (slug === 'dev-assistent') return project;
+        return null;
+      }),
       setCursorAgentId: vi.fn(async () => project),
       setProviderSessionId: vi.fn(async () => project),
     },
@@ -169,12 +172,16 @@ function makeDeps() {
         requireHighImpactConfirmation: true,
         nativeDecisionPopup: true,
         recordDecisionAudit: true,
+        telemetryConsent: 'unset' as const,
+        telemetryEnabled: false,
         updatedAt: null,
       })),
       update: vi.fn(async (patch: Record<string, unknown>) => ({
         requireHighImpactConfirmation: true,
         nativeDecisionPopup: true,
         recordDecisionAudit: true,
+        telemetryConsent: 'unset' as const,
+        telemetryEnabled: false,
         updatedAt: new Date().toISOString(),
         ...patch,
       })),
@@ -204,9 +211,45 @@ describe('OrdersService', () => {
     });
     expect(created.status).toBe('needs_confirmation');
     expect(created.highImpact).toBe(true);
+    expect(created.executionState).toBe('waiting_confirmation');
+    expect(created.risk).toBe('high');
+    expect(created.reason).toBeTruthy();
+    expect(created.interpretedAction).toBe('commit e push');
+    expect(created.alternatives.length).toBeGreaterThan(0);
 
     const confirmed = await service.confirm(created.id);
     expect(confirmed.status).toBe('accepted_stub');
+    expect(confirmed.executionState).toBe('processing');
+  });
+
+  it('confirm with selectedAlternative overrides action', async () => {
+    const { projectsService, sessionService, workSessionsService, settingsService } =
+      makeDeps();
+    const service = new OrdersService(
+      projectsService as never,
+      sessionService as never,
+      workSessionsService as never,
+      settingsService as never,
+    );
+
+    const created = await service.create({
+      utterance: 'faça commit e push no projeto dev-assistent',
+      source: 'text',
+    });
+    expect(created.status).toBe('needs_confirmation');
+
+    const confirmed = await service.confirm(created.id, {
+      selectedAlternative: 'review',
+    });
+    expect(confirmed.intent).toBe('review');
+    expect(confirmed.interpretedAction).toBe('review');
+    expect(confirmed.decisionAudit).toEqual(
+      expect.objectContaining({
+        action: 'confirm',
+        interpretedAction: 'review',
+        reason: 'Alternativa escolhida: review',
+      }),
+    );
   });
 
   it('uses explicit projectSlug for interpret when session global is empty', async () => {
@@ -315,8 +358,40 @@ describe('OrdersService', () => {
     expect(again.id).not.toBe(rejected.id);
     expect(again.utterance).toBe(rejected.utterance);
     expect(again.status).toBe('needs_confirmation');
+    expect(again.executionState).toBe('retrying');
+    expect(again.retriedFromOrderId).toBe(rejected.id);
+
+    // Idempotente: segundo retry do mesmo pai devolve o filho ativo.
+    const same = await service.retry(rejected.id);
+    expect(same.id).toBe(again.id);
 
     await expect(service.retry(again.id)).rejects.toThrow(/Só é possível/);
+  });
+
+  it('lists needs_confirmation for session resume', async () => {
+    const { projectsService, sessionService, workSessionsService, settingsService } =
+      makeDeps();
+    const service = new OrdersService(
+      projectsService as never,
+      sessionService as never,
+      workSessionsService as never,
+      settingsService as never,
+    );
+
+    await service.create({
+      utterance: 'faça commit e push no projeto dev-assistent',
+      source: 'text',
+    });
+    await service.create({
+      utterance: 'revise o projeto dev-assistent',
+      source: 'text',
+    });
+
+    const pending = await service.list({ status: 'needs_confirmation' });
+    expect(pending.length).toBeGreaterThanOrEqual(1);
+    expect(pending.every((item) => item.status === 'needs_confirmation')).toBe(
+      true,
+    );
   });
 
   it('persists decisionAudit on confirm and reject', async () => {
@@ -370,6 +445,8 @@ describe('OrdersService', () => {
       requireHighImpactConfirmation: false,
       nativeDecisionPopup: true,
       recordDecisionAudit: true,
+      telemetryConsent: 'unset',
+      telemetryEnabled: false,
       updatedAt: null,
     });
     const service = new OrdersService(

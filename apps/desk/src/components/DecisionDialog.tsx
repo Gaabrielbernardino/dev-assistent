@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 export interface DecisionDialogProps {
   open: boolean;
@@ -7,15 +7,18 @@ export interface DecisionDialogProps {
   risk?: "low" | "medium" | "high" | null;
   reason?: string | null;
   interpretedAction?: string | null;
+  alternatives?: string[];
+  gitBranch?: string | null;
   projectLabel: string | null;
   projectSlug: string;
   requireCommitMessage?: boolean;
   commitMessage?: string;
   onCommitMessageChange?: (value: string) => void;
   busy?: boolean;
-  onConfirm: () => void;
+  onConfirm: (selectedAlternative?: string | null) => void;
   onReject: () => void;
   onDismiss?: () => void;
+  onSelectAlternative?: (alternative: string) => void;
 }
 
 function riskLabel(risk: "low" | "medium" | "high") {
@@ -31,6 +34,8 @@ export function DecisionDialog({
   risk = null,
   reason = null,
   interpretedAction = null,
+  alternatives = [],
+  gitBranch = null,
   projectLabel,
   projectSlug,
   requireCommitMessage = false,
@@ -40,14 +45,21 @@ export function DecisionDialog({
   onConfirm,
   onReject,
   onDismiss,
+  onSelectAlternative,
 }: DecisionDialogProps) {
   const titleId = useId();
   const descriptionId = useId();
   const confirmRef = useRef<HTMLButtonElement | null>(null);
   const commitRef = useRef<HTMLTextAreaElement | null>(null);
+  const [selectedAlternative, setSelectedAlternative] = useState<string | null>(
+    null,
+  );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setSelectedAlternative(null);
+      return;
+    }
     if (requireCommitMessage) {
       commitRef.current?.focus();
       commitRef.current?.select();
@@ -72,6 +84,18 @@ export function DecisionDialog({
   const canConfirm = Boolean(projectSlug) && commitOk && !busy;
   const effectiveRisk = risk ?? "medium";
   const shownProject = projectLabel || projectSlug || "não definido";
+  const shownAction = selectedAlternative || interpretedAction;
+  const uniqueAlts = alternatives.filter(
+    (alt, index, all) =>
+      Boolean(alt?.trim()) &&
+      alt !== interpretedAction &&
+      all.indexOf(alt) === index,
+  );
+
+  function chooseAlternative(alt: string) {
+    setSelectedAlternative(alt);
+    onSelectAlternative?.(alt);
+  }
 
   return (
     <div
@@ -125,14 +149,19 @@ export function DecisionDialog({
             >
               {riskLabel(effectiveRisk)}
             </span>
-            {interpretedAction ? (
+            {shownAction ? (
               <span className="rounded-full border border-line bg-subtle px-2 py-0.5 text-[11px] text-fg-muted">
-                {interpretedAction}
+                {shownAction}
               </span>
             ) : null}
             <span className="rounded-full border border-line bg-subtle px-2 py-0.5 text-[11px] font-medium text-fg">
               {shownProject}
             </span>
+            {gitBranch ? (
+              <span className="rounded-full border border-line bg-subtle px-2 py-0.5 font-mono text-[11px] text-fg-muted">
+                {gitBranch}
+              </span>
+            ) : null}
           </div>
 
           {reason ? (
@@ -141,9 +170,53 @@ export function DecisionDialog({
             </p>
           ) : null}
 
-          <p className="text-sm text-fg">
-            <span className="text-fg-muted">Projeto:</span> {shownProject}
-          </p>
+          {shownAction ? (
+            <p className="text-sm text-fg">
+              <span className="text-fg-muted">Interpretei:</span> {shownAction}
+            </p>
+          ) : null}
+
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+            <dt className="text-fg-muted">Projeto</dt>
+            <dd className="text-fg">{shownProject}</dd>
+            <dt className="text-fg-muted">Alvo</dt>
+            <dd className="text-fg">
+              {shownAction || "—"}
+              {shownProject ? ` · ${shownProject}` : ""}
+            </dd>
+            <dt className="text-fg-muted">Branch</dt>
+            <dd className="font-mono text-fg">{gitBranch || "—"}</dd>
+            <dt className="text-fg-muted">Risco</dt>
+            <dd className="text-fg">{riskLabel(effectiveRisk)}</dd>
+          </dl>
+
+          {uniqueAlts.length > 0 ? (
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-fg-muted">
+                Quis outra coisa?
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {uniqueAlts.map((alt) => {
+                  const selected = selectedAlternative === alt;
+                  return (
+                    <button
+                      key={alt}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => chooseAlternative(alt)}
+                      className={
+                        selected
+                          ? "rounded-lg border border-fg bg-fg px-2.5 py-1 text-[11px] font-medium text-on-fg"
+                          : "rounded-lg border border-line bg-subtle px-2.5 py-1 text-[11px] font-medium text-fg hover:border-line-strong hover:bg-surface"
+                      }
+                    >
+                      {alt}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
 
           {requireCommitMessage ? (
             <label className="block space-y-1.5">
@@ -187,7 +260,7 @@ export function DecisionDialog({
           <button
             ref={confirmRef}
             type="button"
-            onClick={onConfirm}
+            onClick={() => onConfirm(selectedAlternative)}
             disabled={!canConfirm}
             className="ui-btn ui-btn-primary ui-btn-sm"
           >

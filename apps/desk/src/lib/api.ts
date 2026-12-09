@@ -68,6 +68,29 @@ export function createProject(input: {
   });
 }
 
+export function createBlankProject(input: {
+  name: string;
+  speakableAlias?: string;
+  parentPath: string;
+}) {
+  return request<Project>("/projects/blank", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function cloneProject(input: {
+  repoUrl: string;
+  parentPath: string;
+  name?: string;
+  speakableAlias?: string;
+}) {
+  return request<Project>("/projects/clone", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
 export function updateProject(
   id: string,
   input: {
@@ -171,6 +194,12 @@ export type CreateOrderAttachment = {
   contentBase64: string;
 };
 
+export type OrderErrorClass =
+  | "transient"
+  | "permission"
+  | "ambiguity"
+  | "fatal";
+
 export type Order = {
   id: string;
   utterance: string;
@@ -185,6 +214,13 @@ export type Order = {
   highImpact: boolean;
   status: OrderStatus;
   executionState?: OrderExecutionState;
+  errorClass?: OrderErrorClass | null;
+  errorNextStep?: string | null;
+  interpretationErrorCode?: string | null;
+  retriedFromOrderId?: string | null;
+  gitBranch?: string | null;
+  deferredUntil?: string | null;
+  deferReason?: string | null;
   confirmationPrompt: string | null;
   commitMessage?: string | null;
   message: string | null;
@@ -262,12 +298,57 @@ export function getOrder(id: string) {
   return request<Order>(`/orders/${id}`);
 }
 
+export type ChangedFileStatus =
+  | "added"
+  | "modified"
+  | "deleted"
+  | "renamed"
+  | "copied"
+  | "type-changed";
+
+export type ChangedFile = {
+  path: string;
+  oldPath: string | null;
+  status: ChangedFileStatus;
+  additions: number | null;
+  deletions: number | null;
+};
+
+export type OrderChanges = {
+  available: boolean;
+  reason: string | null;
+  live: boolean;
+  files: ChangedFile[];
+  total: number;
+  additions: number;
+  deletions: number;
+};
+
+export type FileDiff = {
+  path: string;
+  patch: string;
+  truncated: boolean;
+  binary: boolean;
+};
+
+export function getOrderChanges(id: string) {
+  return request<OrderChanges>(`/orders/${encodeURIComponent(id)}/changes`);
+}
+
+export function getOrderChangeDiff(id: string, filePath: string) {
+  const q = new URLSearchParams({ path: filePath });
+  return request<FileDiff>(
+    `/orders/${encodeURIComponent(id)}/changes/diff?${q}`,
+  );
+}
+
 export function confirmOrder(
   id: string,
   body: {
     projectSlug?: string | null;
     confirmed?: boolean;
     commitMessage?: string | null;
+    selectedAlternative?: string | null;
   } = {},
 ) {
   return request<Order>(`/orders/${id}/confirm`, {
@@ -288,6 +369,95 @@ export function retryOrder(id: string) {
   return request<Order>(`/orders/${id}/retry`, { method: "POST" });
 }
 
+export function deferOrder(
+  id: string,
+  body: { minutes?: number; reason?: string | null } = {},
+) {
+  return request<Order>(`/orders/${id}/defer`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export type OrderInboxItem = Order & {
+  isDeferred: boolean;
+  priority: number;
+};
+
+export type OrderInboxGroup = {
+  projectSlug: string | null;
+  items: OrderInboxItem[];
+};
+
+export type OrderInbox = {
+  groups: OrderInboxGroup[];
+  total: number;
+};
+
+export function getOrdersInbox() {
+  return request<OrderInbox>("/orders/inbox");
+}
+
+export type AuditTrailExport = {
+  exportedAt: string;
+  version: 1;
+  filters: {
+    from: string | null;
+    to: string | null;
+    projectSlug: string | null;
+  };
+  orders: Array<Record<string, unknown>>;
+};
+
+export function exportAuditTrail(filters?: {
+  from?: string;
+  to?: string;
+  projectSlug?: string;
+}) {
+  const params = new URLSearchParams();
+  if (filters?.from) params.set("from", filters.from);
+  if (filters?.to) params.set("to", filters.to);
+  if (filters?.projectSlug) params.set("projectSlug", filters.projectSlug);
+  const q = params.toString();
+  return request<AuditTrailExport>(
+    `/orders/export/audit-trail${q ? `?${q}` : ""}`,
+  );
+}
+
+export type ReliabilityBucket = {
+  key?: string;
+  orders: number;
+  successRate: number;
+  medianTimeToResolutionMs: number | null;
+  confirmationRate: number;
+  cancelRate: number;
+  rejectRate: number;
+};
+
+export type ReliabilityMetrics = {
+  period: { from: string; to: string };
+  projectSlug: string | null;
+  totals: ReliabilityBucket;
+  byIntent: Array<ReliabilityBucket & { key: string }>;
+  byProject: Array<ReliabilityBucket & { key: string }>;
+  byInterpretationError: Array<{ code: string; count: number }>;
+};
+
+export function getReliabilityMetrics(filters?: {
+  from?: string;
+  to?: string;
+  projectSlug?: string;
+}) {
+  const params = new URLSearchParams();
+  if (filters?.from) params.set("from", filters.from);
+  if (filters?.to) params.set("to", filters.to);
+  if (filters?.projectSlug) params.set("projectSlug", filters.projectSlug);
+  const q = params.toString();
+  return request<ReliabilityMetrics>(
+    `/orders/metrics/reliability${q ? `?${q}` : ""}`,
+  );
+}
+
 export function undoOrder(id: string) {
   return request<Order>(`/orders/${id}/undo`, { method: "POST" });
 }
@@ -295,6 +465,7 @@ export function undoOrder(id: string) {
 export function listOrders(filters?: {
   projectSlug?: string;
   workSessionId?: string;
+  status?: OrderStatus;
 }) {
   const params = new URLSearchParams();
   if (filters?.projectSlug) {
@@ -302,6 +473,9 @@ export function listOrders(filters?: {
   }
   if (filters?.workSessionId) {
     params.set("workSessionId", filters.workSessionId);
+  }
+  if (filters?.status) {
+    params.set("status", filters.status);
   }
   const q = params.toString();
   return request<Order[]>(`/orders${q ? `?${q}` : ""}`);
@@ -618,10 +792,14 @@ export function setSessionModel(selection: ModelSelection) {
   });
 }
 
+export type TelemetryConsent = "unset" | "accepted" | "declined";
+
 export type AppSettings = {
   requireHighImpactConfirmation: boolean;
   nativeDecisionPopup: boolean;
   recordDecisionAudit: boolean;
+  telemetryConsent: TelemetryConsent;
+  telemetryEnabled: boolean;
   updatedAt: string | null;
 };
 
@@ -631,6 +809,8 @@ export type UpdateAppSettings = Partial<
     | "requireHighImpactConfirmation"
     | "nativeDecisionPopup"
     | "recordDecisionAudit"
+    | "telemetryConsent"
+    | "telemetryEnabled"
   >
 >;
 

@@ -24,6 +24,7 @@ export type InterpretResponse = {
   confirmationPrompt?: string | null;
   message?: string | null;
   source: 'voice' | 'text' | 'device';
+  interpretationErrorCode?: string | null;
 };
 
 const ORCHESTRATOR_URL = (

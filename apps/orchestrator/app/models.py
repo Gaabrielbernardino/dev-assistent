@@ -16,6 +16,17 @@ Intent = Literal[
     "deploy",
     "unknown",
 ]
+# Taxonomia de interpretação (P2-ORCH-05) — distinto de falhas de execução na API.
+InterpretationErrorCode = Literal[
+    "empty_utterance",
+    "unknown_project",
+    "missing_project",
+    "stale_active_project",
+    "empty_catalog",
+    "unknown_intent",
+    "low_confidence",
+    "high_impact_gate",
+]
 
 
 class ProjectRef(BaseModel):
@@ -44,3 +55,4 @@ class InterpretResponse(BaseModel):
     confirmationPrompt: str | None = None
     message: str | None = None
     source: Literal["voice", "text", "device"] = "text"
+    interpretationErrorCode: InterpretationErrorCode | None = None

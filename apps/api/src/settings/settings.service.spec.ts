@@ -27,6 +27,8 @@ describe('SettingsService', () => {
     expect(initial.requireHighImpactConfirmation).toBe(true);
     expect(initial.nativeDecisionPopup).toBe(true);
     expect(initial.recordDecisionAudit).toBe(true);
+    expect(initial.telemetryConsent).toBe('unset');
+    expect(initial.telemetryEnabled).toBe(false);
 
     const updated = await service.update({
       requireHighImpactConfirmation: false,
@@ -40,5 +42,20 @@ describe('SettingsService', () => {
     const again = await new SettingsService().get();
     expect(again.requireHighImpactConfirmation).toBe(false);
     expect(again.nativeDecisionPopup).toBe(false);
+  });
+
+  it('enables telemetry only after explicit opt-in', async () => {
+    tempDir = await mkdtemp(path.join(os.tmpdir(), 'da-settings-tel-'));
+    prevDataDir = process.env.DEV_ASSISTENT_DATA_DIR;
+    process.env.DEV_ASSISTENT_DATA_DIR = tempDir;
+
+    const service = new SettingsService();
+    const accepted = await service.update({ telemetryConsent: 'accepted' });
+    expect(accepted.telemetryConsent).toBe('accepted');
+    expect(accepted.telemetryEnabled).toBe(true);
+
+    const declined = await service.update({ telemetryConsent: 'declined' });
+    expect(declined.telemetryConsent).toBe('declined');
+    expect(declined.telemetryEnabled).toBe(false);
   });
 });

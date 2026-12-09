@@ -139,6 +139,46 @@
       .project-line span {
         color: var(--muted);
       }
+      .reason {
+        margin: 0;
+        font-size: 11.5px;
+        line-height: 1.4;
+        color: var(--muted);
+      }
+      .alts {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        -webkit-app-region: no-drag;
+      }
+      .alts-label {
+        font-size: 11px;
+        color: var(--muted);
+        font-weight: 600;
+      }
+      .alts-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .alt {
+        font-size: 11px;
+        padding: 4px 9px;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        background: var(--subtle);
+        color: var(--fg);
+        cursor: pointer;
+        font: inherit;
+      }
+      .alt:hover {
+        border-color: #4a4d53;
+      }
+      .alt.selected {
+        background: var(--accent);
+        color: var(--on-accent);
+        border-color: transparent;
+      }
       .field {
         display: flex;
         flex-direction: column;
@@ -226,9 +266,23 @@
         </div>
       </div>
       <div class="meta" id="meta"></div>
+      <p class="reason" id="reason" hidden></p>
+      <p class="project-line" id="interpretedLine" hidden>
+        <span>Interpretei:</span> —
+      </p>
       <p class="project-line" id="projectLine">
         <span>Projeto:</span> —
       </p>
+      <p class="project-line" id="branchLine" hidden>
+        <span>Branch:</span> —
+      </p>
+      <p class="project-line" id="targetLine" hidden>
+        <span>Alvo:</span> —
+      </p>
+      <div class="alts" id="alts" hidden>
+        <div class="alts-label">Quis outra coisa?</div>
+        <div class="alts-row" id="altsRow"></div>
+      </div>
       <label class="field" id="commitField">
         Mensagem do commit
         <textarea
@@ -253,7 +307,13 @@
       const titleEl = document.getElementById("title");
       const bodyEl = document.getElementById("body");
       const metaEl = document.getElementById("meta");
+      const reasonEl = document.getElementById("reason");
+      const interpretedLineEl = document.getElementById("interpretedLine");
       const projectLineEl = document.getElementById("projectLine");
+      const branchLineEl = document.getElementById("branchLine");
+      const targetLineEl = document.getElementById("targetLine");
+      const altsEl = document.getElementById("alts");
+      const altsRowEl = document.getElementById("altsRow");
       const emptyEl = document.getElementById("empty");
       const commitField = document.getElementById("commitField");
       const commitMessageEl = document.getElementById("commitMessage");
@@ -263,6 +323,8 @@
 
       let projectSlug = null;
       let requireCommitMessage = false;
+      let selectedAlternative = null;
+      let interpretedAction = null;
 
       function riskClass(risk) {
         if (risk === "high") return "chip risk-high";
@@ -288,7 +350,52 @@
         if (action === "confirm" && requireCommitMessage && !commitMessage) {
           return;
         }
-        bridge.resolve({ action, projectSlug, commitMessage });
+        bridge.resolve({
+          action,
+          projectSlug,
+          commitMessage,
+          selectedAlternative,
+        });
+      }
+
+      function renderInterpreted() {
+        const shown = selectedAlternative || interpretedAction;
+        if (!shown) {
+          interpretedLineEl.hidden = true;
+          return;
+        }
+        interpretedLineEl.hidden = false;
+        interpretedLineEl.innerHTML = `<span>Interpretei:</span> ${String(shown)}`;
+      }
+
+      function renderAlternatives(list) {
+        const alts = (Array.isArray(list) ? list : [])
+          .map((item) => String(item || "").trim())
+          .filter(
+            (alt, index, all) =>
+              alt &&
+              alt !== interpretedAction &&
+              all.indexOf(alt) === index,
+          );
+        if (!alts.length) {
+          altsEl.hidden = true;
+          altsRowEl.innerHTML = "";
+          return;
+        }
+        altsEl.hidden = false;
+        altsRowEl.innerHTML = "";
+        for (const alt of alts) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "alt" + (selectedAlternative === alt ? " selected" : "");
+          btn.textContent = alt;
+          btn.addEventListener("click", () => {
+            selectedAlternative = alt;
+            renderInterpreted();
+            renderAlternatives(alts);
+          });
+          altsRowEl.appendChild(btn);
+        }
       }
 
       bridge.getPayload().then((payload) => {
@@ -304,6 +411,9 @@
             : null) ||
           projectSlug;
 
+        interpretedAction = payload?.interpretedAction || null;
+        selectedAlternative = null;
+
         requireCommitMessage = Boolean(payload?.requireCommitMessage);
         if (requireCommitMessage) {
           commitField.style.display = "flex";
@@ -318,15 +428,26 @@
             )}</span>`,
           );
         }
-        if (payload?.interpretedAction) {
+        if (interpretedAction) {
           chips.push(
-            `<span class="chip">${String(payload.interpretedAction)}</span>`,
+            `<span class="chip">${String(interpretedAction)}</span>`,
           );
         }
         if (projectName) {
           chips.push(`<span class="chip project">${String(projectName)}</span>`);
         }
         metaEl.innerHTML = chips.join("");
+
+        if (payload?.reason) {
+          reasonEl.hidden = false;
+          reasonEl.textContent = String(payload.reason);
+        } else {
+          reasonEl.hidden = true;
+          reasonEl.textContent = "";
+        }
+
+        renderInterpreted();
+        renderAlternatives(payload?.alternatives);
 
         if (projectSlug) {
           projectLineEl.innerHTML = `<span>Projeto:</span> ${String(
@@ -337,6 +458,32 @@
           projectLineEl.innerHTML = `<span>Projeto:</span> não definido`;
           emptyEl.hidden = false;
         }
+
+        if (payload?.gitBranch) {
+          branchLineEl.hidden = false;
+          branchLineEl.innerHTML = `<span>Branch:</span> ${String(
+            payload.gitBranch,
+          )}`;
+        } else {
+          branchLineEl.hidden = true;
+        }
+
+        const target =
+          selectedAlternative ||
+          interpretedAction ||
+          payload?.interpretedAction ||
+          null;
+        if (target) {
+          targetLineEl.hidden = false;
+          targetLineEl.innerHTML = `<span>Alvo:</span> ${String(target)}${
+            projectName || projectSlug
+              ? ` · ${String(projectName || projectSlug)}`
+              : ""
+          }`;
+        } else {
+          targetLineEl.hidden = true;
+        }
+
         syncConfirmEnabled();
         if (requireCommitMessage) {
           commitMessageEl.focus();

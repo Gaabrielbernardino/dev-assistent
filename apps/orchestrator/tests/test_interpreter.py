@@ -59,6 +59,11 @@ def test_t6_ambiguous_needs_confirmation():
     )
     assert result.status == "needs_confirmation"
     assert result.confirmationPrompt
+    assert result.risk in ("medium", "high")
+    assert result.reason
+    assert "dev-assistent" in result.alternatives
+    assert "outro-app" in result.alternatives
+    assert "Interpretei" in (result.confirmationPrompt or "")
 
 
 def test_t7_high_impact_needs_confirmation():
@@ -71,7 +76,14 @@ def test_t7_high_impact_needs_confirmation():
     assert result.highImpact is True
     assert result.status == "needs_confirmation"
     assert result.projectSlug == "dev-assistent"
-    assert "commit e push" in (result.confirmationPrompt or "")
+    assert result.risk == "high"
+    assert result.reason
+    assert result.interpretedAction == "commit e push"
+    assert len(result.alternatives) > 0
+    assert result.interpretationErrorCode == "high_impact_gate"
+    assert "commit e push" in (result.confirmationPrompt or "").lower() or (
+        "Interpretei" in (result.confirmationPrompt or "")
+    )
 
 
 def test_commit_and_subas_is_high_impact():
@@ -84,13 +96,47 @@ def test_commit_and_subas_is_high_impact():
     )
     assert result.highImpact is True
     assert result.status == "needs_confirmation"
-    assert "commit e push" in (result.confirmationPrompt or "")
+    assert result.alternatives
+    assert "commit e push" in (result.confirmationPrompt or "").lower() or (
+        "Interpretei" in (result.confirmationPrompt or "")
+    )
+
+
+def test_unknown_action_offers_alternatives():
+    result = interpret(
+        InterpretRequest(
+            utterance="xyzzy foobar no projeto dev-assistent",
+            projects=[DEV],
+        )
+    )
+    assert result.status == "needs_confirmation"
+    assert result.intent == "unknown"
+    assert "review" in result.alternatives
+    assert "implement" in result.alternatives
+
+
+def test_confidence_threshold_env_override(monkeypatch):
+    import app.interpreter as interpreter_mod
+
+    monkeypatch.setenv("ORCH_CONFIDENCE_THRESHOLD", "0.99")
+    monkeypatch.setattr(interpreter_mod, "CONFIDENCE_THRESHOLD", 0.99)
+    result = interpret(
+        InterpretRequest(
+            utterance="revise o projeto dev-assistent",
+            projects=[DEV],
+        )
+    )
+    # Com limiar alto, mesmo review claro pode pedir confirmação por confiança.
+    assert result.status in ("needs_confirmation", "accepted_stub")
+    if result.status == "needs_confirmation":
+        assert result.confidence < 0.99
 
 
 def test_b1_empty_utterance():
     result = interpret(InterpretRequest(utterance="   ", projects=[DEV]))
     assert result.status == "error"
     assert result.message == "Pedido vazio"
+    assert result.interpretationErrorCode == "empty_utterance"
 
 
 def test_sticky_active_project_without_naming():

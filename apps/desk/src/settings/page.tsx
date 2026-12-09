@@ -1,13 +1,20 @@
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { WindowChrome } from "@/components/WindowChrome";
 import {
+  exportAuditTrail,
   getSettings,
   updateSettings,
   type AppSettings,
 } from "@/lib/api";
+import {
+  TELEMETRY_COLLECTS,
+  TELEMETRY_NEVER,
+  telemetryStatusLabel,
+} from "@/lib/privacy-copy";
+import { ReliabilityPanel } from "./reliability-panel";
 import { useEffect, useState } from "react";
 
-type SettingsSection = "general" | "security";
+type SettingsSection = "general" | "security" | "privacy" | "metrics";
 
 function SettingsIcon({ className = "h-4 w-4" }: { className?: string }) {
   return (
@@ -41,6 +48,24 @@ function ShieldIcon({ className = "h-4 w-4" }: { className?: string }) {
     >
       <path d="M8 1.8 13 3.6v3.7c0 3.1-2.1 5.2-5 6.1-2.9-.9-5-3-5-6.1V3.6L8 1.8Z" />
       <path d="M6.2 8.1 7.4 9.3 10 6.6" />
+    </svg>
+  );
+}
+
+function PrivacyIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 16 16"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect x="3" y="7" width="10" height="7" rx="1.5" />
+      <path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" />
     </svg>
   );
 }
@@ -122,6 +147,7 @@ export default function SettingsPage() {
   const [section, setSection] = useState<SettingsSection>("security");
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [busy, setBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -154,6 +180,29 @@ export default function SettingsPage() {
       );
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function downloadAuditTrail() {
+    setExportBusy(true);
+    setError(null);
+    try {
+      const payload = await exportAuditTrail();
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `dev-assistant-audit-${payload.exportedAt.slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao exportar trilha",
+      );
+    } finally {
+      setExportBusy(false);
     }
   }
 
@@ -222,6 +271,36 @@ export default function SettingsPage() {
                 Segurança e auditoria
               </button>
             </li>
+            <li className="flex-1 lg:flex-none">
+              <button
+                type="button"
+                onClick={() => setSection("privacy")}
+                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition ${
+                  section === "privacy"
+                    ? "bg-subtle font-medium text-fg"
+                    : "text-fg-muted hover:bg-subtle hover:text-fg"
+                }`}
+              >
+                <PrivacyIcon />
+                Privacidade
+              </button>
+            </li>
+            <li className="flex-1 lg:flex-none">
+              <button
+                type="button"
+                onClick={() => setSection("metrics")}
+                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition ${
+                  section === "metrics"
+                    ? "bg-subtle font-medium text-fg"
+                    : "text-fg-muted hover:bg-subtle hover:text-fg"
+                }`}
+              >
+                <span className="grid h-4 w-4 place-items-center text-[11px] font-bold">
+                  %
+                </span>
+                Confiabilidade
+              </button>
+            </li>
           </ul>
         </nav>
 
@@ -247,10 +326,92 @@ export default function SettingsPage() {
                   idioma, atalhos e comportamento da mesa.
                 </p>
                 <p className="text-xs">
-                  Use o menu à esquerda para Segurança e auditoria — gates de
-                  confirmação e trilha de decisão.
+                  Use o menu à esquerda para Segurança, auditoria e Privacidade.
                 </p>
               </div>
+            </div>
+          ) : section === "metrics" ? (
+            <ReliabilityPanel />
+          ) : section === "privacy" ? (
+            <div className="ui-card overflow-hidden">
+              <header className="ui-card-header">
+                <div className="flex items-center gap-2">
+                  <PrivacyIcon className="h-4 w-4" />
+                  <h2 className="text-sm font-semibold tracking-tight">
+                    Privacidade
+                  </h2>
+                </div>
+              </header>
+              {(() => {
+                const status = telemetryStatusLabel({
+                  consent: settings.telemetryConsent,
+                  enabled: settings.telemetryEnabled,
+                });
+                return (
+                  <div className="space-y-4 border-b border-line p-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                          status.collecting
+                            ? "border-success/35 bg-success/10 text-success"
+                            : "border-line bg-subtle text-fg-muted"
+                        }`}
+                      >
+                        {status.short}
+                      </span>
+                      <span className="text-[11px] text-fg-muted">
+                        Consentimento:{" "}
+                        {settings.telemetryConsent === "accepted"
+                          ? "aceitou"
+                          : settings.telemetryConsent === "declined"
+                            ? "recusou"
+                            : "não escolheu"}
+                      </span>
+                    </div>
+                    <p className="text-xs leading-relaxed text-fg-muted">
+                      {status.detail}
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <p className="text-xs font-medium text-fg">
+                          O que podemos coletar
+                        </p>
+                        <ul className="mt-1 list-disc space-y-1 pl-4 text-[11px] leading-relaxed text-fg-muted">
+                          {TELEMETRY_COLLECTS.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div>
+                        <p className="text-xs font-medium text-fg">
+                          O que não coletamos
+                        </p>
+                        <ul className="mt-1 list-disc space-y-1 pl-4 text-[11px] leading-relaxed text-fg-muted">
+                          {TELEMETRY_NEVER.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-fg-muted">
+                      Para desligar: use o toggle abaixo. A mudança vale na hora
+                      e fica salva neste computador.
+                    </p>
+                  </div>
+                );
+              })()}
+              <SettingRow
+                title="Telemetria opcional"
+                description="Ajuda a melhorar estabilidade. Só liga após aceite explícito (opt-in)."
+                checked={settings.telemetryEnabled}
+                busy={busy}
+                onChange={(next) =>
+                  void patch({
+                    telemetryConsent: next ? "accepted" : "declined",
+                    telemetryEnabled: next,
+                  })
+                }
+              />
             </div>
           ) : (
             <div className="ui-card overflow-hidden">
@@ -286,6 +447,23 @@ export default function SettingsPage() {
                 busy={busy}
                 onChange={(next) => void patch({ recordDecisionAudit: next })}
               />
+              <div className="border-t border-line px-4 py-4">
+                <p className="text-sm font-medium text-fg">
+                  Exportar trilha de eventos
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-fg-muted">
+                  JSON com status, decisões e códigos de interpretação —
+                  sem utterance completa, paths ou secrets.
+                </p>
+                <button
+                  type="button"
+                  disabled={exportBusy}
+                  onClick={() => void downloadAuditTrail()}
+                  className="ui-btn ui-btn-secondary ui-btn-sm mt-3"
+                >
+                  {exportBusy ? "Exportando…" : "Baixar JSON"}
+                </button>
+              </div>
             </div>
           )}
         </section>

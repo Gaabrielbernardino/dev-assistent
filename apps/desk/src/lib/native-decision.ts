@@ -2,7 +2,10 @@ export type NativeDecisionPayload = {
   title: string;
   body: string;
   risk?: "low" | "medium" | "high" | null;
+  reason?: string | null;
   interpretedAction?: string | null;
+  alternatives?: string[];
+  gitBranch?: string | null;
   projectSlug: string | null;
   projectName: string | null;
   requireCommitMessage?: boolean;
@@ -13,6 +16,7 @@ export type NativeDecisionResult = {
   action: "confirm" | "reject";
   projectSlug: string | null;
   commitMessage?: string | null;
+  selectedAlternative?: string | null;
 } | null;
 
 type DeskAssistantDecisionBridge = {

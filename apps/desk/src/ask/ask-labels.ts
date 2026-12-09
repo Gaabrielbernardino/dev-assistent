@@ -25,6 +25,27 @@ export function statusLabel(status: Order["status"]) {
   }
 }
 
+export function executionStateLabel(
+  state: Order["executionState"] | null | undefined,
+) {
+  switch (state) {
+    case "processing":
+      return "Processando";
+    case "waiting_confirmation":
+      return "Aguardando confirmação";
+    case "retrying":
+      return "Tentando de novo";
+    case "running":
+      return "Em execução";
+    case "finished":
+      return "Finalizado";
+    case "idle":
+      return "Inativo";
+    default:
+      return null;
+  }
+}
+
 export function intentLabel(intent: string | null) {
   if (!intent) return "—";
   const map: Record<string, string> = {
