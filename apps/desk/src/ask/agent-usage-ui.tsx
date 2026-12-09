@@ -66,16 +66,16 @@ export function AgentUsagePanel({
           <table className="w-full min-w-[320px] text-left text-xs">
             <thead>
               <tr className="border-b border-line text-[10px] font-semibold uppercase tracking-[0.08em] text-fg-muted">
-                <th className="px-3 py-2 font-semibold">Task</th>
-                <th className="px-3 py-2 font-semibold">Modelo</th>
-                <th className="px-3 py-2 font-semibold">Tokens</th>
-                <th className="px-3 py-2 font-semibold">Custo</th>
+                <th className="px-2.5 py-1 font-semibold">Task</th>
+                <th className="px-2.5 py-1 font-semibold">Modelo</th>
+                <th className="px-2.5 py-1 font-semibold">Tokens</th>
+                <th className="px-2.5 py-1 font-semibold">Custo</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
               {rows.map((task, index) => (
                 <tr key={`${task.label}:${index}`}>
-                  <td className="max-w-[12rem] px-3 py-2 font-medium text-fg">
+                  <td className="max-w-[12rem] px-2.5 py-1 font-medium text-fg">
                     <span className="line-clamp-2">{task.label}</span>
                     {task.status ? (
                       <span className="mt-0.5 block font-mono text-[10px] font-normal text-fg/40">
@@ -83,13 +83,13 @@ export function AgentUsagePanel({
                       </span>
                     ) : null}
                   </td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-fg/70">
+                  <td className="px-2.5 py-1 font-mono text-[11px] text-fg/70">
                     {task.modelId ?? usage.modelId ?? "—"}
                   </td>
-                  <td className="px-3 py-2 tabular-nums text-fg/75">
+                  <td className="px-2.5 py-1 tabular-nums text-fg/75">
                     {formatAgentTokens(task.usage)}
                   </td>
-                  <td className="px-3 py-2 tabular-nums text-fg/75">
+                  <td className="px-2.5 py-1 tabular-nums text-fg/75">
                     {formatAgentCost(task.costUsd)}
                   </td>
                 </tr>

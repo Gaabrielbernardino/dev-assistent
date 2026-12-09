@@ -79,7 +79,6 @@ import {
 import {
   canShowNativeDecisionPrompt,
   closeNativeDecisionPrompt,
-  notifyNativeAttention,
   showNativeDecisionPrompt,
 } from "@/lib/native-decision";
 import { modelBrandIconSrc, providerIconSrc } from "./agent-icons";
@@ -170,7 +169,6 @@ function AskPageContent() {
   const [confirmCommitMessage, setConfirmCommitMessage] = useState("");
   const [decisionDialogOpen, setDecisionDialogOpen] = useState(false);
   const [telemetryBusy, setTelemetryBusy] = useState(false);
-  const didNotifyPendingResumeRef = useRef(false);
   const decisionPromptOrderIdRef = useRef<string | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
   const [namingSession, setNamingSession] = useState(false);
@@ -1630,25 +1628,6 @@ function AskPageContent() {
     }
   }, [filteredQueue, order]);
 
-  // Retomada pós-restart: avisa pendências de confirmação uma vez no boot.
-  useEffect(() => {
-    if (didNotifyPendingResumeRef.current) return;
-    const pending = filteredQueue.filter(
-      (item) => item.status === "needs_confirmation",
-    );
-    if (pending.length === 0) return;
-    didNotifyPendingResumeRef.current = true;
-    void notifyNativeAttention({
-      title:
-        pending.length === 1
-          ? "Confirmação pendente"
-          : `${pending.length} confirmações pendentes`,
-      body:
-        pending[0]?.confirmationPrompt?.trim() ||
-        "Há pedidos aguardando sua decisão após reinício.",
-    });
-  }, [filteredQueue]);
-
   async function saveTelemetryConsent(accepted: boolean) {
     setTelemetryBusy(true);
     try {
@@ -2223,8 +2202,8 @@ function AskPageContent() {
           ) : (
             <>
               {/* Cabeçalho do pedido em foco (fixo, ações sempre visíveis) */}
-              <div className="shrink-0 border-b border-line bg-surface px-4 py-4 sm:px-6">
-                <div className="mx-auto flex w-full max-w-3xl flex-wrap items-start justify-between gap-x-4 gap-y-3">
+              <div className="shrink-0 border-b border-line bg-surface px-4 py-3.5 sm:px-5">
+                <div className="flex w-full flex-wrap items-start justify-between gap-x-4 gap-y-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
                       <span className="tabular-nums">
@@ -2316,7 +2295,7 @@ function AskPageContent() {
               </div>
 
               <div className="history-scroll min-h-0 flex-1 overflow-y-auto">
-                <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-5 sm:px-6">
+                <div className="flex w-full flex-col gap-4 px-4 py-4 sm:px-5">
                   {order.message &&
                   order.status !== "rejected" &&
                   order.status !== "running" ? (

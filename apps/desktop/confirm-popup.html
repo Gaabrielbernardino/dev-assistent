@@ -38,7 +38,7 @@
         flex-direction: column;
       }
       .chrome {
-        height: 28px;
+        height: 26px;
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -67,52 +67,62 @@
       }
       main {
         flex: 1;
+        min-height: 0;
         display: flex;
         flex-direction: column;
-        gap: 10px;
-        padding: 14px 16px 16px;
+        padding: 12px 14px 0;
+        overflow: hidden;
+      }
+      .content {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding-bottom: 2px;
       }
       .head {
         display: flex;
-        gap: 10px;
+        gap: 8px;
         align-items: flex-start;
       }
       .badge {
         flex-shrink: 0;
-        margin-top: 2px;
-        width: 22px;
-        height: 22px;
+        margin-top: 1px;
+        width: 20px;
+        height: 20px;
         border-radius: 6px;
         display: grid;
         place-items: center;
         background: rgba(255, 202, 22, 0.12);
         color: var(--warning);
-        font-size: 13px;
+        font-size: 12px;
       }
       h1 {
         margin: 0;
-        font-size: 14px;
+        font-size: 13px;
         font-weight: 650;
         line-height: 1.3;
       }
       .body {
-        margin: 4px 0 0;
-        font-size: 12.5px;
-        line-height: 1.45;
+        margin: 3px 0 0;
+        font-size: 12px;
+        line-height: 1.4;
         color: var(--muted);
         display: -webkit-box;
-        -webkit-line-clamp: 3;
+        -webkit-line-clamp: 2;
         -webkit-box-orient: vertical;
         overflow: hidden;
       }
       .meta {
         display: flex;
         flex-wrap: wrap;
-        gap: 6px;
+        gap: 5px;
       }
       .chip {
-        font-size: 11px;
-        padding: 3px 8px;
+        font-size: 10.5px;
+        padding: 2px 7px;
         border-radius: 999px;
         border: 1px solid var(--line);
         background: var(--subtle);
@@ -131,39 +141,25 @@
         color: var(--warning);
         background: rgba(255, 202, 22, 0.08);
       }
-      .project-line {
-        font-size: 12.5px;
-        line-height: 1.4;
-        color: var(--fg);
-      }
-      .project-line span {
-        color: var(--muted);
-      }
-      .reason {
-        margin: 0;
-        font-size: 11.5px;
-        line-height: 1.4;
-        color: var(--muted);
-      }
       .alts {
         display: flex;
         flex-direction: column;
-        gap: 6px;
+        gap: 5px;
         -webkit-app-region: no-drag;
       }
       .alts-label {
-        font-size: 11px;
+        font-size: 10.5px;
         color: var(--muted);
         font-weight: 600;
       }
       .alts-row {
         display: flex;
         flex-wrap: wrap;
-        gap: 6px;
+        gap: 5px;
       }
       .alt {
         font-size: 11px;
-        padding: 4px 9px;
+        padding: 3px 8px;
         border-radius: 8px;
         border: 1px solid var(--line);
         background: var(--subtle);
@@ -182,21 +178,21 @@
       .field {
         display: flex;
         flex-direction: column;
-        gap: 6px;
+        gap: 5px;
         font-size: 11px;
         color: var(--muted);
         -webkit-app-region: no-drag;
       }
       .field textarea {
-        min-height: 58px;
+        min-height: 48px;
         resize: none;
         border-radius: 8px;
         border: 1px solid var(--line);
         background: var(--subtle);
         color: var(--fg);
-        padding: 8px 10px;
+        padding: 7px 9px;
         font: inherit;
-        font-size: 12.5px;
+        font-size: 12px;
         outline: none;
         user-select: text;
       }
@@ -204,28 +200,31 @@
         border-color: #5a8fd4;
       }
       .hint {
-        font-size: 10.5px;
+        font-size: 10px;
         color: var(--muted);
       }
       .empty {
-        font-size: 12px;
+        font-size: 11.5px;
         color: var(--danger);
       }
       .actions {
         display: flex;
         justify-content: flex-end;
         gap: 8px;
-        margin-top: auto;
+        flex-shrink: 0;
+        padding: 10px 0 12px;
+        border-top: 1px solid var(--line);
+        background: var(--bg);
       }
       .btn {
-        height: 32px;
+        height: 30px;
         padding: 0 12px;
         border-radius: 8px;
         border: 1px solid var(--line);
         background: transparent;
         color: var(--fg);
         font: inherit;
-        font-size: 12.5px;
+        font-size: 12px;
         font-weight: 600;
         cursor: pointer;
       }
@@ -258,43 +257,32 @@
       </button>
     </div>
     <main>
-      <div class="head">
-        <div class="badge" aria-hidden="true">!</div>
-        <div>
-          <h1 id="title">Decisão necessária</h1>
-          <p class="body" id="body">Aguardando detalhes…</p>
+      <div class="content">
+        <div class="head">
+          <div class="badge" aria-hidden="true">!</div>
+          <div>
+            <h1 id="title">Decisão necessária</h1>
+            <p class="body" id="body">Aguardando detalhes…</p>
+          </div>
         </div>
+        <div class="meta" id="meta"></div>
+        <div class="alts" id="alts" hidden>
+          <div class="alts-label">Quis outra coisa?</div>
+          <div class="alts-row" id="altsRow"></div>
+        </div>
+        <label class="field" id="commitField">
+          Mensagem do commit
+          <textarea
+            id="commitMessage"
+            maxlength="72"
+            placeholder="ex.: feat: adiciona confirmação nativa"
+          ></textarea>
+          <span class="hint">Máx. 72 caracteres.</span>
+        </label>
+        <p class="empty" id="empty" hidden>
+          Nenhum projeto definido. Cadastre um em Projetos e tente de novo.
+        </p>
       </div>
-      <div class="meta" id="meta"></div>
-      <p class="reason" id="reason" hidden></p>
-      <p class="project-line" id="interpretedLine" hidden>
-        <span>Interpretei:</span> —
-      </p>
-      <p class="project-line" id="projectLine">
-        <span>Projeto:</span> —
-      </p>
-      <p class="project-line" id="branchLine" hidden>
-        <span>Branch:</span> —
-      </p>
-      <p class="project-line" id="targetLine" hidden>
-        <span>Alvo:</span> —
-      </p>
-      <div class="alts" id="alts" hidden>
-        <div class="alts-label">Quis outra coisa?</div>
-        <div class="alts-row" id="altsRow"></div>
-      </div>
-      <label class="field" id="commitField">
-        Mensagem do commit
-        <textarea
-          id="commitMessage"
-          maxlength="72"
-          placeholder="ex.: feat: adiciona confirmação nativa"
-        ></textarea>
-        <span class="hint">Você ou o agente podem definir. Máx. 72 caracteres.</span>
-      </label>
-      <p class="empty" id="empty" hidden>
-        Nenhum projeto definido. Cadastre um em Projetos e tente de novo.
-      </p>
       <div class="actions">
         <button type="button" class="btn" id="rejectBtn">Recusar</button>
         <button type="button" class="btn btn-primary" id="confirmBtn">
@@ -307,11 +295,6 @@
       const titleEl = document.getElementById("title");
       const bodyEl = document.getElementById("body");
       const metaEl = document.getElementById("meta");
-      const reasonEl = document.getElementById("reason");
-      const interpretedLineEl = document.getElementById("interpretedLine");
-      const projectLineEl = document.getElementById("projectLine");
-      const branchLineEl = document.getElementById("branchLine");
-      const targetLineEl = document.getElementById("targetLine");
       const altsEl = document.getElementById("alts");
       const altsRowEl = document.getElementById("altsRow");
       const emptyEl = document.getElementById("empty");
@@ -358,14 +341,18 @@
         });
       }
 
-      function renderInterpreted() {
-        const shown = selectedAlternative || interpretedAction;
-        if (!shown) {
-          interpretedLineEl.hidden = true;
-          return;
+      function syncAltSelection(list) {
+        altsRowEl.querySelectorAll(".alt").forEach((btn) => {
+          btn.classList.toggle(
+            "selected",
+            btn.dataset.alt === selectedAlternative,
+          );
+        });
+        // Atualiza chip de ação se o usuário escolheu alternativa.
+        const actionChip = metaEl.querySelector("[data-action-chip]");
+        if (actionChip) {
+          actionChip.textContent = selectedAlternative || interpretedAction || "";
         }
-        interpretedLineEl.hidden = false;
-        interpretedLineEl.innerHTML = `<span>Interpretei:</span> ${String(shown)}`;
       }
 
       function renderAlternatives(list) {
@@ -387,15 +374,17 @@
         for (const alt of alts) {
           const btn = document.createElement("button");
           btn.type = "button";
-          btn.className = "alt" + (selectedAlternative === alt ? " selected" : "");
+          btn.className = "alt";
+          btn.dataset.alt = alt;
           btn.textContent = alt;
           btn.addEventListener("click", () => {
-            selectedAlternative = alt;
-            renderInterpreted();
-            renderAlternatives(alts);
+            selectedAlternative =
+              selectedAlternative === alt ? null : alt;
+            syncAltSelection(alts);
           });
           altsRowEl.appendChild(btn);
         }
+        syncAltSelection(alts);
       }
 
       bridge.getPayload().then((payload) => {
@@ -428,61 +417,27 @@
             )}</span>`,
           );
         }
-        if (interpretedAction) {
+        const actionLabel = interpretedAction;
+        if (actionLabel) {
           chips.push(
-            `<span class="chip">${String(interpretedAction)}</span>`,
+            `<span class="chip" data-action-chip>${String(actionLabel)}</span>`,
           );
         }
         if (projectName) {
-          chips.push(`<span class="chip project">${String(projectName)}</span>`);
+          chips.push(
+            `<span class="chip project">${String(projectName)}</span>`,
+          );
+        }
+        if (payload?.gitBranch) {
+          chips.push(
+            `<span class="chip">${String(payload.gitBranch)}</span>`,
+          );
         }
         metaEl.innerHTML = chips.join("");
 
-        if (payload?.reason) {
-          reasonEl.hidden = false;
-          reasonEl.textContent = String(payload.reason);
-        } else {
-          reasonEl.hidden = true;
-          reasonEl.textContent = "";
-        }
-
-        renderInterpreted();
         renderAlternatives(payload?.alternatives);
 
-        if (projectSlug) {
-          projectLineEl.innerHTML = `<span>Projeto:</span> ${String(
-            projectName || projectSlug,
-          )}`;
-          emptyEl.hidden = true;
-        } else {
-          projectLineEl.innerHTML = `<span>Projeto:</span> não definido`;
-          emptyEl.hidden = false;
-        }
-
-        if (payload?.gitBranch) {
-          branchLineEl.hidden = false;
-          branchLineEl.innerHTML = `<span>Branch:</span> ${String(
-            payload.gitBranch,
-          )}`;
-        } else {
-          branchLineEl.hidden = true;
-        }
-
-        const target =
-          selectedAlternative ||
-          interpretedAction ||
-          payload?.interpretedAction ||
-          null;
-        if (target) {
-          targetLineEl.hidden = false;
-          targetLineEl.innerHTML = `<span>Alvo:</span> ${String(target)}${
-            projectName || projectSlug
-              ? ` · ${String(projectName || projectSlug)}`
-              : ""
-          }`;
-        } else {
-          targetLineEl.hidden = true;
-        }
+        emptyEl.hidden = Boolean(projectSlug);
 
         syncConfirmEnabled();
         if (requireCommitMessage) {

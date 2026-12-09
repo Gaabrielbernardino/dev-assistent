@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Notification, dialog, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, screen } = require('electron');
 const { spawn } = require('node:child_process');
 const http = require('node:http');
 const path = require('node:path');
@@ -51,33 +51,6 @@ function settleConfirm(result) {
   }
 }
 
-function showOsNotification(title, body) {
-  try {
-    if (!Notification.isSupported()) return;
-    const note = new Notification({
-      title: title || 'Dev Assistant',
-      body: body || 'Há uma decisão pendente.',
-      urgency: 'critical',
-      timeoutType: 'never',
-    });
-    note.on('click', () => {
-      if (confirmWindow && !confirmWindow.isDestroyed()) {
-        confirmWindow.show();
-        confirmWindow.focus();
-        return;
-      }
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.show();
-        mainWindow.focus();
-      }
-    });
-    note.show();
-  } catch (error) {
-    log('notify', error?.message || String(error));
-  }
-}
-
 function openConfirmPopup(payload) {
   if (confirmWindow && !confirmWindow.isDestroyed()) {
     try {
@@ -92,8 +65,15 @@ function openConfirmPopup(payload) {
 
   const display = screen.getPrimaryDisplay();
   const work = display.workArea;
-  const width = 420;
-  const height = payload?.requireCommitMessage ? 360 : 260;
+  const width = 380;
+  // Layout resumido: título + chips + ações (sem linhas repetidas).
+  let height = 210;
+  if (payload?.requireCommitMessage) height += 88;
+  if (Array.isArray(payload?.alternatives) && payload.alternatives.length) {
+    height += 52;
+  }
+  if (!payload?.projectSlug && !payload?.selectedSlug) height += 28;
+  height = Math.min(Math.max(height, 200), Math.round(work.height * 0.55));
   const x = Math.round(work.x + work.width - width - 24);
   const y = Math.round(work.y + 24);
   const htmlPath = path.join(__dirname, 'confirm-popup.html');
@@ -453,8 +433,8 @@ ipcMain.handle('desk:close-decision-prompt', () => {
   return null;
 });
 
-ipcMain.handle('desk:notify-attention', (_event, payload) => {
-  showOsNotification(payload?.title, payload?.body);
+ipcMain.handle('desk:notify-attention', (_event, _payload) => {
+  // Sem toast do Windows: o popup nativo / mesa já cobrem a atenção.
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.flashFrame(true);
     setTimeout(() => clearMainFlash(), 5000);
@@ -496,7 +476,7 @@ function fetchPendingConfirmations() {
   });
 }
 
-/** Após restart: avisa pendências que sobreviveram em orders.json. */
+/** Após restart: só loga/pisca a janela — sem toast do Windows (polui a tela). */
 async function resumePendingAttention() {
   try {
     const pending = await fetchPendingConfirmations();
@@ -504,16 +484,7 @@ async function resumePendingAttention() {
       log('resume', 'nenhuma confirmação pendente');
       return;
     }
-    const first = pending[0];
-    const title =
-      pending.length === 1
-        ? 'Confirmação pendente'
-        : `${pending.length} confirmações pendentes`;
-    const body =
-      (first && first.confirmationPrompt) ||
-      'Há pedidos aguardando decisão após reinício.';
-    log('resume', `pendências=${pending.length}`);
-    showOsNotification(title, body);
+    log('resume', `pendências=${pending.length} (sem toast OS)`);
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.flashFrame(true);
       setTimeout(() => clearMainFlash(), 8000);
