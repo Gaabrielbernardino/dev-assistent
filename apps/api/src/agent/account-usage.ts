@@ -1,3 +1,6 @@
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { AgentBackendId } from './backend.js';
 import {
   listAgentBackendStatuses,
@@ -142,6 +145,59 @@ export function parseNdjsonObjects(text: string): unknown[] {
   return out;
 }
 
+/**
+ * Tenta inferir o tier do Antigravity a partir do payload de `agy usage --json`.
+ * 1) campos explícitos (tier/plan/subscription) em qualquer nível;
+ * 2) menções no texto ("Pro plan", "Ultra tier", "free tier"...).
+ * Sem sinal, devolve null (o chamador mantém "Conta Google").
+ */
+export function inferAgyPlan(
+  raw: unknown,
+): { planLabel: string; planKind: PlanKind } | null {
+  const tiers: Array<[RegExp, string, PlanKind]> = [
+    [/\bultra\b/i, 'Google AI Ultra', 'pro'],
+    [/\b(business|enterprise|workspace|team)\b/i, 'Google Workspace', 'team'],
+    [/\bpro\b/i, 'Google AI Pro', 'pro'],
+    [/\bfree\b/i, 'Gratuito', 'free'],
+  ];
+  const match = (text: string) => {
+    for (const [re, label, kind] of tiers) {
+      if (re.test(text)) return { planLabel: label, planKind: kind };
+    }
+    return null;
+  };
+  const texts: string[] = [];
+  const walk = (node: unknown): { planLabel: string; planKind: PlanKind } | null => {
+    if (!node || typeof node !== 'object') return null;
+    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+      if (
+        typeof value === 'string' &&
+        /^(tier|plan|plan_?type|plan_?tier|subscription(_?type|_?tier)?|user_?tier)$/i.test(key)
+      ) {
+        const hit = match(value);
+        if (hit) return hit;
+      }
+      if (typeof value === 'string' && /description|response/i.test(key)) {
+        texts.push(value);
+      }
+      const nested = walk(value);
+      if (nested) return nested;
+    }
+    return null;
+  };
+  const explicit = walk(raw);
+  if (explicit) return explicit;
+  // Só frases afirmativas ("your Pro plan", "on the free tier"); ignora
+  // condicionais genéricas como "If on a supported paid plan".
+  for (const text of texts) {
+    const m = text.match(
+      /\b(?:your|current(?:ly)?(?: on)?|on the|you(?:'re| are) on(?: the)?)\s+(?:google ai\s+)?(free|pro|ultra|business|enterprise)\s+(?:plan|tier|subscription)\b/i,
+    );
+    if (m) return match(m[1]);
+  }
+  return null;
+}
+
 export function parseAgyUsagePayload(
   raw: unknown,
   base: Omit<ProviderAccountUsage, 'buckets' | 'source' | 'detail'> & {
@@ -170,8 +226,10 @@ export function parseAgyUsagePayload(
     }
   }
 
+  const inferred = base.ready ? inferAgyPlan(raw) : null;
   return {
     ...base,
+    ...(inferred ?? {}),
     source: buckets.length > 0 ? 'live' : 'unavailable',
     detail:
       buckets.length > 0
@@ -292,7 +350,8 @@ async function usageForAntigravity(
     provider: 'antigravity' as const,
     label: status.label,
     ready: status.ready,
-    planLabel: status.ready ? 'Antigravity' : 'Não configurado',
+    // agy não expõe o tier (nem em `usage --json`); mostra o tipo de login.
+    planLabel: status.ready ? 'Conta Google' : 'Não configurado',
     planKind: (status.ready ? 'pro' : 'unknown') as PlanKind,
     updatedAt: new Date().toISOString(),
     detail: status.detail,
@@ -341,6 +400,8 @@ async function usageForClaude(
       loggedIn?: boolean;
       authMethod?: string;
       apiProvider?: string;
+      subscriptionType?: string;
+      planTier?: string;
     };
     if (auth.loggedIn === false) {
       return baseFromStatus(status, {
@@ -360,6 +421,14 @@ async function usageForClaude(
         planLabel = 'claude.ai';
         planKind = 'pro';
       }
+    }
+    const tier = String(auth.subscriptionType ?? auth.planTier ?? '').trim();
+    if (tier && planKind !== 'api') {
+      const pretty = tier
+        .split(/[_\s-]+/)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(' ');
+      planLabel = `Claude ${pretty}`;
     }
   }
 
@@ -413,6 +482,98 @@ async function runClaudeUsageProbe(resolved: string): Promise<string> {
   return `${result.stdout}\n${result.stderr}`;
 }
 
+type CodexRateWindow = {
+  used_percent?: number;
+  window_minutes?: number;
+  resets_at?: number;
+} | null;
+
+async function latestCodexSessionFile(): Promise<string | null> {
+  const root = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'sessions');
+  let best: { file: string; mtime: number } | null = null;
+  async function walk(dir: string, depth: number): Promise<void> {
+    let entries;
+    try {
+      entries = await fsp.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory() && depth < 4) await walk(full, depth + 1);
+      else if (e.isFile() && e.name.endsWith('.jsonl')) {
+        try {
+          const st = await fsp.stat(full);
+          if (!best || st.mtimeMs > best.mtime) best = { file: full, mtime: st.mtimeMs };
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  }
+  await walk(root, 0);
+  return best ? (best as { file: string }).file : null;
+}
+
+function codexWindowLabel(minutes: number | undefined, fallback: string): string {
+  if (!minutes) return fallback;
+  if (minutes <= 300) return `${Math.round(minutes / 60)}h`;
+  if (minutes === 10080) return 'Semana';
+  if (minutes >= 43000 && minutes <= 44700) return 'Mês';
+  return `${Math.round(minutes / 1440)}d`;
+}
+
+async function readCodexSessionRateLimits(): Promise<{
+  buckets: UsageBucket[];
+  planType: string | null;
+  observedAt: string | null;
+} | null> {
+  const file = await latestCodexSessionFile();
+  if (!file) return null;
+  let text: string;
+  try {
+    text = await fsp.readFile(file, 'utf8');
+  } catch {
+    return null;
+  }
+  const lines = text.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (!line.includes('"rate_limits"')) continue;
+    let ev: any;
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const rl = ev?.payload?.rate_limits ?? ev?.rate_limits ?? ev?.payload?.info?.rate_limits;
+    if (!rl || typeof rl !== 'object') continue;
+    const buckets: UsageBucket[] = [];
+    for (const [key, fallback] of [['primary', 'Primário'], ['secondary', 'Secundário']] as const) {
+      const w = rl[key] as CodexRateWindow;
+      if (!w || typeof w.used_percent !== 'number') continue;
+      const used = Math.max(0, Math.min(100, w.used_percent));
+      const label = codexWindowLabel(w.window_minutes, fallback);
+      buckets.push({
+        id: `codex-${key}`,
+        label,
+        usedPercent: used,
+        remainingFraction: (100 - used) / 100,
+        resetAt: typeof w.resets_at === 'number' ? new Date(w.resets_at * 1000).toISOString() : null,
+        window: w.window_minutes ? `${w.window_minutes}m` : null,
+        description: null,
+      });
+    }
+    if (buckets.length === 0) continue;
+    return {
+      buckets,
+      planType: typeof rl.plan_type === 'string' ? rl.plan_type : null,
+      observedAt: typeof ev.timestamp === 'string' ? ev.timestamp : null,
+    };
+  }
+  return null;
+}
+
 async function usageForCodex(
   status: AgentBackendStatus,
 ): Promise<ProviderAccountUsage> {
@@ -433,6 +594,19 @@ async function usageForCodex(
   const auth = parseCodexDoctorAuth(doctor);
 
   if (auth.mode === 'chatgpt') {
+    const session = await readCodexSessionRateLimits();
+    if (session) {
+      const plan = session.planType
+        ? `ChatGPT ${session.planType.charAt(0).toUpperCase()}${session.planType.slice(1)}`
+        : 'ChatGPT';
+      return baseFromStatus(status, {
+        planLabel: plan,
+        planKind: session.planType === 'free' ? 'free' : session.planType === 'team' ? 'team' : session.planType === 'pro' || session.planType === 'plus' ? 'pro' : 'chatgpt',
+        source: 'inferred',
+        detail: `Cotas lidas da última sessão local do Codex${session.observedAt ? ` (${session.observedAt})` : ''}; atualiza ao usar o Codex.`,
+        buckets: session.buckets,
+      });
+    }
     return baseFromStatus(status, {
       planLabel: 'ChatGPT',
       planKind: 'chatgpt',
