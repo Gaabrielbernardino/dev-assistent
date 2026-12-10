@@ -319,7 +319,9 @@ export function GitTerminalPanel({
     if (!line || !enabled || disabled || running) return;
     setInput("");
     setCommitOpen(false);
+    inputRef.current?.focus();
     await runGitCall({ input: line });
+    window.requestAnimationFrame(() => inputRef.current?.focus());
   }
 
   return (
@@ -538,11 +540,12 @@ export function GitTerminalPanel({
               ref={inputRef}
               value={input}
               onChange={(event) => setInput(event.target.value)}
-              disabled={running || disabled}
+              readOnly={running}
+              disabled={disabled}
               spellCheck={false}
               autoComplete="off"
               placeholder="git status"
-              className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-[#e7e5e0] outline-none placeholder:text-white/25 disabled:opacity-45"
+              className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-[#e7e5e0] outline-none placeholder:text-white/25 read-only:opacity-60 disabled:opacity-45"
             />
             <button
               type="submit"
