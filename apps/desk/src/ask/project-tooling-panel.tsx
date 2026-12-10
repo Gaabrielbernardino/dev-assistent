@@ -45,19 +45,13 @@ function McpList({
     );
   }
   return (
-    <ul className="space-y-1.5">
+    <ul className="flex flex-wrap gap-1.5">
       {items.map((mcp) => (
         <li
           key={`${mcp.scope}:${mcp.source}:${mcp.id}`}
-          className="rounded-xl bg-surface/80 px-3 py-2"
+          className="max-w-full truncate rounded-full bg-surface/80 px-2.5 py-1 text-[12px] font-medium text-fg"
         >
-          <p className="truncate text-sm font-medium text-fg">
-            {mcp.id}
-          </p>
-          <p className="mt-0.5 truncate text-[11px] text-fg-muted">
-            {mcp.transport}
-            {mcp.detail ? ` · ${mcp.detail}` : ""}
-          </p>
+          {mcp.id}
         </li>
       ))}
     </ul>
@@ -79,19 +73,13 @@ function SkillList({
     );
   }
   return (
-    <ul className="space-y-1.5">
+    <ul className="flex flex-wrap gap-1.5">
       {items.map((skill) => (
         <li
           key={`${skill.scope}:${skill.path}`}
-          className="rounded-xl bg-surface/80 px-3 py-2"
-          title={skill.path}
+          className="max-w-full truncate rounded-full bg-surface/80 px-2.5 py-1 text-[12px] font-medium text-fg"
         >
-          <p className="truncate text-sm font-medium text-fg">
-            {skill.name}
-          </p>
-          <p className="mt-0.5 line-clamp-2 text-[11px] text-fg-muted">
-            {skill.description || skill.path}
-          </p>
+          {skill.name}
         </li>
       ))}
     </ul>
