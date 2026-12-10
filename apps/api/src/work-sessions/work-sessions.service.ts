@@ -28,6 +28,10 @@ function normalizeSession(session: WorkSession): WorkSession {
     agentProvider,
     providerSessionId,
     cursorAgentId: providerSessionId,
+    worktreePath: session.worktreePath ?? null,
+    branch: session.branch ?? null,
+    baseBranch: session.baseBranch ?? null,
+    trailRunId: session.trailRunId ?? null,
   };
 }
 
@@ -168,6 +172,34 @@ export class WorkSessionsService {
         agentProvider: agentProvider ?? current.agentProvider,
         providerSessionId,
         cursorAgentId: providerSessionId,
+        updatedAt: new Date().toISOString(),
+      };
+      return items;
+    });
+    return normalizeSession(updated.find((item) => item.id === id)!);
+  }
+
+  async patch(
+    id: string,
+    patch: Partial<
+      Pick<
+        WorkSession,
+        | 'title'
+        | 'worktreePath'
+        | 'branch'
+        | 'baseBranch'
+        | 'trailRunId'
+        | 'agentProvider'
+      >
+    >,
+  ): Promise<WorkSession> {
+    const updated = await this.store.update((items) => {
+      const index = items.findIndex((item) => item.id === id);
+      if (index < 0) throw new NotFoundException('Sessão não encontrada');
+      const current = normalizeSession(items[index]);
+      items[index] = {
+        ...current,
+        ...patch,
         updatedAt: new Date().toISOString(),
       };
       return items;

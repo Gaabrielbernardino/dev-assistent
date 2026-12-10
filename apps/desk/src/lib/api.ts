@@ -247,6 +247,10 @@ export type WorkSession = {
   agentProvider?: AgentBackendId;
   providerSessionId?: string | null;
   cursorAgentId: string | null;
+  worktreePath?: string | null;
+  branch?: string | null;
+  baseBranch?: string | null;
+  trailRunId?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -269,6 +273,69 @@ export function listWorkSessions(projectSlug?: string) {
     ? `?projectSlug=${encodeURIComponent(projectSlug)}`
     : "";
   return request<WorkSession[]>(`/work-sessions${q}`);
+}
+
+export type TrailLane =
+  | "planned"
+  | "working"
+  | "needs_you"
+  | "in_review"
+  | "ready_to_merge"
+  | "done";
+
+export type TrailWorkerCard = {
+  id: string;
+  trailRunId: string | null;
+  workSessionId: string;
+  projectSlug: string;
+  title: string;
+  sortOrder: number;
+  branch: string | null;
+  worktreePath: string | null;
+  baseBranch: string | null;
+  agentProvider: AgentBackendId;
+  prUrl: string | null;
+  ciStatus: "unknown" | "pending" | "passing" | "failing" | null;
+  reviewStatus: "none" | "pending" | "changes_requested" | "approved" | null;
+  lane: TrailLane;
+  lastOrderId: string | null;
+  lastOrderStatus: string | null;
+  progressPhase: string | null;
+  highImpact: boolean;
+  errorMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type TrailBoard = {
+  projectSlug: string;
+  run: null;
+  columns: Record<TrailLane, TrailWorkerCard[]>;
+  totals: Record<TrailLane, number>;
+};
+
+export function getTrailBoard(projectSlug: string) {
+  return request<TrailBoard>(
+    `/trail/board?projectSlug=${encodeURIComponent(projectSlug)}`,
+  );
+}
+
+export function ensureTrailWorktree(workSessionId: string) {
+  return request<{ session: WorkSession; created: boolean }>(
+    `/trail/workers/${encodeURIComponent(workSessionId)}/worktree`,
+    { method: "POST" },
+  );
+}
+
+export function removeTrailWorktree(
+  workSessionId: string,
+  opts?: { force?: boolean },
+) {
+  const force = opts?.force ? "?force=1" : "";
+  return request<{ status: "removed"; session: WorkSession }>(
+    `/trail/workers/${encodeURIComponent(workSessionId)}/worktree${force}`,
+    { method: "DELETE" },
+  );
 }
 
 export function createWorkSession(input: {

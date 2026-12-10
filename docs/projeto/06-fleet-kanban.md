@@ -1,6 +1,8 @@
 # Brief — Modo Fleet / Kanban (estilo Orchestrator.inc)
 
-**Status:** rascunho — aguarda aprovação do usuário  
+> **Superseded:** nome de produto passou a **Trail / Trilha** — ver `docs/projeto/06-trail.md`.
+
+**Status:** superseded  
 **Data:** 2026-12-10  
 **Referência externa:** [Orchestrator.inc](https://orchestrator.inc/) (board por fatos, workers em worktree, loop até merge)  
 **Premissa:** modo **adicional** ao Ask atual — não substitui voz, confirmação nem inbox.

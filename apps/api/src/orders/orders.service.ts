@@ -990,6 +990,10 @@ export class OrdersService implements OnModuleInit {
       project.agentProvider ?? deskProvider ?? workSession.agentProvider,
     );
 
+    // Trail: agente roda no worktree isolado quando a sessão tem um.
+    const executionCwd =
+      (workSession.worktreePath?.trim() || project.localPath).trim();
+
     // Marca running imediatamente para a UI não esperar git/probe de CLIs.
     const startedAt = new Date().toISOString();
     const preparing = await this.patchOrder(orderId, {
@@ -998,6 +1002,7 @@ export class OrdersService implements OnModuleInit {
       message: 'Preparando execução…',
       agentProvider: backend.id,
       workSessionId,
+      gitBranch: workSession.branch ?? normalized.gitBranch ?? null,
       changesResultTree: null,
       executionStartedAt: startedAt,
       agentProgress: {
@@ -1015,7 +1020,7 @@ export class OrdersService implements OnModuleInit {
       intent: normalized.intent,
       projectName: project.name,
       projectSlug: project.slug,
-      localPath: project.localPath,
+      localPath: executionCwd,
       workSessionId,
       providerSessionId: workSession.providerSessionId,
       backendId: backend.id,

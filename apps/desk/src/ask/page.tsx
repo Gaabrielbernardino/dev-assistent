@@ -76,7 +76,10 @@ import {
   askContextQueryMatches,
   orderContextFromAsk,
   readAskContextQuery,
+  type DeskSurfaceMode,
 } from "./ask-context-url";
+import { TrailBoardView } from "./trail-board";
+import type { TrailWorkerCard } from "@/lib/api";
 import {
   canShowNativeDecisionPrompt,
   closeNativeDecisionPrompt,
@@ -150,6 +153,8 @@ function AskPageContent() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const contextQueryKey = searchParams.toString();
+  const surfaceMode: DeskSurfaceMode =
+    readAskContextQuery(searchParams).modo;
   const skipUrlSyncRef = useRef(false);
   const loginCancelledByUserRef = useRef(false);
   const speech = useSpeechRecognition("pt-BR");
@@ -514,11 +519,13 @@ function AskPageContent() {
       return;
     }
 
+    const { modo } = readAskContextQuery(searchParams);
     router.replace(
       askContextHref(
         pathname,
         session.activeProjectSlug,
         session.activeWorkSessionId,
+        modo,
       ),
       { scroll: false },
     );
@@ -950,6 +957,64 @@ function AskPageContent() {
     }
   }
 
+  function setSurfaceMode(next: DeskSurfaceMode) {
+    const slug =
+      session?.activeProjectSlug ||
+      readAskContextQuery(searchParams).projeto;
+    const sessao =
+      session?.activeWorkSessionId ||
+      readAskContextQuery(searchParams).sessao;
+    if (!slug || !sessao) {
+      const params = new URLSearchParams(searchParams.toString());
+      if (next === "trail") params.set("modo", "trail");
+      else params.delete("modo");
+      const q = params.toString();
+      skipUrlSyncRef.current = true;
+      router.replace(q ? `${pathname}?${q}` : pathname, { scroll: false });
+      skipUrlSyncRef.current = false;
+      return;
+    }
+    skipUrlSyncRef.current = true;
+    router.replace(askContextHref(pathname, slug, sessao, next), {
+      scroll: false,
+    });
+    skipUrlSyncRef.current = false;
+  }
+
+  async function onOpenTrailWorker(card: TrailWorkerCard) {
+    setBusy(true);
+    setError(null);
+    try {
+      await activateWorkSession(card.workSessionId);
+      const next = await getSession();
+      setSession(next);
+      didInitialAutoFocusRef.current = true;
+      setOrder(null);
+      skipUrlSyncRef.current = true;
+      router.replace(
+        askContextHref(
+          pathname,
+          card.projectSlug,
+          card.workSessionId,
+          "ask",
+        ),
+        { scroll: false },
+      );
+      skipUrlSyncRef.current = false;
+      await refreshHistory({
+        projectSlug: card.projectSlug,
+        workSessionId: card.workSessionId,
+      });
+      await refreshWorkSessions(card.projectSlug);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao abrir worker da Trilha",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function onSelectWorkSession(id: string) {
     setBusy(true);
     setError(null);
@@ -963,7 +1028,9 @@ function AskPageContent() {
         ws.projectSlug || next.activeProjectSlug || undefined;
       if (projectSlug) {
         skipUrlSyncRef.current = true;
-        router.replace(askContextHref(pathname, projectSlug, id));
+        router.replace(
+          askContextHref(pathname, projectSlug, id, surfaceMode),
+        );
         skipUrlSyncRef.current = false;
       }
       await refreshHistory({
@@ -1768,6 +1835,40 @@ function AskPageContent() {
           </div>
 
           <div className="desk-no-drag ml-auto flex h-full shrink-0 items-center gap-1.5 pl-1">
+            <div
+              role="tablist"
+              aria-label="Modo da mesa"
+              className="mr-1 flex items-center gap-0.5 rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-0.5 shadow-[var(--glass-highlight)] backdrop-blur-xl"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={surfaceMode === "ask"}
+                disabled={deskLocked}
+                onClick={() => setSurfaceMode("ask")}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-45 ${
+                  surfaceMode === "ask"
+                    ? "bg-[var(--glass-selected)] text-fg shadow-card"
+                    : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
+                }`}
+              >
+                Ask
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={surfaceMode === "trail"}
+                disabled={deskLocked}
+                onClick={() => setSurfaceMode("trail")}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-45 ${
+                  surfaceMode === "trail"
+                    ? "bg-[var(--glass-selected)] text-fg shadow-card"
+                    : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
+                }`}
+              >
+                Trilha
+              </button>
+            </div>
             {attentionCount > 0 ? (
               <span className="ui-badge bg-warning/12 text-warning">
                 <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-warning" />
@@ -1895,8 +1996,19 @@ function AskPageContent() {
         )}
       </header>
 
+      {surfaceMode === "trail" ? (
+        <TrailBoardView
+          projectSlug={session?.activeProjectSlug ?? null}
+          projectName={deskProjectLabel}
+          disabled={deskLocked || busy}
+          onOpenWorker={(card) => void onOpenTrailWorker(card)}
+        />
+      ) : null}
+
       <div
         className={`relative z-0 grid min-h-0 w-full flex-1 grid-cols-[minmax(0,1fr)] lg:grid-rows-1 ${
+          surfaceMode === "trail" ? "hidden" : ""
+        } ${
           order && !showProjectBootstrap
             ? "grid-rows-[minmax(0,0.7fr)_minmax(0,1fr)_minmax(12rem,0.7fr)] lg:grid-cols-[minmax(260px,22rem)_minmax(0,1fr)_minmax(220px,18rem)]"
             : "grid-rows-[minmax(0,0.95fr)_minmax(0,1.1fr)] lg:grid-cols-[minmax(280px,24rem)_minmax(0,1fr)]"

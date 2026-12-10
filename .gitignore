@@ -24,3 +24,6 @@ apps/desktop/resources/
 apps/desktop/release/
 apps/orchestrator/build/
 *.spec.bak
+
+# Dev Assistant Trail worktrees
+.da/
