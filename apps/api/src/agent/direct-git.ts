@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { AgentProgress } from './agent-progress.js';
 import type { AgentRunResult } from './backend.js';
+import { parseGitInput } from './git-runner.js';
 import { isGitRepo } from './git-undo.js';
 
 const execFileAsync = promisify(execFile);
@@ -9,15 +10,46 @@ const execFileAsync = promisify(execFile);
 const COMMIT_RE = /\b(commit|commitar|commita)\b/i;
 const PUSH_RE =
   /\b(push|pushe|force\s*push|sobe|subir|suba|subas|subo)\b/i;
+const ADD_RE =
+  /\b(git\s+add|add\s+-A|add\s+--all|stage|staging|stagear|stageia|adiciona(?:r)?\s+(?:tudo\s+)?(?:ao\s+)?(?:stage|staging|índice|indice|index))\b/i;
+const STATUS_RE =
+  /\b(git\s+status|status\s+do\s+git|ver\s+(?:o\s+)?status)\b/i;
+const DIFF_RE = /\b(git\s+diff|diff\s+do\s+git|ver\s+(?:o\s+)?diff)\b/i;
+const LOG_RE = /\b(git\s+log|log\s+do\s+git|histórico\s+do\s+git)\b/i;
+const FETCH_RE = /\b(git\s+fetch|fetch)\b/i;
+const PULL_RE = /\b(git\s+pull|pull)\b/i;
+const STASH_LIST_RE = /\b(git\s+stash\s+list|stash\s+list|lista\s+(?:o\s+)?stash)\b/i;
+const STASH_PUSH_RE =
+  /\b(git\s+stash(?:\s+push)?|guarda(?:r)?\s+(?:no\s+)?stash|stash\s+push)\b/i;
+const STASH_POP_RE = /\b(git\s+stash\s+pop|stash\s+pop|aplica(?:r)?\s+(?:o\s+)?stash)\b/i;
+const BRANCH_RE =
+  /\b(git\s+branch|lista(?:r)?\s+(?:as\s+)?branch(?:es)?|branches)\b/i;
 
-export type DirectGitPlan = {
+/** Commit/push em fluxo (add+commit e/ou push). */
+export type DirectGitWorkflowPlan = {
+  kind: 'workflow';
   commit: boolean;
   push: boolean;
 };
 
+/** Um comando git argv local (add, status, diff, …). */
+export type DirectGitCommandPlan = {
+  kind: 'command';
+  argv: string[];
+  label: string;
+};
+
+export type DirectGitPlan = DirectGitWorkflowPlan | DirectGitCommandPlan;
+
+export function isDirectGitWorkflow(
+  plan: DirectGitPlan | null | undefined,
+): plan is DirectGitWorkflowPlan {
+  return plan?.kind === 'workflow';
+}
+
 /**
- * Pedidos claros de commit/push — a mesa executa git direto
- * (sem Claude/Codex), depois da confirmação de alto impacto.
+ * Pedidos claros de git — a mesa executa direto (sem Claude/Codex).
+ * Cobre commit/push e comandos (add, status, diff, …).
  */
 export function resolveDirectGitPlan(
   intent: string | null | undefined,
@@ -28,16 +60,110 @@ export function resolveDirectGitPlan(
   const text = utterance.trim();
   if (!text) return null;
 
-  const commit =
-    intent === 'commit' || COMMIT_RE.test(text);
-  const push = intent === 'push' || PUSH_RE.test(text);
-
-  if (!commit && !push) return null;
-
   // “force push” continua pelo agente (mais perigoso / flags).
   if (/\bforce\s*push\b/i.test(text)) return null;
 
-  return { commit, push };
+  // Linha de comando: "git add -A", "git status", …
+  const asCommand = tryParseGitCommandLine(text);
+  if (asCommand) return asCommand;
+
+  // Linguagem natural → comando único
+  const fromPhrase = resolveGitCommandPhrase(text);
+  if (fromPhrase) return fromPhrase;
+
+  const commit = intent === 'commit' || COMMIT_RE.test(text);
+  const push = intent === 'push' || PUSH_RE.test(text);
+  if (!commit && !push) return null;
+
+  return { kind: 'workflow', commit, push };
+}
+
+function tryParseGitCommandLine(text: string): DirectGitCommandPlan | null {
+  // Aceita "git …" ou só o subcomando se parecer argv (add -A, status --short).
+  const candidate = /^\s*git\b/i.test(text)
+    ? text
+    : /^(add|status|diff|log|fetch|pull|push|stash|branch|checkout|restore|reset|remote|show|tag|merge|rebase|cherry-pick|rev-parse)\b/i.test(
+          text,
+        )
+      ? `git ${text}`
+      : null;
+  if (!candidate) return null;
+
+  const parsed = parseGitInput(candidate);
+  if (!parsed.ok) return null;
+
+  // Evita capturar frases longas que só começam com palavra git-like.
+  if (!/^\s*git\b/i.test(text) && text.split(/\s+/).length > 6) {
+    return null;
+  }
+
+  let argv = parsed.argv;
+  // `git add` sem paths → stage all (atalho da mesa).
+  if (
+    argv[0]?.toLowerCase() === 'add' &&
+    argv.length === 1
+  ) {
+    argv = ['add', '-A'];
+  }
+
+  return {
+    kind: 'command',
+    argv,
+    label: ['git', ...argv].join(' '),
+  };
+}
+
+function resolveGitCommandPhrase(text: string): DirectGitCommandPlan | null {
+  // Commit/push em NL ficam no workflow (abaixo), não aqui.
+  if (COMMIT_RE.test(text) || PUSH_RE.test(text)) return null;
+
+  if (ADD_RE.test(text)) {
+    return { kind: 'command', argv: ['add', '-A'], label: 'git add -A' };
+  }
+  if (STATUS_RE.test(text)) {
+    return {
+      kind: 'command',
+      argv: ['status', '--short', '--branch'],
+      label: 'git status',
+    };
+  }
+  if (DIFF_RE.test(text)) {
+    return { kind: 'command', argv: ['diff'], label: 'git diff' };
+  }
+  if (LOG_RE.test(text)) {
+    return {
+      kind: 'command',
+      argv: ['log', '--oneline', '--decorate', '-n', '20'],
+      label: 'git log',
+    };
+  }
+  if (STASH_LIST_RE.test(text)) {
+    return { kind: 'command', argv: ['stash', 'list'], label: 'git stash list' };
+  }
+  if (STASH_POP_RE.test(text)) {
+    return { kind: 'command', argv: ['stash', 'pop'], label: 'git stash pop' };
+  }
+  if (STASH_PUSH_RE.test(text)) {
+    return {
+      kind: 'command',
+      argv: ['stash', 'push', '-u', '-m', 'dev-assistant'],
+      label: 'git stash push',
+    };
+  }
+  if (FETCH_RE.test(text) && !PULL_RE.test(text)) {
+    return {
+      kind: 'command',
+      argv: ['fetch', '--all', '--prune'],
+      label: 'git fetch',
+    };
+  }
+  if (PULL_RE.test(text)) {
+    return { kind: 'command', argv: ['pull'], label: 'git pull' };
+  }
+  if (BRANCH_RE.test(text)) {
+    return { kind: 'command', argv: ['branch', '-vv'], label: 'git branch' };
+  }
+  return null;
 }
 
 /** Mensagem explícita do usuário/agente na fala. */
@@ -172,7 +298,7 @@ async function report(
 }
 
 /**
- * commit e/ou push locais, com progresso na mesa.
+ * Git local na mesa (comando único ou fluxo commit/push), com progresso.
  */
 export async function runDirectGit(input: {
   localPath: string;
@@ -198,6 +324,32 @@ export async function runDirectGit(input: {
     input.localPath,
     events,
   );
+
+  if (input.plan.kind === 'command') {
+    const label = input.plan.label || ['git', ...input.plan.argv].join(' ');
+    await report(input.onProgress, label, null, events);
+    const result = await git(input.localPath, input.plan.argv);
+    const body = result.stdout || result.stderr || '(sem saída)';
+    lines.push(`$ ${label}\n${body}`);
+    if (result.code !== 0) {
+      return {
+        ok: false,
+        summary: [
+          `Falha em ${label}`,
+          result.stderr || result.stdout,
+          ...lines,
+        ].join('\n'),
+      };
+    }
+    await report(input.onProgress, 'Git concluído', null, events);
+    return {
+      ok: true,
+      summary: [
+        'Executado pela mesa (git direto, sem agente LLM).',
+        ...lines,
+      ].join('\n\n'),
+    };
+  }
 
   const status = await git(input.localPath, ['status', '--short', '--branch']);
   lines.push(`$ git status --short --branch\n${status.stdout || status.stderr}`);

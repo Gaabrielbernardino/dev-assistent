@@ -12,14 +12,6 @@ export type WorkSession = {
    * @deprecated Preferir `providerSessionId`. Mantido espelhado para clientes antigos.
    */
   cursorAgentId: string | null;
-  /** Trail: caminho do git worktree isolado (cwd do agente). */
-  worktreePath?: string | null;
-  /** Trail: branch `da/...` do worker. */
-  branch?: string | null;
-  /** Trail: branch base usada no `worktree add`. */
-  baseBranch?: string | null;
-  /** Trail: run de origem (Fatia C). */
-  trailRunId?: string | null;
   createdAt: string;
   updatedAt: string;
 };

@@ -586,6 +586,28 @@
   display: none;
 }
 
+/* Divisor redimensionável do histórico (estilo painel do IDE). */
+.desk-history-resize:hover .desk-history-resize-line,
+.desk-history-resize:focus-visible .desk-history-resize-line {
+  width: 2px;
+  background-color: color-mix(in oklab, var(--fg) 45%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--fg) 8%, transparent);
+}
+
+.desk-history-resize:focus-visible {
+  outline: none;
+}
+
+body.desk-col-resizing {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+body.desk-col-resizing .desk-history-resize-line {
+  width: 2px;
+  background-color: var(--accent);
+}
+
 /* Scrollbar fina e discreta no histórico (tons do papel/tinta).
  * Sem scrollbar-gutter:stable — no Electron o gutter vazio virava uma
  * faixa de scroll permanente entre a lista e a mesa. */

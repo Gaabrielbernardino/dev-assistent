@@ -57,6 +57,16 @@ export class OrdersController {
     return this.ordersService.inbox();
   }
 
+  /** Limpa a inbox: rejeita confirmações e dispensa falhas (sem executar). */
+  @Post('inbox/clear')
+  clearInbox(): Promise<{
+    cleared: number;
+    rejected: number;
+    dismissed: number;
+  }> {
+    return this.ordersService.clearInbox();
+  }
+
   /** Export da trilha de decisões/eventos (sem segredos/paths). */
   @Get('export/audit-trail')
   exportAuditTrail(

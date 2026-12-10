@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { getCurrentBranch, isGitRepo } from './git-undo.js';
 
@@ -11,6 +12,11 @@ export type GitBranchInfo = {
   scope: 'local' | 'remote';
   /** Ref remota completa quando `scope === 'remote'` (ex.: `origin/feat`). */
   remoteRef?: string;
+  /**
+   * Se a branch já está checkout noutro worktree, caminho desse worktree —
+   * não dá para `checkout` aqui.
+   */
+  lockedByWorktree?: string | null;
 };
 
 export type GitBranchList = {
@@ -107,13 +113,19 @@ export async function listGitBranches(
       .filter(Boolean),
   );
 
+  const worktreeLocks = await listBranchWorktreeLocks(cwd);
+
   const branches: GitBranchInfo[] = [];
 
   for (const name of [...localNames].sort((a, b) => a.localeCompare(b))) {
+    const lockPath = worktreeLocks.get(name) ?? null;
+    const lockedElsewhere =
+      lockPath && !pathsEqual(lockPath, cwd) ? lockPath : null;
     branches.push({
       name,
       current: current === name,
       scope: 'local',
+      lockedByWorktree: lockedElsewhere,
     });
   }
 
@@ -158,15 +170,6 @@ export async function checkoutGitBranch(
     };
   }
 
-  if (await isDirty(cwd)) {
-    return {
-      ok: false,
-      branch: await getCurrentBranch(cwd),
-      summary:
-        'Há mudanças locais não commitadas. Faça commit ou stash antes de trocar de branch.',
-    };
-  }
-
   const listed = await listGitBranches(cwd);
   const current = listed.current;
   if (current === name) {
@@ -186,6 +189,24 @@ export async function checkoutGitBranch(
     };
   }
 
+  if (target.lockedByWorktree) {
+    const shortPath = target.lockedByWorktree.replace(/\\/g, '/');
+    return {
+      ok: false,
+      branch: current,
+      summary: `A branch "${name}" já está em uso noutro worktree (${shortPath}). Escolha outra branch ou trabalhe nesse worktree.`,
+    };
+  }
+
+  if (await isDirty(cwd)) {
+    return {
+      ok: false,
+      branch: current,
+      summary:
+        'Há mudanças locais não commitadas. Faça commit ou stash antes de trocar de branch.',
+    };
+  }
+
   let result;
   if (target.scope === 'local') {
     result = await git(cwd, ['checkout', name]);
@@ -202,13 +223,22 @@ export async function checkoutGitBranch(
   }
 
   if (result.code !== 0) {
+    const raw = result.stderr || result.stdout || '';
+    const worktreeMatch = raw.match(
+      /already used by worktree at ['"]?([^'"\n]+)['"]?/i,
+    );
+    if (worktreeMatch) {
+      const wt = worktreeMatch[1].replace(/\\/g, '/');
+      return {
+        ok: false,
+        branch: await getCurrentBranch(cwd),
+        summary: `A branch "${name}" já está em uso no worktree (${wt}). Escolha outra branch ou trabalhe nesse worktree.`,
+      };
+    }
     return {
       ok: false,
       branch: await getCurrentBranch(cwd),
-      summary:
-        result.stderr ||
-        result.stdout ||
-        `Falha ao trocar para "${name}".`,
+      summary: raw || `Falha ao trocar para "${name}".`,
     };
   }
 
@@ -221,4 +251,36 @@ export async function checkoutGitBranch(
         ? `Branch local ${name} criada a partir de ${target.remoteRef}.`
         : `Agora em ${next ?? name}.`,
   };
+}
+
+/** branch short name → absolute worktree path where it is checked out. */
+export async function listBranchWorktreeLocks(
+  cwd: string,
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const listed = await git(cwd, ['worktree', 'list', '--porcelain']);
+  if (listed.code !== 0 || !listed.stdout.trim()) return map;
+
+  let currentPath: string | null = null;
+  for (const line of listed.stdout.split(/\r?\n/)) {
+    if (line.startsWith('worktree ')) {
+      currentPath = line.slice('worktree '.length).trim();
+      continue;
+    }
+    if (line.startsWith('branch ') && currentPath) {
+      const ref = line.slice('branch '.length).trim();
+      const short = ref.replace(/^refs\/heads\//, '');
+      if (short) map.set(short, currentPath);
+    }
+    if (line === '') currentPath = null;
+  }
+  return map;
+}
+
+function pathsEqual(a: string, b: string): boolean {
+  try {
+    return path.resolve(a) === path.resolve(b);
+  } catch {
+    return a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase();
+  }
 }

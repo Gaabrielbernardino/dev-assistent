@@ -121,6 +121,12 @@ export function BranchPicker({
       if (branch.current) setOpen(false);
       return;
     }
+    if (branch.lockedByWorktree) {
+      setError(
+        `“${branch.name}” já está em uso noutro worktree. Escolha outra branch.`,
+      );
+      return;
+    }
     const label =
       branch.scope === "remote"
         ? `${branch.name} (de ${branch.remoteRef ?? "remota"})`
@@ -155,13 +161,19 @@ export function BranchPicker({
         <ul role="listbox" aria-label={title}>
           {items.map((branch) => {
             const active = branch.current || branch.name === currentBranch;
+            const locked = Boolean(branch.lockedByWorktree);
             return (
               <li key={`${branch.scope}:${branch.remoteRef ?? branch.name}`}>
                 <button
                   type="button"
                   role="option"
                   aria-selected={active}
-                  disabled={disabled || switching}
+                  disabled={disabled || switching || locked}
+                  title={
+                    locked
+                      ? `Em uso noutro worktree: ${branch.lockedByWorktree}`
+                      : undefined
+                  }
                   onClick={() => void pickBranch(branch)}
                   className={`ui-menu-item flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-xs transition duration-150 disabled:opacity-45 ${
                     active ? "text-fg ring-1 ring-fg/15" : "text-fg"
@@ -176,11 +188,19 @@ export function BranchPicker({
                       <span className="block truncate text-[10px] text-fg-muted">
                         {branch.remoteRef}
                       </span>
+                    ) : locked ? (
+                      <span className="block truncate text-[10px] text-fg-muted">
+                        worktree
+                      </span>
                     ) : null}
                   </span>
                   {active ? (
-                    <span className="shrink-0 text-[10px] text-success">
+                    <span className="shrink-0 text-[10px] text-fg-muted">
                       atual
+                    </span>
+                  ) : locked ? (
+                    <span className="shrink-0 text-[10px] text-fg/40">
+                      ocupada
                     </span>
                   ) : branch.scope === "remote" ? (
                     <span className="shrink-0 text-[10px] text-fg-muted">

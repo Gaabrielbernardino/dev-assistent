@@ -11,10 +11,12 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import {
   activateWorkSession,
   cancelOrder,
+  clearOrdersInbox,
   clearSession,
   confirmOrder,
   createOrder,
@@ -76,10 +78,7 @@ import {
   askContextQueryMatches,
   orderContextFromAsk,
   readAskContextQuery,
-  type DeskSurfaceMode,
 } from "./ask-context-url";
-import { TrailBoardView } from "./trail-board";
-import type { TrailWorkerCard } from "@/lib/api";
 import {
   canShowNativeDecisionPrompt,
   closeNativeDecisionPrompt,
@@ -105,8 +104,10 @@ import {
   OrderOutcomeHint,
   StatusPill,
 } from "./order-status-ui";
+import { HistoryResizeHandle } from "./history-resize-handle";
 import { PendingInbox } from "./pending-inbox";
 import { StatusOrb } from "./panel-thinking-orbs";
+import { useHistoryWidth } from "./use-history-width";
 import {
   FloatingComposer,
   type PendingAttachment,
@@ -153,8 +154,6 @@ function AskPageContent() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const contextQueryKey = searchParams.toString();
-  const surfaceMode: DeskSurfaceMode =
-    readAskContextQuery(searchParams).modo;
   const skipUrlSyncRef = useRef(false);
   const loginCancelledByUserRef = useRef(false);
   const speech = useSpeechRecognition("pt-BR");
@@ -162,6 +161,8 @@ function AskPageContent() {
   const [history, setHistory] = useState<Order[]>([]);
   const [inbox, setInbox] = useState<OrderInbox | null>(null);
   const [sidebarTab, setSidebarTab] = useState<"inbox" | "history">("history");
+  const { widthPx: historyWidthPx, setWidth: setHistoryWidthPx } =
+    useHistoryWidth();
   const [session, setSession] = useState<DeskSession | null>(null);
   const [busy, setBusy] = useState(false);
   const [deskBooting, setDeskBooting] = useState(true);
@@ -292,6 +293,34 @@ function AskPageContent() {
       void refreshInbox();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao tentar de novo");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onClearInbox() {
+    const total = inbox?.total ?? 0;
+    if (total <= 0 || busy) return;
+    const ok = window.confirm(
+      `Limpar a inbox (${total} ${total === 1 ? "item" : "itens"})?\n\nConfirmações pendentes serão recusadas e falhas dispensadas — nada será executado.`,
+    );
+    if (!ok) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await clearOrdersInbox();
+      if (
+        order &&
+        (order.status === "needs_confirmation" ||
+          order.status === "failed" ||
+          order.status === "error")
+      ) {
+        setOrder(null);
+      }
+      void refreshHistory();
+      void refreshInbox();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao limpar a inbox");
     } finally {
       setBusy(false);
     }
@@ -519,13 +548,11 @@ function AskPageContent() {
       return;
     }
 
-    const { modo } = readAskContextQuery(searchParams);
     router.replace(
       askContextHref(
         pathname,
         session.activeProjectSlug,
         session.activeWorkSessionId,
-        modo,
       ),
       { scroll: false },
     );
@@ -957,64 +984,6 @@ function AskPageContent() {
     }
   }
 
-  function setSurfaceMode(next: DeskSurfaceMode) {
-    const slug =
-      session?.activeProjectSlug ||
-      readAskContextQuery(searchParams).projeto;
-    const sessao =
-      session?.activeWorkSessionId ||
-      readAskContextQuery(searchParams).sessao;
-    if (!slug || !sessao) {
-      const params = new URLSearchParams(searchParams.toString());
-      if (next === "trail") params.set("modo", "trail");
-      else params.delete("modo");
-      const q = params.toString();
-      skipUrlSyncRef.current = true;
-      router.replace(q ? `${pathname}?${q}` : pathname, { scroll: false });
-      skipUrlSyncRef.current = false;
-      return;
-    }
-    skipUrlSyncRef.current = true;
-    router.replace(askContextHref(pathname, slug, sessao, next), {
-      scroll: false,
-    });
-    skipUrlSyncRef.current = false;
-  }
-
-  async function onOpenTrailWorker(card: TrailWorkerCard) {
-    setBusy(true);
-    setError(null);
-    try {
-      await activateWorkSession(card.workSessionId);
-      const next = await getSession();
-      setSession(next);
-      didInitialAutoFocusRef.current = true;
-      setOrder(null);
-      skipUrlSyncRef.current = true;
-      router.replace(
-        askContextHref(
-          pathname,
-          card.projectSlug,
-          card.workSessionId,
-          "ask",
-        ),
-        { scroll: false },
-      );
-      skipUrlSyncRef.current = false;
-      await refreshHistory({
-        projectSlug: card.projectSlug,
-        workSessionId: card.workSessionId,
-      });
-      await refreshWorkSessions(card.projectSlug);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Falha ao abrir worker da Trilha",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function onSelectWorkSession(id: string) {
     setBusy(true);
     setError(null);
@@ -1028,9 +997,7 @@ function AskPageContent() {
         ws.projectSlug || next.activeProjectSlug || undefined;
       if (projectSlug) {
         skipUrlSyncRef.current = true;
-        router.replace(
-          askContextHref(pathname, projectSlug, id, surfaceMode),
-        );
+        router.replace(askContextHref(pathname, projectSlug, id));
         skipUrlSyncRef.current = false;
       }
       await refreshHistory({
@@ -1720,8 +1687,11 @@ function AskPageContent() {
     (project) => project.slug === session?.activeProjectSlug,
   );
   const deskLocked = busy || order?.status === "running";
+  const hasDeskProject = Boolean(
+    session?.active && session.activeProjectSlug,
+  );
   const deskToolingEnabled = Boolean(
-    session?.active && session.activeProjectSlug && deskProject?.localPath,
+    hasDeskProject && deskProject?.localPath,
   );
   const deskProjectLabel = deskProject?.name ?? session?.activeProjectSlug;
   const statusDotClass =
@@ -1835,40 +1805,6 @@ function AskPageContent() {
           </div>
 
           <div className="desk-no-drag ml-auto flex h-full shrink-0 items-center gap-1.5 pl-1">
-            <div
-              role="tablist"
-              aria-label="Modo da mesa"
-              className="mr-1 flex items-center gap-0.5 rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-0.5 shadow-[var(--glass-highlight)] backdrop-blur-xl"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={surfaceMode === "ask"}
-                disabled={deskLocked}
-                onClick={() => setSurfaceMode("ask")}
-                className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-45 ${
-                  surfaceMode === "ask"
-                    ? "bg-[var(--glass-selected)] text-fg shadow-card"
-                    : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
-                }`}
-              >
-                Ask
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={surfaceMode === "trail"}
-                disabled={deskLocked}
-                onClick={() => setSurfaceMode("trail")}
-                className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-45 ${
-                  surfaceMode === "trail"
-                    ? "bg-[var(--glass-selected)] text-fg shadow-card"
-                    : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
-                }`}
-              >
-                Trilha
-              </button>
-            </div>
             {attentionCount > 0 ? (
               <span className="ui-badge bg-warning/12 text-warning">
                 <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-warning" />
@@ -1996,24 +1932,23 @@ function AskPageContent() {
         )}
       </header>
 
-      {surfaceMode === "trail" ? (
-        <TrailBoardView
-          projectSlug={session?.activeProjectSlug ?? null}
-          projectName={deskProjectLabel}
-          disabled={deskLocked || busy}
-          onOpenWorker={(card) => void onOpenTrailWorker(card)}
-        />
-      ) : null}
-
       <div
         className={`relative z-0 grid min-h-0 w-full flex-1 grid-cols-[minmax(0,1fr)] lg:grid-rows-1 ${
-          surfaceMode === "trail" ? "hidden" : ""
-        } ${
-          order && !showProjectBootstrap
-            ? "grid-rows-[minmax(0,0.7fr)_minmax(0,1fr)_minmax(12rem,0.7fr)] lg:grid-cols-[minmax(260px,22rem)_minmax(0,1fr)_minmax(220px,18rem)]"
-            : "grid-rows-[minmax(0,0.95fr)_minmax(0,1.1fr)] lg:grid-cols-[minmax(280px,24rem)_minmax(0,1fr)]"
+          !hasDeskProject
+            ? "grid-rows-[minmax(0,1fr)]"
+            : order && !showProjectBootstrap
+              ? "grid-rows-[minmax(0,0.7fr)_minmax(0,1fr)_minmax(12rem,0.7fr)] lg:grid-cols-[var(--desk-history-w)_minmax(0,1fr)_minmax(220px,18rem)]"
+              : "grid-rows-[minmax(0,0.95fr)_minmax(0,1.1fr)] lg:grid-cols-[var(--desk-history-w)_minmax(0,1fr)]"
         }`}
+        style={
+          hasDeskProject
+            ? ({
+                ["--desk-history-w"]: `${historyWidthPx}px`,
+              } as CSSProperties)
+            : undefined
+        }
       >
+        {hasDeskProject ? (
         <aside
           aria-label="Histórico"
           className="relative z-0 flex min-h-0 flex-col overflow-hidden border-b border-line/70 bg-sidebar/80 backdrop-blur-xl lg:border-b-0 lg:border-r"
@@ -2183,6 +2118,17 @@ function AskPageContent() {
                 ) : null}
               </button>
             </div>
+            {sidebarTab === "inbox" && (inbox?.total ?? 0) > 0 ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void onClearInbox()}
+                title="Recusa confirmações pendentes e dispensa falhas"
+                className="rounded-md px-1.5 py-0.5 text-xs font-medium text-fg-muted transition hover:bg-subtle hover:text-fg disabled:opacity-45"
+              >
+                Limpar
+              </button>
+            ) : null}
           </div>
 
           <div
@@ -2287,18 +2233,21 @@ function AskPageContent() {
             onMicToggle={() => (listening ? speech.stop() : speech.start())}
             showFallbackHint={showFallbackHint}
           />
+          <HistoryResizeHandle
+            widthPx={historyWidthPx}
+            onWidthChange={setHistoryWidthPx}
+          />
         </aside>
+        ) : null}
 
         <section
           aria-label="Mesa de trabalho"
           className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-transparent"
         >
-          {!order || showProjectBootstrap ? (
+          {!hasDeskProject || !order || showProjectBootstrap ? (
             <WorkspaceEmptyState
-              hasActiveProject={Boolean(session?.activeProjectSlug)}
-              forceOpenProjects={
-                showProjectBootstrap || !session?.activeProjectSlug
-              }
+              hasActiveProject={hasDeskProject}
+              forceOpenProjects={showProjectBootstrap || !hasDeskProject}
               projects={projects}
               mascotMood={mascotMood}
               disabled={deskLocked}
@@ -2740,7 +2689,7 @@ function AskPageContent() {
             </>
           )}
         </section>
-        {order && !showProjectBootstrap ? (
+        {hasDeskProject && order && !showProjectBootstrap ? (
           <OrderFilesPanel
             order={order}
             selectedPath={selectedDiffPath}

@@ -47,15 +47,38 @@ export class SessionService {
     return this.toView(session);
   }
 
+  /**
+   * Snapshot leve (sem git/branch) — evita recursão
+   * getView → resolveActiveBranch → requireActiveProjectPath → getActiveProjectSlug → getView.
+   */
+  private async readActiveSnapshot(): Promise<{
+    active: boolean;
+    projectSlug: string | null;
+    workSessionId: string | null;
+  }> {
+    const session = await this.store.read();
+    if (!session.activeProjectSlug || !session.updatedAt) {
+      return { active: false, projectSlug: null, workSessionId: null };
+    }
+    const updatedMs = Date.parse(session.updatedAt);
+    const expiresMs = updatedMs + this.ttlMinutes() * 60_000;
+    const active = Number.isFinite(updatedMs) && Date.now() < expiresMs;
+    return {
+      active,
+      projectSlug: active ? session.activeProjectSlug : null,
+      workSessionId: active ? (session.activeWorkSessionId ?? null) : null,
+    };
+  }
+
   /** Slug ativo se ainda dentro do TTL; senão null. */
   async getActiveProjectSlug(): Promise<string | null> {
-    const view = await this.getView();
-    return view.active ? view.activeProjectSlug : null;
+    const snap = await this.readActiveSnapshot();
+    return snap.projectSlug;
   }
 
   async getActiveWorkSessionId(): Promise<string | null> {
-    const view = await this.getView();
-    return view.active ? view.activeWorkSessionId : null;
+    const snap = await this.readActiveSnapshot();
+    return snap.workSessionId;
   }
 
   async getModelSelection(): Promise<ModelSelection | null> {
@@ -217,7 +240,8 @@ export class SessionService {
   }
 
   private async requireActiveProjectPath(): Promise<string> {
-    const slug = await this.getActiveProjectSlug();
+    const snap = await this.readActiveSnapshot();
+    const slug = snap.projectSlug;
     if (!slug) {
       throw new BadRequestException('Nenhum projeto ativo na mesa.');
     }
@@ -238,9 +262,12 @@ export class SessionService {
   ): Promise<string | null> {
     if (!projectSlug) return null;
     try {
-      const project = await this.projectsService.getBySlug(projectSlug);
-      if (!project?.localPath) return null;
-      return getCurrentBranch(project.localPath);
+      const cwd = await this.requireActiveProjectPath().catch(async () => {
+        const project = await this.projectsService.getBySlug(projectSlug);
+        return project?.localPath?.trim() || null;
+      });
+      if (!cwd) return null;
+      return getCurrentBranch(cwd);
     } catch {
       return null;
     }

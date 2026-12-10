@@ -28,10 +28,6 @@ function normalizeSession(session: WorkSession): WorkSession {
     agentProvider,
     providerSessionId,
     cursorAgentId: providerSessionId,
-    worktreePath: session.worktreePath ?? null,
-    branch: session.branch ?? null,
-    baseBranch: session.baseBranch ?? null,
-    trailRunId: session.trailRunId ?? null,
   };
 }
 
@@ -181,17 +177,7 @@ export class WorkSessionsService {
 
   async patch(
     id: string,
-    patch: Partial<
-      Pick<
-        WorkSession,
-        | 'title'
-        | 'worktreePath'
-        | 'branch'
-        | 'baseBranch'
-        | 'trailRunId'
-        | 'agentProvider'
-      >
-    >,
+    patch: Partial<Pick<WorkSession, 'title' | 'agentProvider'>>,
   ): Promise<WorkSession> {
     const updated = await this.store.update((items) => {
       const index = items.findIndex((item) => item.id === id);

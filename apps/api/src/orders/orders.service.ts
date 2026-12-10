@@ -18,6 +18,7 @@ import { listAgentBackendStatuses } from '../agent/backends/cli-status.js';
 import { getAgentBackend } from '../agent/backends/registry.js';
 import {
   proposeCommitMessage,
+  isDirectGitWorkflow,
   resolveDirectGitPlan,
   runDirectGit,
 } from '../agent/direct-git.js';
@@ -321,7 +322,7 @@ export class OrdersService implements OnModuleInit {
       utterance,
     );
     let commitMessage: string | null = null;
-    if (directGitPlan?.commit) {
+    if (isDirectGitWorkflow(directGitPlan) && directGitPlan.commit) {
       let localPath: string | null = null;
       if (interpreted.projectSlug) {
         const project = await this.projectsService.getBySlug(
@@ -478,6 +479,69 @@ export class OrdersService implements OnModuleInit {
     });
 
     return { groups, total: items.length };
+  }
+
+  /**
+   * Esvazia a inbox: confirmações pendentes → rejected;
+   * falhas/erros → cancelled (dispensados). Não executa nada.
+   */
+  async clearInbox(): Promise<{
+    cleared: number;
+    rejected: number;
+    dismissed: number;
+  }> {
+    let rejected = 0;
+    let dismissed = 0;
+    const decidedAt = new Date().toISOString();
+    const recordAudit = (await this.settingsService.get()).recordDecisionAudit;
+
+    await this.store.update(async (orders) => {
+      const now = Date.now();
+      for (let index = 0; index < orders.length; index++) {
+        const current = this.normalize(orders[index]);
+        if (!this.isInboxCandidate(current, now)) continue;
+
+        if (current.status === 'needs_confirmation') {
+          orders[index] = {
+            ...current,
+            status: 'rejected',
+            executionState: 'finished',
+            confirmationPrompt: null,
+            deferredUntil: null,
+            deferReason: null,
+            message: 'Rejeitado ao limpar a inbox',
+            decisionAudit: recordAudit
+              ? this.buildDecisionAudit({
+                  action: 'reject',
+                  decidedAt,
+                  order: current,
+                  projectSlug: current.projectSlug,
+                  workSessionId: current.workSessionId,
+                })
+              : (current.decisionAudit ?? null),
+            updatedAt: decidedAt,
+          };
+          rejected += 1;
+          continue;
+        }
+
+        if (current.status === 'failed' || current.status === 'error') {
+          orders[index] = {
+            ...current,
+            status: 'cancelled',
+            executionState: 'finished',
+            message: current.message?.trim()
+              ? `${current.message.trim()} · Dispensado da inbox`
+              : 'Dispensado da inbox',
+            updatedAt: decidedAt,
+          };
+          dismissed += 1;
+        }
+      }
+      return orders;
+    });
+
+    return { cleared: rejected + dismissed, rejected, dismissed };
   }
 
   async defer(id: string, body: DeferOrderDto = {}): Promise<Order> {
@@ -990,9 +1054,7 @@ export class OrdersService implements OnModuleInit {
       project.agentProvider ?? deskProvider ?? workSession.agentProvider,
     );
 
-    // Trail: agente roda no worktree isolado quando a sessão tem um.
-    const executionCwd =
-      (workSession.worktreePath?.trim() || project.localPath).trim();
+    const executionCwd = project.localPath.trim();
 
     // Marca running imediatamente para a UI não esperar git/probe de CLIs.
     const startedAt = new Date().toISOString();
@@ -1002,7 +1064,7 @@ export class OrdersService implements OnModuleInit {
       message: 'Preparando execução…',
       agentProvider: backend.id,
       workSessionId,
-      gitBranch: workSession.branch ?? normalized.gitBranch ?? null,
+      gitBranch: normalized.gitBranch ?? null,
       changesResultTree: null,
       executionStartedAt: startedAt,
       agentProgress: {

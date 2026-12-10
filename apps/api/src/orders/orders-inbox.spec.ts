@@ -212,4 +212,29 @@ describe('OrdersService inbox + defer', () => {
     expect(item?.isDeferred).toBe(true);
     expect(item?.priority).toBe(10);
   });
+
+  it('clearInbox rejects confirmations and empties the inbox', async () => {
+    const deps = makeDeps();
+    const service = new OrdersService(
+      deps.projectsService as never,
+      deps.sessionService as never,
+      deps.workSessionsService as never,
+      deps.settingsService as never,
+    );
+
+    const created = await service.create({
+      utterance: 'faça commit e push no projeto dev-assistent',
+      source: 'text',
+    });
+    expect(created.status).toBe('needs_confirmation');
+    expect((await service.inbox()).total).toBeGreaterThanOrEqual(1);
+
+    const result = await service.clearInbox();
+    expect(result.cleared).toBeGreaterThanOrEqual(1);
+    expect(result.rejected).toBeGreaterThanOrEqual(1);
+    expect((await service.inbox()).total).toBe(0);
+
+    const after = await service.getById(created.id);
+    expect(after.status).toBe('rejected');
+  });
 });

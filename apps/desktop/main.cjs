@@ -1,7 +1,7 @@
 'use strict';
 
 const { app, BrowserWindow, dialog, ipcMain, screen } = require('electron');
-const { spawn } = require('node:child_process');
+const { exec, spawn } = require('node:child_process');
 const http = require('node:http');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -275,6 +275,25 @@ function probeHttp(url, timeoutMs = 1500) {
   });
 }
 
+/** Best-effort: free a TCP listen port before respawning (Windows + Unix). */
+function killProcessOnPort(port) {
+  return new Promise((resolve) => {
+    if (process.platform === 'win32') {
+      exec(
+        `powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }"`,
+        { windowsHide: true, timeout: 8000 },
+        () => setTimeout(resolve, 400),
+      );
+      return;
+    }
+    exec(
+      `sh -c 'fuser -k ${port}/tcp 2>/dev/null || true'`,
+      { timeout: 5000 },
+      () => setTimeout(resolve, 400),
+    );
+  });
+}
+
 function waitForHttp(url, timeoutMs) {
   const started = Date.now();
   return new Promise((resolve, reject) => {
@@ -333,10 +352,20 @@ async function startServices() {
     VITE_API_URL: `http://127.0.0.1:${API_PORT}`,
   };
 
-  const apiUp = await probeHttp(`http://127.0.0.1:${API_PORT}/health`);
-  if (apiUp) {
+  const apiHealth = await probeHttp(`http://127.0.0.1:${API_PORT}/health`);
+  const apiSessionOk = apiHealth
+    ? await probeHttp(`http://127.0.0.1:${API_PORT}/session`, 3500)
+    : false;
+  if (apiHealth && apiSessionOk) {
     log('lifecycle', `API already on :${API_PORT} — skip spawn`);
   } else {
+    if (apiHealth && !apiSessionOk) {
+      log(
+        'lifecycle',
+        `API on :${API_PORT} unhealthy (/session hang) — replacing process`,
+      );
+      await killProcessOnPort(API_PORT);
+    }
     const { entry: apiEntry, cwd: apiCwd } = resolveApiLayout();
     if (!fs.existsSync(apiEntry)) {
       throw new Error(

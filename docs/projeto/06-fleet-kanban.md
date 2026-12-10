@@ -1,6 +1,6 @@
 # Brief — Modo Fleet / Kanban (estilo Orchestrator.inc)
 
-> **Superseded:** nome de produto passou a **Trail / Trilha** — ver `docs/projeto/06-trail.md`.
+> **Superseded / removido:** virou Trail/Trilha e depois foi pausado — ver `docs/projeto/06-trail.md`.
 
 **Status:** superseded  
 **Data:** 2026-12-10  

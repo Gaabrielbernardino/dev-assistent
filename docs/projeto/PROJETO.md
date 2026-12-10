@@ -27,8 +27,7 @@
 - [x] Ciclo 4 Orca/T3 — export auditoria + métricas + taxonomia interpretação + piloto medido (2026-12-08)
 
 ## Decisões (data, decisão, motivo)
-- 2026-12-10: Modo **Trail / Trilha** (UI Trilha, API `/trail/*`). Fatia A: board; Fatia B: worktrees `da/` + cwd do agente. Brief: `docs/projeto/06-trail.md`.
-- 2026-12-10: Brief inicial Fleet/Kanban em `docs/projeto/06-fleet-kanban.md` (superseded por 06-trail.md).
+- 2026-12-10: Modo **Trail / Trilha** removido da mesa (pausado para redesenho). Histórico: `docs/projeto/06-trail.md`. Brief Fleet/Kanban: `docs/projeto/06-fleet-kanban.md`.
 - 2026-12-06: Nome provisório "Dev Assistant"; controlador por voz de agentes em vários projetos.
 - 2026-12-06: 1º ciclo = interface + voz; hardware (robô tipo Eilik) depois.
 - 2026-12-06: Stack = Python + NestJS + Next.js; monorepo; stub de execução de agente.
@@ -108,5 +107,5 @@ Artefato: `apps/desktop/release/Dev-Assistant-Setup-X.Y.Z.exe`.
 - Regras: docs/projeto/02-regras.md + AGENTS.md (aprovado)
 - Pensamento: docs/projeto/03-pensamento.md (aprovado)
 - Negócio: docs/projeto/04-negocio.md (aprovado)
-- Trail/Trilha: docs/projeto/06-trail.md (Fatia A)
+- Trail/Trilha (removido/pausado): docs/projeto/06-trail.md
 - Fleet/Kanban (superseded): docs/projeto/06-fleet-kanban.md

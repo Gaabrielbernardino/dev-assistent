@@ -8,11 +8,12 @@ describe('resolveDirectGitPlan', () => {
   it('detecta commit + subir/subas', () => {
     expect(
       resolveDirectGitPlan('commit', 'commita e subas as ultimas alterações'),
-    ).toEqual({ commit: true, push: true });
+    ).toEqual({ kind: 'workflow', commit: true, push: true });
   });
 
   it('detecta só push', () => {
     expect(resolveDirectGitPlan('push', 'faz push')).toEqual({
+      kind: 'workflow',
       commit: false,
       push: true,
     });
@@ -28,6 +29,38 @@ describe('resolveDirectGitPlan', () => {
     expect(
       resolveDirectGitPlan('implement', 'adicione um botão'),
     ).toBeNull();
+  });
+
+  it('roda git add localmente', () => {
+    expect(resolveDirectGitPlan(null, 'git add')).toEqual({
+      kind: 'command',
+      argv: ['add', '-A'],
+      label: 'git add -A',
+    });
+    expect(resolveDirectGitPlan(null, 'git add -A')).toEqual({
+      kind: 'command',
+      argv: ['add', '-A'],
+      label: 'git add -A',
+    });
+    expect(resolveDirectGitPlan(null, 'adiciona tudo ao stage')).toEqual({
+      kind: 'command',
+      argv: ['add', '-A'],
+      label: 'git add -A',
+    });
+  });
+
+  it('roda git status / diff / pull locais', () => {
+    expect(resolveDirectGitPlan(null, 'git status')?.kind).toBe('command');
+    expect(resolveDirectGitPlan(null, 'git diff')).toEqual({
+      kind: 'command',
+      argv: ['diff'],
+      label: 'git diff',
+    });
+    expect(resolveDirectGitPlan(null, 'faz git pull')).toEqual({
+      kind: 'command',
+      argv: ['pull'],
+      label: 'git pull',
+    });
   });
 });
 
