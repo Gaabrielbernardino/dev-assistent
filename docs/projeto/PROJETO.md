@@ -1,7 +1,7 @@
 # Dev Assistant (assistente de mesa por voz)
 
 **Etapa atual:** 7 Produção — instalador Windows (beta, sem Authenticode)
-**Última atualização:** 2026-12-08
+**Última atualização:** 2026-12-10
 
 ## Progresso
 - [x] 0 Concepção
@@ -27,6 +27,7 @@
 - [x] Ciclo 4 Orca/T3 — export auditoria + métricas + taxonomia interpretação + piloto medido (2026-12-08)
 
 ## Decisões (data, decisão, motivo)
+- 2026-12-10: Onboarding de 1ª execução na mesa (`apps/desk`): splash com logo → verificação sequencial dos agent CLIs (com configurar) → escolher/clonar/abrir repo; **Pular** em todas as etapas grava `desk.onboarding.completed` e entra no Ask.
 - 2026-12-10: Modo **Trail / Trilha** removido da mesa (pausado para redesenho). Histórico: `docs/projeto/06-trail.md`. Brief Fleet/Kanban: `docs/projeto/06-fleet-kanban.md`.
 - 2026-12-06: Nome provisório "Dev Assistant"; controlador por voz de agentes em vários projetos.
 - 2026-12-06: 1º ciclo = interface + voz; hardware (robô tipo Eilik) depois.

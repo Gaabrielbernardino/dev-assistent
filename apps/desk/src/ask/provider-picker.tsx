@@ -210,7 +210,7 @@ export function ProviderPicker({
             {onRefresh ? (
               <button
                 type="button"
-                className="rounded-md px-1.5 py-0.5 text-[11px] text-fg-muted transition hover:bg-fg/6 hover:text-fg"
+                className="rounded-md px-1.5 py-0.5 text-[11px] text-fg-muted transition hover:bg-[var(--glass-hover)] hover:text-fg"
                 onClick={() => onRefresh()}
               >
                 Atualizar
@@ -359,7 +359,7 @@ export function ProviderPicker({
                             className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                               isConfiguring
                                 ? "bg-fg/8 text-fg"
-                                : "text-fg-muted hover:bg-fg/6 hover:text-fg"
+                                : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
                             }`}
                             onClick={(event) => {
                               event.stopPropagation();
@@ -374,7 +374,7 @@ export function ProviderPicker({
                             href={backend.docsUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="rounded-full px-2.5 py-1 text-[11px] font-medium text-fg-muted transition hover:bg-fg/6 hover:text-fg"
+                            className="rounded-full px-2.5 py-1 text-[11px] font-medium text-fg-muted transition hover:bg-[var(--glass-hover)] hover:text-fg"
                             onClick={(event) => event.stopPropagation()}
                           >
                             Docs

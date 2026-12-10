@@ -281,7 +281,7 @@ export function OrderDiffView({
         <button
           type="button"
           onClick={onClose}
-          className="ui-btn ui-btn-sm shrink-0 border border-line bg-subtle text-fg hover:bg-subtle/80"
+          className="ui-btn ui-btn-sm shrink-0 border border-line bg-subtle text-fg hover:bg-[var(--glass-hover)]"
         >
           Fechar
         </button>

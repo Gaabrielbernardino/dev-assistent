@@ -254,7 +254,7 @@ export function AccountUsageMenu() {
               type="button"
               disabled={loading}
               onClick={() => void refresh()}
-              className="rounded-full px-2.5 py-1 text-[11px] text-fg-muted transition hover:bg-fg/6 hover:text-fg disabled:opacity-45"
+              className="rounded-full px-2.5 py-1 text-[11px] text-fg-muted transition hover:bg-[var(--glass-hover)] hover:text-fg disabled:opacity-45"
             >
               <LoadingLabel loading={loading} loadingText="Atualizando…">
                 Atualizar

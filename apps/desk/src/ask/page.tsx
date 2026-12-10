@@ -1766,7 +1766,7 @@ function AskPageContent() {
                       className={`group inline-flex h-7 max-w-[11rem] shrink-0 items-center overflow-hidden rounded-md border text-[12px] font-medium transition ${
                         active
                           ? "border-line-strong bg-subtle text-fg"
-                          : "border-transparent text-fg-muted hover:border-line hover:bg-subtle hover:text-fg"
+                          : "border-transparent text-fg-muted hover:border-line hover:bg-[var(--glass-hover)] hover:text-fg"
                       }`}
                     >
                       <button
@@ -1999,7 +1999,7 @@ function AskPageContent() {
                         .catch(() => undefined);
                     }}
                     title="Sai do projeto ativo e limpa o contexto da mesa"
-                    className="rounded-md px-1.5 py-0.5 text-xs font-medium text-fg-muted transition hover:bg-subtle hover:text-fg"
+                    className="rounded-md px-1.5 py-0.5 text-xs font-medium text-fg-muted transition hover:bg-[var(--glass-hover)] hover:text-fg"
                   >
                     Limpar sessão
                   </button>
@@ -2015,7 +2015,7 @@ function AskPageContent() {
                       className={`group inline-flex h-7 max-w-full items-center overflow-hidden rounded-md border text-xs font-medium transition ${
                         active
                           ? "border-line-strong bg-surface text-fg shadow-card"
-                          : "border-line bg-transparent text-fg-muted hover:bg-subtle hover:text-fg"
+                          : "border-line bg-transparent text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
                       }`}
                     >
                       <button
@@ -2092,7 +2092,7 @@ function AskPageContent() {
                       title="Criar e abrir sessão"
                       aria-label="Criar e abrir sessão"
                       onMouseDown={(e) => e.preventDefault()}
-                      className="flex h-full items-center border-l border-line px-2 text-fg transition hover:bg-subtle disabled:opacity-45"
+                      className="flex h-full items-center border-l border-line px-2 text-fg transition hover:bg-[var(--glass-hover)] disabled:opacity-45"
                     >
                       <CheckIcon />
                     </button>
@@ -2154,7 +2154,7 @@ function AskPageContent() {
                 disabled={busy}
                 onClick={() => void onClearInbox()}
                 title="Recusa confirmações pendentes e dispensa falhas"
-                className="rounded-md px-1.5 py-0.5 text-xs font-medium text-fg-muted transition hover:bg-subtle hover:text-fg disabled:opacity-45"
+                className="rounded-md px-1.5 py-0.5 text-xs font-medium text-fg-muted transition hover:bg-[var(--glass-hover)] hover:text-fg disabled:opacity-45"
               >
                 Limpar
               </button>
@@ -2531,7 +2531,7 @@ function AskPageContent() {
                             title={step.utterance}
                             className={`group flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-left text-sm font-medium transition disabled:opacity-50 ${
                               step.recommended
-                                ? "border-fg bg-fg text-on-fg hover:bg-fg/90"
+                                ? "border-fg bg-fg text-on-fg hover:bg-fg/85"
                                 : "ui-card text-fg hover:border-line-strong"
                             }`}
                           >

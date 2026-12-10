@@ -1,7 +1,9 @@
-import { StrictMode, useSyncExternalStore } from "react";
+import { StrictMode, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import AskPage from "./ask/page";
 import SettingsPage from "./settings/page";
+import { OnboardingFlow } from "./onboarding/onboarding-flow";
+import { readOnboardingCompleted } from "./onboarding/storage";
 import "./index.css";
 
 function subscribeHash(onStoreChange: () => void) {
@@ -28,6 +30,16 @@ function useDeskView(): "ask" | "settings" {
 
 function App() {
   const view = useDeskView();
+  const [onboardingDone, setOnboardingDone] = useState(() =>
+    readOnboardingCompleted(),
+  );
+
+  if (!onboardingDone && view !== "settings") {
+    return (
+      <OnboardingFlow onFinished={() => setOnboardingDone(true)} />
+    );
+  }
+
   if (view === "settings") {
     return <SettingsPage />;
   }

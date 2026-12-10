@@ -344,7 +344,7 @@ export function FloatingComposer({
                     ? "Lendo anexos…"
                     : "Anexar arquivos ou imagens"
                 }
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-fg-muted transition hover:bg-subtle hover:text-fg disabled:opacity-40"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-fg-muted transition hover:bg-[var(--glass-hover)] hover:text-fg disabled:opacity-40"
               >
                 {attaching ? <UiSpinner className="h-4 w-4" label="" /> : <PlusIcon />}
               </button>
@@ -371,7 +371,7 @@ export function FloatingComposer({
                   className={`flex h-8 w-8 items-center justify-center rounded-lg transition disabled:opacity-40 ${
                     listening
                       ? "bg-danger/12 text-danger"
-                      : "text-fg-muted hover:bg-subtle hover:text-fg"
+                      : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
                   }`}
                 >
                   <MicIcon />
@@ -385,7 +385,7 @@ export function FloatingComposer({
                 aria-busy={busy || undefined}
                 className={`flex items-center justify-center overflow-hidden rounded-lg shadow-card transition disabled:cursor-default ${
                   busy
-                    ? "h-9 w-9 bg-surface text-white opacity-100 hover:bg-surface"
+                    ? "h-9 w-9 bg-surface text-white opacity-100 hover:bg-[var(--glass-hover)]"
                     : "h-8 w-8 bg-fg text-on-fg hover:bg-fg/85 disabled:opacity-30"
                 }`}
               >

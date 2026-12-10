@@ -273,7 +273,7 @@ export function ModelPicker({
                         className={`text-[10px] transition duration-150 ${
                           active
                             ? "translate-x-0.5 text-success"
-                            : "text-fg/30 group-hover:translate-x-0.5 group-hover:text-success/80"
+                            : "text-fg/30 group-hover:translate-x-0.5 group-hover:text-fg/60"
                         }`}
                       >
                         ›
@@ -314,11 +314,10 @@ export function ModelPicker({
                       aria-selected={active}
                       disabled={disabled}
                       onClick={() => pickParam(parameter.id, value.value)}
-                      className={`flex w-full rounded-lg px-2.5 py-2 text-left text-xs font-medium transition duration-150 disabled:opacity-45 ${
-                        active
-                          ? "bg-fg text-on-fg shadow-sm"
-                          : "text-fg hover:bg-success/12 hover:text-success hover:ring-1 hover:ring-success/20"
+                      className={`ui-menu-item flex w-full px-2.5 py-2 text-left text-xs font-medium text-fg disabled:opacity-45 ${
+                        active ? "ring-1 ring-fg/15" : ""
                       }`}
+                      data-selected={active ? "true" : undefined}
                     >
                       {value.displayName ||
                         paramValueLabel(parameter.id, value.value)}

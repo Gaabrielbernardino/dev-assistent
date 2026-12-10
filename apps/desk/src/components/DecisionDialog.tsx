@@ -207,7 +207,7 @@ export function DecisionDialog({
                       className={
                         selected
                           ? "rounded-lg border border-fg bg-fg px-2.5 py-1 text-[11px] font-medium text-on-fg"
-                          : "rounded-lg border border-line bg-subtle px-2.5 py-1 text-[11px] font-medium text-fg hover:border-line-strong hover:bg-surface"
+                          : "rounded-lg border border-line bg-subtle px-2.5 py-1 text-[11px] font-medium text-fg hover:border-line-strong hover:bg-[var(--glass-hover)]"
                       }
                     >
                       {alt}

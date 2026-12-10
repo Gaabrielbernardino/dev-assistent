@@ -428,6 +428,7 @@ function broadcastWindowState(win) {
 }
 
 async function createWindow() {
+  const iconPath = path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
   const win = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -437,6 +438,7 @@ async function createWindow() {
     backgroundColor: '#0f1011',
     frame: false,
     show: false,
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

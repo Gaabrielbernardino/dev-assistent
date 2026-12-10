@@ -608,6 +608,46 @@ body.desk-col-resizing .desk-history-resize-line {
   background-color: var(--accent);
 }
 
+/* Scrollbar padrão global (dropdowns, popovers, listas, modais…).
+ * Mesmo visual do histórico; classes específicas abaixo sobrescrevem. */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: color-mix(in oklab, var(--fg) 18%, transparent);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in oklab, var(--fg) 40%, transparent);
+}
+
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--accent);
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--fg) 22%, transparent) transparent;
+  }
+}
+
 /* Scrollbar fina e discreta no histórico (tons do papel/tinta).
  * Sem scrollbar-gutter:stable — no Electron o gutter vazio virava uma
  * faixa de scroll permanente entre a lista e a mesa. */
@@ -1443,4 +1483,49 @@ body.desk-col-resizing .desk-history-resize-line {
 .desk-win-btn-close:hover {
   background: #e81123;
   color: #fff;
+}
+
+/* Onboarding first-run */
+@keyframes onboard-splash-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes onboard-logo-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.035);
+  }
+}
+
+@keyframes onboard-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.onboard-splash {
+  animation: onboard-splash-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.onboard-splash-logo {
+  animation: onboard-logo-breathe 2.4s ease-in-out infinite;
+}
+
+.onboard-agent-row {
+  animation: onboard-row-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }

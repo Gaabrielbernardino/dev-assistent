@@ -255,7 +255,7 @@ export function BranchPicker({
               type="button"
               disabled={disabled || loading || refreshing || switching}
               onClick={() => void onRefresh()}
-              className="rounded-md px-1.5 py-0.5 text-[11px] text-fg-muted transition hover:bg-fg/6 hover:text-fg disabled:opacity-45"
+              className="rounded-md px-1.5 py-0.5 text-[11px] text-fg-muted transition hover:bg-[var(--glass-hover)] hover:text-fg disabled:opacity-45"
               title="git fetch --all --prune e relistar"
             >
               <LoadingLabel loading={refreshing} loadingText="Atualizando…">
