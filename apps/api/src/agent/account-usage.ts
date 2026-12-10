@@ -1,6 +1,3 @@
-import { spawn } from 'node:child_process';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import type { AgentBackendId } from './backend.js';
 import {
   listAgentBackendStatuses,
@@ -9,8 +6,7 @@ import {
 } from './backends/cli-status.js';
 import { resolveBin } from './backends/cli-process.js';
 import { toSpawnableCli } from './backends/spawnable-cli.js';
-
-const execFileAsync = promisify(execFile);
+import { silentExecSpawnable } from './backends/silent-exec.js';
 
 export type PlanKind =
   | 'free'
@@ -107,28 +103,12 @@ async function runCliCapture(
   options?: { timeoutMs?: number; env?: NodeJS.ProcessEnv },
 ): Promise<string> {
   const spawnable = toSpawnableCli(resolved, args);
-  const timeoutMs = options?.timeoutMs ?? 20_000;
-  try {
-    const { stdout, stderr } = await execFileAsync(
-      spawnable.command,
-      spawnable.args,
-      {
-        windowsHide: true,
-        timeout: timeoutMs,
-        maxBuffer: 4_000_000,
-        env: {
-          ...process.env,
-          NO_COLOR: '1',
-          TERM: 'dumb',
-          ...options?.env,
-        },
-      },
-    );
-    return `${stdout}\n${stderr}`.trim();
-  } catch (error) {
-    const err = error as { stdout?: string; stderr?: string };
-    return `${err.stdout ?? ''}\n${err.stderr ?? ''}`.trim();
-  }
+  const result = await silentExecSpawnable(spawnable, {
+    timeoutMs: options?.timeoutMs ?? 20_000,
+    maxBuffer: 4_000_000,
+    env: options?.env,
+  });
+  return `${result.stdout}\n${result.stderr}`.trim();
 }
 
 async function runCliJson(
@@ -417,7 +397,7 @@ async function usageForClaude(
  * Claude não tem `usage --json`; o gauge vem em stream-json.
  * stdin pipe+EOF evita hang; permission dontAsk/acceptEdits evita TTY.
  */
-function runClaudeUsageProbe(resolved: string): Promise<string> {
+async function runClaudeUsageProbe(resolved: string): Promise<string> {
   const spawnable = toSpawnableCli(resolved, [
     '-p',
     'ok',
@@ -429,46 +409,8 @@ function runClaudeUsageProbe(resolved: string): Promise<string> {
     '--permission-mode',
     'dontAsk',
   ]);
-
-  return new Promise((resolve) => {
-    const chunks: string[] = [];
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      resolve(chunks.join(''));
-    };
-
-    let child: ReturnType<typeof spawn>;
-    try {
-      child = spawn(spawnable.command, spawnable.args, {
-        shell: false,
-        windowsHide: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, NO_COLOR: '1', TERM: 'dumb' },
-      });
-    } catch {
-      resolve('');
-      return;
-    }
-
-    child.stdin?.end();
-    const onData = (chunk: Buffer | string) => {
-      chunks.push(typeof chunk === 'string' ? chunk : chunk.toString('utf8'));
-    };
-    child.stdout?.on('data', onData);
-    child.stderr?.on('data', onData);
-    child.on('error', () => finish());
-    child.on('close', () => finish());
-    setTimeout(() => {
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        // ignore
-      }
-      finish();
-    }, 22_000);
-  });
+  const result = await silentExecSpawnable(spawnable, { timeoutMs: 22_000 });
+  return `${result.stdout}\n${result.stderr}`;
 }
 
 async function usageForCodex(

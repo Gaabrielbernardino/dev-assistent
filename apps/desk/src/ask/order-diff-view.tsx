@@ -268,7 +268,7 @@ export function OrderDiffView({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-4 py-3 sm:px-6">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line/70 bg-surface/70 px-4 py-3 backdrop-blur-xl sm:px-6">
         <div className="min-w-0">
           <p className="ui-eyebrow">Arquivo completo</p>
           <p

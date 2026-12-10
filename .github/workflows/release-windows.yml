@@ -1,0 +1,75 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install npm workspaces
+        run: npm ci
+
+      - name: Sync product version from tag
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          node scripts/version-sync.cjs "$TAG"
+
+      - name: Build API
+        run: npm run build -w apps/api
+
+      - name: Build desk
+        run: npm run build --prefix apps/desk
+
+      - name: Create orchestrator venv + PyInstaller
+        shell: bash
+        run: |
+          python -m venv apps/orchestrator/.venv
+          apps/orchestrator/.venv/Scripts/python.exe -m pip install -U pip
+          apps/orchestrator/.venv/Scripts/python.exe -m pip install -r apps/orchestrator/requirements.txt pyinstaller
+          npm run build:orchestrator
+
+      - name: Prepare desktop resources
+        run: npm run prepare:desktop-resources
+
+      - name: Build NSIS installer
+        run: npm run dist -w apps/desktop
+        env:
+          # Authenticode reserved for public cut — secrets WINDOWS_CERT_* later.
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dev-Assistant-Setup-Windows
+          path: apps/desktop/release/Dev-Assistant-Setup-*.exe
+
+      - name: GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: apps/desktop/release/Dev-Assistant-Setup-*.exe
+          generate_release_notes: true
+          draft: false
+          prerelease: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

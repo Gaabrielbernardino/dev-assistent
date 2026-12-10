@@ -134,18 +134,18 @@ export function SkeletonBranchRows({ count = 5 }: { count?: number }) {
 export function AskDeskSkeleton() {
   return (
     <main
-      className="flex h-dvh max-h-dvh flex-col overflow-hidden bg-canvas text-fg"
+      className="flex h-dvh max-h-dvh flex-col overflow-hidden bg-transparent text-fg"
       aria-busy="true"
       aria-live="polite"
     >
-      <header className="shrink-0 border-b border-line bg-surface">
+      <header className="shrink-0 border-b border-line/70 bg-surface/75 backdrop-blur-xl">
         <div className="flex h-14 items-center gap-2 px-3 sm:px-4">
           <UiSkeleton className="h-9 w-9 shrink-0 rounded-full" />
           <UiSkeleton className="hidden h-4 w-28 rounded-md md:block" />
           <UiSkeleton className="h-8 w-32 rounded-lg" />
           <UiSkeleton className="ml-auto h-8 w-8 rounded-lg" />
         </div>
-        <div className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 sm:px-4">
+        <div className="flex flex-wrap items-center gap-2 border-t border-line/70 px-3 py-2 sm:px-4">
           <UiSkeleton className="h-8 w-28 rounded-lg" />
           <UiSkeleton className="h-8 w-32 rounded-lg" />
           <UiSkeleton className="h-8 w-20 rounded-lg" />
@@ -155,19 +155,19 @@ export function AskDeskSkeleton() {
       </header>
 
       <div className="grid min-h-0 w-full flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,0.95fr)_minmax(0,1.1fr)] lg:grid-cols-[minmax(280px,24rem)_minmax(0,1fr)] lg:grid-rows-1">
-        <aside className="flex min-h-0 flex-col border-b border-line bg-sidebar lg:border-b-0 lg:border-r">
+        <aside className="flex min-h-0 flex-col border-b border-line/70 bg-sidebar/80 backdrop-blur-xl lg:border-b-0 lg:border-r">
           <div className="flex h-11 shrink-0 items-center px-4">
             <UiSkeleton className="h-4 w-20 rounded-md" />
           </div>
           <div className="min-h-0 flex-1 overflow-hidden px-2 sm:px-3">
             <SkeletonListRows count={5} />
           </div>
-          <div className="shrink-0 border-t border-line px-3 py-3 sm:px-4">
+          <div className="shrink-0 border-t border-line/70 px-3 py-3 sm:px-4">
             <UiSkeleton className="h-[5.5rem] w-full rounded-xl" />
           </div>
         </aside>
-        <section className="flex min-h-0 min-w-0 flex-col bg-canvas">
-          <div className="shrink-0 space-y-2.5 border-b border-line bg-surface px-4 py-4 sm:px-6">
+        <section className="flex min-h-0 min-w-0 flex-col bg-transparent">
+          <div className="shrink-0 space-y-2.5 border-b border-line/70 bg-surface/60 px-4 py-4 backdrop-blur-xl sm:px-6">
             <SkeletonPill className="h-5 w-24" />
             <UiSkeleton className="h-6 w-[min(36rem,85%)] rounded-md" />
           </div>

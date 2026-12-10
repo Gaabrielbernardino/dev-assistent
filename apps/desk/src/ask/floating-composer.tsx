@@ -235,7 +235,7 @@ export function FloatingComposer({
     (value.trim().length > 0 || attachments.length > 0);
 
   return (
-    <div className="shrink-0 border-t border-line bg-sidebar px-3 py-3 sm:px-4">
+    <div className="shrink-0 border-t border-line/60 bg-sidebar/80 px-3 py-3 backdrop-blur-xl sm:px-4">
       <form
         onSubmit={(e) => void handleSubmit(e)}
         onDragEnter={(e) => {
@@ -255,10 +255,8 @@ export function FloatingComposer({
         className="w-full"
       >
         <div
-          className={`overflow-hidden rounded-xl border bg-surface text-fg shadow-card transition focus-within:border-line-strong focus-within:shadow-[0_0_0_3px_color-mix(in_oklab,var(--accent)_14%,transparent)] ${
-            dragging
-              ? "border-accent ring-1 ring-accent/35"
-              : "border-line"
+          className={`ui-card overflow-hidden text-fg transition focus-within:shadow-[0_0_0_3px_color-mix(in_oklab,var(--accent)_16%,transparent)] ${
+            dragging ? "border-accent ring-1 ring-accent/35" : ""
           }`}
         >
           {attachments.length > 0 ? (

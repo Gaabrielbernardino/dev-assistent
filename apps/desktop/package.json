@@ -1,15 +1,19 @@
 {
   "name": "desktop",
-  "version": "0.0.1",
+  "version": "0.1.7",
   "private": true,
   "description": "Electron shell for Dev Assistant (lifecycle + native bridge)",
+  "author": "Dev Assistant",
   "main": "main.cjs",
   "scripts": {
     "prestart": "node ensure-electron.cjs",
     "start": "electron .",
-    "dev": "electron ."
+    "dev": "electron .",
+    "dist": "electron-builder --win --x64 --config electron-builder.yml",
+    "dist:dir": "electron-builder --win --x64 --dir --config electron-builder.yml"
   },
   "devDependencies": {
-    "electron": "^39.2.7"
+    "electron": "39.8.10",
+    "electron-builder": "26.18.0"
   }
 }

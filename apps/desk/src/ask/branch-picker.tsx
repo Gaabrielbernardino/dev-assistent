@@ -163,11 +163,10 @@ export function BranchPicker({
                   aria-selected={active}
                   disabled={disabled || switching}
                   onClick={() => void pickBranch(branch)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition duration-150 disabled:opacity-45 ${
-                    active
-                      ? "bg-success/12 text-fg ring-1 ring-success/25"
-                      : "text-fg hover:bg-success/8 hover:ring-1 hover:ring-success/18"
+                  className={`ui-menu-item flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-xs transition duration-150 disabled:opacity-45 ${
+                    active ? "text-fg ring-1 ring-fg/15" : "text-fg"
                   }`}
+                  data-selected={active ? "true" : undefined}
                 >
                   <span className="min-w-0">
                     <span className="block truncate font-mono font-medium">
@@ -226,7 +225,7 @@ export function BranchPicker({
       {open ? (
         <div
           id={listId}
-          className="absolute left-0 top-[calc(100%+0.5rem)] z-30 w-[min(22rem,calc(100vw-2rem))] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] overflow-hidden ui-popover"
+          className="absolute left-0 top-[calc(100%+0.5rem)] z-[60] w-[min(22rem,calc(100vw-2rem))] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] overflow-hidden ui-popover"
         >
           <div className="flex items-center justify-between gap-2 px-3.5 pb-1.5 pt-3">
             <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-fg/40">

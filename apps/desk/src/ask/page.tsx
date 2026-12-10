@@ -61,6 +61,7 @@ import { AuthCodeDialog } from "@/components/AuthCodeDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DecisionDialog } from "@/components/DecisionDialog";
 import { TelemetryConsentDialog } from "@/components/TelemetryConsentDialog";
+import { BrandLogo } from "@/components/BrandLogo";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { WindowChrome } from "@/components/WindowChrome";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
@@ -1665,17 +1666,12 @@ function AskPageContent() {
             : "bg-success";
 
   return (
-    <main className="flex h-dvh max-h-dvh flex-col overflow-hidden bg-canvas text-fg">
+    <main className="flex h-dvh max-h-dvh flex-col overflow-hidden bg-transparent text-fg">
       {/* Title bar personalizada (Electron frameless) + abas de projeto */}
-      <header className="shrink-0 border-b border-line bg-surface">
+      <header className="relative z-50 shrink-0 border-b border-line/70 bg-surface/75 backdrop-blur-xl">
         <div className="desk-titlebar desk-titlebar-row flex h-10 items-center gap-2 px-2 sm:px-3">
-          <div className="desk-no-drag flex shrink-0 items-center gap-2">
-            <span className="relative h-6 w-6 shrink-0" aria-hidden>
-              <AnimatedMascot mood={mascotMood} className="h-full w-full" />
-            </span>
-            <span className="hidden select-none text-[13px] font-semibold tracking-tight text-fg sm:inline">
-              Dev <span className="font-normal text-fg-muted">Assistant</span>
-            </span>
+          <div className="desk-no-drag flex shrink-0 items-center">
+            <BrandLogo className="h-7 w-8" />
           </div>
 
           <div className="desk-no-drag flex min-w-0 flex-1 items-center gap-1.5">
@@ -1896,7 +1892,7 @@ function AskPageContent() {
       </header>
 
       <div
-        className={`grid min-h-0 w-full flex-1 grid-cols-[minmax(0,1fr)] lg:grid-rows-1 ${
+        className={`relative z-0 grid min-h-0 w-full flex-1 grid-cols-[minmax(0,1fr)] lg:grid-rows-1 ${
           order && !showProjectBootstrap
             ? "grid-rows-[minmax(0,0.7fr)_minmax(0,1fr)_minmax(12rem,0.7fr)] lg:grid-cols-[minmax(260px,22rem)_minmax(0,1fr)_minmax(220px,18rem)]"
             : "grid-rows-[minmax(0,0.95fr)_minmax(0,1.1fr)] lg:grid-cols-[minmax(280px,24rem)_minmax(0,1fr)]"
@@ -1904,7 +1900,7 @@ function AskPageContent() {
       >
         <aside
           aria-label="Histórico"
-          className="flex min-h-0 flex-col overflow-hidden border-b border-line bg-sidebar lg:border-b-0 lg:border-r"
+          className="relative z-0 flex min-h-0 flex-col overflow-hidden border-b border-line/70 bg-sidebar/80 backdrop-blur-xl lg:border-b-0 lg:border-r"
         >
           {sessionsProjectSlug ? (
             <div className="shrink-0 border-b border-line px-3 pb-2.5 pt-3 sm:px-4">
@@ -2037,14 +2033,14 @@ function AskPageContent() {
           ) : null}
 
           <div className="flex h-11 shrink-0 items-center justify-between gap-2 px-4">
-            <div className="flex items-center gap-1 rounded-lg border border-line bg-subtle/60 p-0.5">
+            <div className="flex items-center gap-1 rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-0.5 shadow-[var(--glass-highlight)] backdrop-blur-xl">
               <button
                 type="button"
                 onClick={() => setSidebarTab("history")}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
                   sidebarTab === "history"
-                    ? "bg-surface text-fg shadow-card"
-                    : "text-fg-muted hover:text-fg"
+                    ? "bg-[var(--glass-selected)] text-fg shadow-card"
+                    : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
                 }`}
               >
                 Pedidos
@@ -2057,10 +2053,10 @@ function AskPageContent() {
               <button
                 type="button"
                 onClick={() => setSidebarTab("inbox")}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
                   sidebarTab === "inbox"
-                    ? "bg-surface text-fg shadow-card"
-                    : "text-fg-muted hover:text-fg"
+                    ? "bg-[var(--glass-selected)] text-fg shadow-card"
+                    : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
                 }`}
               >
                 Inbox
@@ -2114,7 +2110,7 @@ function AskPageContent() {
                 <div className="space-y-4">
                   {datedQueue.map((group) => (
                     <section key={group.key}>
-                      <div className="sticky top-0 z-[1] bg-sidebar/95 px-2 py-1.5 backdrop-blur-sm">
+                      <div className="sticky top-0 z-[1] bg-sidebar/80 px-2 py-1.5 backdrop-blur-xl">
                         <h2 className="ui-eyebrow">{group.label}</h2>
                       </div>
                       <ul className="space-y-0.5">
@@ -2179,7 +2175,7 @@ function AskPageContent() {
 
         <section
           aria-label="Mesa de trabalho"
-          className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-canvas"
+          className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-transparent"
         >
           {!order || showProjectBootstrap ? (
             <WorkspaceEmptyState
@@ -2202,7 +2198,7 @@ function AskPageContent() {
           ) : (
             <>
               {/* Cabeçalho do pedido em foco (fixo, ações sempre visíveis) */}
-              <div className="shrink-0 border-b border-line bg-surface px-4 py-3.5 sm:px-5">
+              <div className="shrink-0 border-b border-line/70 bg-surface/60 px-4 py-3.5 backdrop-blur-xl sm:px-5">
                 <div className="flex w-full flex-wrap items-start justify-between gap-x-4 gap-y-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
@@ -2443,7 +2439,7 @@ function AskPageContent() {
                             className={`group flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-left text-sm font-medium transition disabled:opacity-50 ${
                               step.recommended
                                 ? "border-fg bg-fg text-on-fg hover:bg-fg/90"
-                                : "border-line bg-surface text-fg shadow-card hover:border-line-strong hover:bg-subtle"
+                                : "ui-card text-fg hover:border-line-strong"
                             }`}
                           >
                             <span className="flex min-w-0 flex-col gap-0.5">

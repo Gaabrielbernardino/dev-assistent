@@ -207,7 +207,7 @@ export function ModelPicker({
       {open ? (
         <div
           id={listId}
-          className="absolute left-0 top-[calc(100%+0.5rem)] z-30 flex origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] overflow-hidden ui-popover"
+          className="absolute left-0 top-[calc(100%+0.5rem)] z-[60] flex origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] overflow-hidden ui-popover"
         >
           <div className="flex min-w-[13.5rem] flex-col">
             <div className="px-3.5 pb-1.5 pt-3">
@@ -234,11 +234,10 @@ export function ModelPicker({
                     aria-selected={active}
                     disabled={disabled}
                     onClick={() => pickModel(model.id)}
-                    className={`group flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition duration-150 ${
-                      active
-                        ? "bg-success/12 text-fg ring-1 ring-success/25"
-                        : "text-fg hover:bg-success/8 hover:ring-1 hover:ring-success/18"
+                    className={`ui-menu-item group flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-xs transition duration-150 ${
+                      active ? "text-fg ring-1 ring-fg/15" : "text-fg"
                     }`}
+                    data-selected={active ? "true" : undefined}
                   >
                     <span className="flex min-w-0 items-center gap-2 font-medium transition group-hover:translate-x-0.5">
                       {modelBrandIconSrc(model.id) ? (

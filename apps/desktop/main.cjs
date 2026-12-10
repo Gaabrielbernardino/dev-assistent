@@ -6,12 +6,43 @@ const http = require('node:http');
 const path = require('node:path');
 const fs = require('node:fs');
 
-const ROOT = path.resolve(__dirname, '..', '..');
+// Evita segunda instância “fantasma” (porta ocupada → timeout → app fecha).
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+}
+
+const IS_PACKAGED = app.isPackaged;
+/** Monorepo root (dev) ou process.resourcesPath (packaged extraResources). */
+const ROOT = IS_PACKAGED
+  ? process.resourcesPath
+  : path.resolve(__dirname, '..', '..');
 const API_PORT = Number(process.env.API_PORT || process.env.PORT || 3001);
 const DESK_PORT = Number(process.env.DESK_PORT || 5173);
 const ORCH_PORT = Number(process.env.ORCHESTRATOR_PORT || 8000);
-const DESK_DIST = path.join(ROOT, 'apps', 'desk', 'dist', 'index.html');
+
+/** @type {string | null} */
+let logFilePath = null;
+
+function appendLogFile(line) {
+  if (!logFilePath) return;
+  try {
+    fs.appendFileSync(logFilePath, `${line}\n`, 'utf8');
+  } catch {
+    /* ignore disk errors */
+  }
+}
+
+function resolveDeskIndex() {
+  if (IS_PACKAGED) {
+    return path.join(ROOT, 'desk', 'index.html');
+  }
+  return path.join(ROOT, 'apps', 'desk', 'dist', 'index.html');
+}
+
+const DESK_DIST = resolveDeskIndex();
 const USE_DESK_DIST =
+  IS_PACKAGED ||
   process.env.DESKTOP_USE_DIST === '1' ||
   (process.env.NODE_ENV === 'production' && fs.existsSync(DESK_DIST));
 const START_URL =
@@ -136,7 +167,9 @@ function openConfirmPopup(payload) {
 function log(scope, message) {
   const line = String(message).replace(/\r?\n$/, '');
   if (!line) return;
-  console.log(`[desktop:${scope}] ${line}`);
+  const stamped = `[desktop:${scope}] ${line}`;
+  console.log(stamped);
+  appendLogFile(stamped);
 }
 
 function resolvePython() {
@@ -145,6 +178,43 @@ function resolvePython() {
   if (process.platform === 'win32' && fs.existsSync(win)) return win;
   if (fs.existsSync(unix)) return unix;
   return process.platform === 'win32' ? 'python' : 'python3';
+}
+
+function resolveApiLayout() {
+  if (IS_PACKAGED) {
+    const apiRoot = path.join(ROOT, 'api');
+    return {
+      entry: path.join(apiRoot, 'dist', 'main.js'),
+      cwd: apiRoot,
+    };
+  }
+  return {
+    entry: path.join(ROOT, 'apps', 'api', 'dist', 'main.js'),
+    cwd: path.join(ROOT, 'apps', 'api'),
+  };
+}
+
+function resolveOrchestratorLaunch() {
+  if (IS_PACKAGED) {
+    const binName =
+      process.platform === 'win32' ? 'orchestrator.exe' : 'orchestrator';
+    const bin = path.join(ROOT, 'orchestrator', binName);
+    return { mode: 'binary', command: bin, args: [], cwd: path.dirname(bin) };
+  }
+  return {
+    mode: 'python',
+    command: resolvePython(),
+    args: [
+      '-m',
+      'uvicorn',
+      'app.main:app',
+      '--host',
+      '127.0.0.1',
+      '--port',
+      String(ORCH_PORT),
+    ],
+    cwd: path.join(ROOT, 'apps', 'orchestrator'),
+  };
 }
 
 function spawnManaged(label, command, args, options = {}) {
@@ -258,6 +328,8 @@ async function startServices() {
     API_PORT: String(API_PORT),
     PORT: String(API_PORT),
     ORCHESTRATOR_URL: `http://127.0.0.1:${ORCH_PORT}`,
+    ORCHESTRATOR_PORT: String(ORCH_PORT),
+    ORCHESTRATOR_HOST: '127.0.0.1',
     VITE_API_URL: `http://127.0.0.1:${API_PORT}`,
   };
 
@@ -265,15 +337,19 @@ async function startServices() {
   if (apiUp) {
     log('lifecycle', `API already on :${API_PORT} — skip spawn`);
   } else {
-    const apiEntry = path.join(ROOT, 'apps', 'api', 'dist', 'main.js');
+    const { entry: apiEntry, cwd: apiCwd } = resolveApiLayout();
     if (!fs.existsSync(apiEntry)) {
       throw new Error(
         `API build missing: ${apiEntry}. Run npm run build -w apps/api first.`,
       );
     }
+    // Electron binary as Node (dev + packaged).
     spawnManaged('api', process.execPath, [apiEntry], {
-      cwd: path.join(ROOT, 'apps', 'api'),
-      env: sharedEnv,
+      cwd: apiCwd,
+      env: {
+        ...sharedEnv,
+        ELECTRON_RUN_AS_NODE: '1',
+      },
     });
   }
 
@@ -281,24 +357,16 @@ async function startServices() {
   if (orchUp) {
     log('lifecycle', `Orchestrator already on :${ORCH_PORT} — skip spawn`);
   } else {
-    const python = resolvePython();
-    spawnManaged(
-      'orchestrator',
-      python,
-      [
-        '-m',
-        'uvicorn',
-        'app.main:app',
-        '--host',
-        '127.0.0.1',
-        '--port',
-        String(ORCH_PORT),
-      ],
-      {
-        cwd: path.join(ROOT, 'apps', 'orchestrator'),
-        env: sharedEnv,
-      },
-    );
+    const launch = resolveOrchestratorLaunch();
+    if (launch.mode === 'binary' && !fs.existsSync(launch.command)) {
+      throw new Error(
+        `Orchestrator binary missing: ${launch.command}. Run npm run build:orchestrator.`,
+      );
+    }
+    spawnManaged('orchestrator', launch.command, launch.args, {
+      cwd: launch.cwd,
+      env: sharedEnv,
+    });
   }
 
   if (!USE_DESK_DIST) {
@@ -313,7 +381,10 @@ async function startServices() {
         [viteCli, '--host', '127.0.0.1', '--port', String(DESK_PORT)],
         {
           cwd: path.join(ROOT, 'apps', 'desk'),
-          env: sharedEnv,
+          env: {
+            ...sharedEnv,
+            ELECTRON_RUN_AS_NODE: '1',
+          },
         },
       );
     }
@@ -360,7 +431,9 @@ async function createWindow() {
 
   if (USE_DESK_DIST) {
     if (!fs.existsSync(DESK_DIST)) {
-      throw new Error(`Desk build missing: ${DESK_DIST}. Run npm run build -w apps/desk.`);
+      throw new Error(
+        `Desk build missing: ${DESK_DIST}. Run npm run build --prefix apps/desk.`,
+      );
     }
     await win.loadFile(DESK_DIST);
   } else {
@@ -403,6 +476,9 @@ ipcMain.handle('desk:window-is-maximized', (event) => {
   return Boolean(BrowserWindow.fromWebContents(event.sender)?.isMaximized());
 });
 
+ipcMain.handle('desk:get-version', () => {
+  return app.getVersion();
+});
 
 ipcMain.handle('confirm-popup:get-payload', () => {
   return pendingConfirm?.payload ?? null;
@@ -442,10 +518,17 @@ ipcMain.handle('desk:notify-attention', (_event, _payload) => {
   return null;
 });
 
-
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.devassistent.desktop');
 }
+
+app.on('second-instance', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+});
 
 function fetchPendingConfirmations() {
   return new Promise((resolve) => {
@@ -496,8 +579,23 @@ async function resumePendingAttention() {
 
 app.whenReady().then(async () => {
   try {
+    if (!gotSingleInstanceLock) return;
+    const userData = app.getPath('userData');
+    fs.mkdirSync(userData, { recursive: true });
+    logFilePath = path.join(userData, 'desktop.log');
+    appendLogFile(`\n--- boot ${new Date().toISOString()} ---`);
+    log(
+      'lifecycle',
+      `packaged=${IS_PACKAGED} root=${ROOT} useDeskDist=${USE_DESK_DIST} version=${app.getVersion()} userData=${userData}`,
+    );
     await startServices();
     await waitForHttp(`http://127.0.0.1:${API_PORT}/health`, HEALTH_TIMEOUT_MS);
+    // Orquestrador: espera curta; se falhar, a mesa ainda abre (pedido pode degradar).
+    try {
+      await waitForHttp(`http://127.0.0.1:${ORCH_PORT}/health`, 20_000);
+    } catch (orchErr) {
+      log('lifecycle', `orchestrator slow/unavailable: ${orchErr?.message || orchErr}`);
+    }
     if (!USE_DESK_DIST) {
       await waitForHttp(`http://127.0.0.1:${DESK_PORT}`, HEALTH_TIMEOUT_MS);
     }
@@ -506,9 +604,10 @@ app.whenReady().then(async () => {
     void resumePendingAttention();
   } catch (error) {
     log('lifecycle', error?.stack || error?.message || String(error));
+    const hint = logFilePath ? `\n\nLog: ${logFilePath}` : '';
     dialog.showErrorBox(
       'Dev Assistant',
-      `Falha ao iniciar serviços locais.\n\n${error?.message || error}`,
+      `Falha ao iniciar serviços locais.\n\n${error?.message || error}\n\nFeche outras instâncias do app (ou processos nas portas ${API_PORT}/${ORCH_PORT}) e tente de novo.${hint}`,
     );
     stopChildren();
     app.quit();

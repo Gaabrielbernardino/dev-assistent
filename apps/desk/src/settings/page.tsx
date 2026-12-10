@@ -1,3 +1,4 @@
+import { BrandLogo } from "@/components/BrandLogo";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { WindowChrome } from "@/components/WindowChrome";
 import {
@@ -149,6 +150,7 @@ export default function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [appVersion, setAppVersion] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -163,6 +165,12 @@ export default function SettingsPage() {
           );
         }
       });
+    void window.deskAssistant
+      ?.getVersion?.()
+      .then((v) => {
+        if (!cancelled && v) setAppVersion(v);
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -207,8 +215,8 @@ export default function SettingsPage() {
   }
 
   return (
-    <main className="flex h-dvh flex-col overflow-hidden bg-canvas text-fg">
-      <header className="desk-drag shrink-0 border-b border-line bg-surface">
+    <main className="flex h-dvh flex-col overflow-hidden bg-transparent text-fg">
+      <header className="desk-drag relative z-50 shrink-0 border-b border-line/70 bg-surface/75 backdrop-blur-xl">
         <div className="flex h-11 items-center gap-2 px-3 sm:px-4">
           <button
             type="button"
@@ -218,9 +226,7 @@ export default function SettingsPage() {
             ← Mesa
           </button>
           <div className="desk-no-drag flex min-w-0 items-center gap-2">
-            <span className="grid h-7 w-7 place-items-center rounded-lg border border-line bg-subtle text-fg">
-              <SettingsIcon />
-            </span>
+            <BrandLogo className="h-8 w-9" />
             <div className="min-w-0">
               <h1 className="truncate text-sm font-semibold tracking-tight">
                 Configurações
@@ -250,7 +256,7 @@ export default function SettingsPage() {
                 className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition ${
                   section === "general"
                     ? "bg-subtle font-medium text-fg"
-                    : "text-fg-muted hover:bg-subtle hover:text-fg"
+                    : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
                 }`}
               >
                 <SettingsIcon />
@@ -264,7 +270,7 @@ export default function SettingsPage() {
                 className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition ${
                   section === "security"
                     ? "bg-subtle font-medium text-fg"
-                    : "text-fg-muted hover:bg-subtle hover:text-fg"
+                    : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
                 }`}
               >
                 <ShieldIcon />
@@ -278,7 +284,7 @@ export default function SettingsPage() {
                 className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition ${
                   section === "privacy"
                     ? "bg-subtle font-medium text-fg"
-                    : "text-fg-muted hover:bg-subtle hover:text-fg"
+                    : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
                 }`}
               >
                 <PrivacyIcon />
@@ -292,7 +298,7 @@ export default function SettingsPage() {
                 className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition ${
                   section === "metrics"
                     ? "bg-subtle font-medium text-fg"
-                    : "text-fg-muted hover:bg-subtle hover:text-fg"
+                    : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
                 }`}
               >
                 <span className="grid h-4 w-4 place-items-center text-[11px] font-bold">
@@ -328,6 +334,12 @@ export default function SettingsPage() {
                 <p className="text-xs">
                   Use o menu à esquerda para Segurança, auditoria e Privacidade.
                 </p>
+                {appVersion ? (
+                  <p className="text-xs text-fg-muted">
+                    Versão do app:{" "}
+                    <span className="font-medium text-fg">{appVersion}</span>
+                  </p>
+                ) : null}
               </div>
             </div>
           ) : section === "metrics" ? (

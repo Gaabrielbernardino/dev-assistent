@@ -1,6 +1,6 @@
 # Dev Assistant (assistente de mesa por voz)
 
-**Etapa atual:** 5 Implementação — Bets Orca/T3 (governança + confiabilidade)
+**Etapa atual:** 7 Produção — instalador Windows (beta, sem Authenticode)
 **Última atualização:** 2026-12-08
 
 ## Progresso
@@ -27,6 +27,7 @@
 - [x] Ciclo 4 Orca/T3 — export auditoria + métricas + taxonomia interpretação + piloto medido (2026-12-08)
 
 ## Decisões (data, decisão, motivo)
+- 2026-12-10: Brief do **modo Fleet/Kanban** (estilo Orchestrator.inc) em `docs/projeto/06-fleet-kanban.md` — modo adicional ao Ask; MVP = board + worktrees + plano/spawn com confirmação; PR/CI loop = Fatia D pós-MVP. Aguardando aprovação do gate §13 antes de código.
 - 2026-12-06: Nome provisório "Dev Assistant"; controlador por voz de agentes em vários projetos.
 - 2026-12-06: 1º ciclo = interface + voz; hardware (robô tipo Eilik) depois.
 - 2026-12-06: Stack = Python + NestJS + Next.js; monorepo; stub de execução de agente.
@@ -58,7 +59,42 @@
 - 2026-12-08: **Ciclo 2 Orca/T3 fechado** — `errorClass`/`errorNextStep` em falhas; retry idempotente (`retriedFromOrderId`); `GET /orders?status=needs_confirmation` + notificação de retomada no desktop/mesa; telemetria opt-in (`telemetryConsent`/`telemetryEnabled`, default off) com diálogo na 1ª execução; `ORCH_CONFIDENCE_THRESHOLD` calibrável. Próximo: Ciclo 3 (painel privacidade + inbox multi-projeto).
 - 2026-12-08: **Ciclo 3 Orca/T3 fechado** — painel de privacidade com status/listas; `GET /orders/inbox` priorizado por projeto; `POST /orders/:id/defer`; inbox na mesa com confirmar/negar/adiar/retry; card de decisão com branch/alvo/risco (`gitBranch` no Order). Próximo: Ciclo 4 (export de eventos + métricas / integração piloto).
 - 2026-12-08: **Ciclo 4 Orca/T3 fechado** — `GET /orders/export/audit-trail` (JSON mascarado); `GET /orders/metrics/reliability` + painel em Configurações → Confiabilidade; `interpretationErrorCode` no orquestrador; fatia 5.1 tratada como **piloto medido** sobre backends reais já existentes (Cursor/CLI/local — stub removido). Roadmap Orca/T3 dos 4 ciclos concluído.
+- 2026-12-08: **Produção desktop (1º corte Windows)** — monorepo preservado; landing (`apps/web`) fora do instalador; Electron embute mesa (`desk/dist`) + API Nest + orquestrador PyInstaller; SemVer unificado (`version:sync`, tag `vX.Y.Z`); `npm run build:desktop` → NSIS `Dev-Assistant-Setup-X.Y.Z.exe`; CI em tag `v*`; **sem Authenticode** neste beta (SmartScreen esperado). Mac/Linux + signing = backlog do corte público.
 
+
+## Etapa 7 — Produção (desktop)
+
+### Arquitetura do artefato
+- **Instalável:** um app Electron (`apps/desktop`) com `extraResources`: `desk/`, `api/`, `orchestrator/`.
+- **Landing:** deploy web à parte (`apps/web`) — zero acoplamento com o instalador.
+- **Dados locais:** `app.getPath('userData')/data` via `DEV_ASSISTENT_DATA_DIR`.
+- **CLIs de agentes** (Cursor/Claude/git): dependência da máquina do usuário; não vão no instalador.
+
+### Versionamento
+- Fonte da verdade: `package.json` da raiz (SemVer `MAJOR.MINOR.PATCH`).
+- `npm run version:sync` propaga para `desktop`/`desk`/`api`/`web`.
+- `npm run version:tag` cria tag anotada `vX.Y.Z` (push manual).
+- UI: Configurações → Geral lê `app.getVersion()` via bridge.
+
+### Build local
+```bash
+npm run build:desktop
+# = version:sync + build api + build desk + PyInstaller orch + prepare resources + electron-builder NSIS
+```
+Artefato: `apps/desktop/release/Dev-Assistant-Setup-X.Y.Z.exe`.
+
+### DoD do 1º corte (Windows beta)
+- [x] `npm run build:desktop` gera instalador local (pipeline + CI).
+- [x] Paths packaged (`app.isPackaged` + `process.resourcesPath`); mesa via `loadFile` obrigatório.
+- [x] Instalação sem clone do monorepo; API + orch embutidos.
+- [x] Versão SemVer unificada + changelog + tag workflow.
+- [x] Landing **não** entra no instalador.
+- [x] Documentado: SmartScreen sem Authenticode; Mac/Linux e signing no backlog.
+
+### Backlog pós-piloto
+- **Authenticode** (corte público Win): certificado OV/EV + `signtool` no CI (`WINDOWS_CERT_*`); timestamp; validar SmartScreen em máquina limpa.
+- **macOS:** `dmg` + notarização Apple.
+- **Linux:** AppImage (e opcional deb); cuidado com PATH de CLIs.
 
 ## Riscos e etapas puladas (com confirmação do usuário)
 - STT/mic: fallback texto (T8).
@@ -71,3 +107,4 @@
 - Regras: docs/projeto/02-regras.md + AGENTS.md (aprovado)
 - Pensamento: docs/projeto/03-pensamento.md (aprovado)
 - Negócio: docs/projeto/04-negocio.md (aprovado)
+- Fleet/Kanban (rascunho): docs/projeto/06-fleet-kanban.md

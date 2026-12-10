@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { isAgentBackendId } from './backend.js';
 import {
+  invalidateCliAuthCache,
   listAgentBackendStatuses,
   resolveProviderApiKey,
 } from './backends/cli-status.js';
@@ -109,6 +110,7 @@ export class AgentController {
       apiKey: body.apiKey,
       clearApiKey: body.clearApiKey === true,
     });
+    invalidateCliAuthCache(providerId);
 
     // Cursor também lê env; se salvou key na mesa, espelha no process.env desta API.
     if (providerId === 'cursor') {

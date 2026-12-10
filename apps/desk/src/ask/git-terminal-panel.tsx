@@ -354,7 +354,7 @@ export function GitTerminalPanel({
           id={panelId}
           role="dialog"
           aria-label="Terminal git"
-          className="absolute left-0 top-[calc(100%+0.5rem)] z-40 flex w-[min(44rem,calc(100vw-1.5rem))] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] flex-col overflow-hidden rounded-xl border border-white/10 bg-[#141516] shadow-pop"
+          className="absolute left-0 top-[calc(100%+0.5rem)] z-[60] flex w-[min(44rem,calc(100vw-1.5rem))] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] flex-col overflow-hidden rounded-xl border border-white/10 bg-[#141516] shadow-pop"
         >
           <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
             <div className="min-w-0">

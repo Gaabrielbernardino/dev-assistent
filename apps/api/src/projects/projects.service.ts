@@ -234,7 +234,11 @@ export class ProjectsService {
         env: {
           ...process.env,
           GIT_TERMINAL_PROMPT: '0',
-          GIT_EDITOR: process.platform === 'win32' ? 'cmd.exe /c exit 0' : 'true',
+          GIT_EDITOR:
+            process.env.GIT_EDITOR ||
+            (process.platform === 'win32'
+              ? 'C:\\Program Files\\Git\\usr\\bin\\true.exe'
+              : 'true'),
           GIT_PAGER: 'cat',
           PAGER: 'cat',
         },

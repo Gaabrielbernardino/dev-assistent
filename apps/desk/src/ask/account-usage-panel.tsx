@@ -239,7 +239,7 @@ export function AccountUsageMenu() {
           id={panelId}
           role="dialog"
           aria-label="Uso das contas"
-          className="absolute left-0 top-[calc(100%+0.5rem)] z-40 flex w-[min(22rem,calc(100vw-1.5rem))] max-h-[min(32rem,75vh)] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] flex-col overflow-hidden ui-popover"
+          className="absolute left-0 top-[calc(100%+0.5rem)] z-[60] flex w-[min(22rem,calc(100vw-1.5rem))] max-h-[min(32rem,75vh)] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] flex-col overflow-hidden ui-popover"
         >
           <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pb-2.5 pt-3">
             <div>

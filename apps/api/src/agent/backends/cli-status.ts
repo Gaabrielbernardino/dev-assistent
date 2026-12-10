@@ -2,23 +2,54 @@ import { access } from 'node:fs/promises';
 import { constants as fsConstants, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import type { AgentBackendId } from '../backend.js';
 import { resolveBin } from './cli-process.js';
 import {
   AGENT_INSTALL_INFO,
   type ProviderAuthMode,
 } from './install-info.js';
-import { probeCliAuthentication } from './cli-auth.js';
+import {
+  probeCliAuthentication,
+  type CliAuthProbe,
+} from './cli-auth.js';
 import {
   maskApiKey,
   providerConfigStore,
 } from './provider-config.store.js';
 import { listAgentBackends, resolveAgentBackendId } from './registry.js';
 import { preferWindowsExecutable } from './spawnable-cli.js';
+import { silentExecFile } from './silent-exec.js';
 
-const execFileAsync = promisify(execFile);
+const AUTH_PROBE_TTL_MS = 5 * 60_000;
+const authProbeCache = new Map<
+  string,
+  { at: number; value: CliAuthProbe }
+>();
+
+/** Invalida cache após login / mudança de bin. */
+export function invalidateCliAuthCache(id?: AgentBackendId): void {
+  if (!id) {
+    authProbeCache.clear();
+    return;
+  }
+  for (const key of [...authProbeCache.keys()]) {
+    if (key.startsWith(`${id}:`)) authProbeCache.delete(key);
+  }
+}
+
+async function cachedCliAuth(
+  id: AgentBackendId,
+  resolvedBin: string,
+): Promise<CliAuthProbe> {
+  const key = `${id}:${resolvedBin}`;
+  const hit = authProbeCache.get(key);
+  if (hit && Date.now() - hit.at < AUTH_PROBE_TTL_MS) {
+    return hit.value;
+  }
+  const value = await probeCliAuthentication(id, resolvedBin);
+  authProbeCache.set(key, { at: Date.now(), value });
+  return value;
+}
 
 export type AgentLoginAction =
   | {
@@ -165,10 +196,10 @@ function candidatePathsFor(id: AgentBackendId): string[] {
 async function readWindowsUserPathDirs(): Promise<string[]> {
   if (process.platform !== 'win32') return [];
   try {
-    const { stdout } = await execFileAsync(
+    const { stdout } = await silentExecFile(
       'reg.exe',
       ['query', 'HKCU\\Environment', '/v', 'Path'],
-      { windowsHide: true, timeout: 4000 },
+      { timeoutMs: 4000 },
     );
     const match = stdout.match(/Path\s+REG_\w+\s+(.+)/i);
     const raw = match?.[1]?.trim();
@@ -227,25 +258,58 @@ async function augmentedPathEnv(): Promise<NodeJS.ProcessEnv> {
   return { ...process.env, Path: merged, PATH: merged };
 }
 
+function pathExts(): string[] {
+  if (process.platform !== 'win32') return [''];
+  const raw = process.env.PATHEXT || '.EXE;.CMD;.BAT';
+  return raw.split(';').map((item) => item.trim()).filter(Boolean);
+}
+
+/** Resolve no PATH sem where.exe (evita flash de console). */
+async function resolveFromPathDirs(
+  bin: string,
+  dirs: string[],
+): Promise<string | null> {
+  const exts =
+    process.platform === 'win32' && !path.extname(bin)
+      ? pathExts()
+      : [''];
+  const found: string[] = [];
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const candidate = path.join(dir, `${bin}${ext}`);
+      if (await pathLooksExecutable(candidate)) found.push(candidate);
+    }
+  }
+  return preferWindowsExecutable(found);
+}
+
 async function resolveCommandPath(bin: string): Promise<string | null> {
   if (bin.includes('/') || bin.includes('\\') || path.isAbsolute(bin)) {
     return (await pathLooksExecutable(bin)) ? bin : null;
   }
 
   const env = await augmentedPathEnv();
+  const pathValue = env.Path || env.PATH || '';
+  const dirs = pathValue
+    .split(path.delimiter)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const fromWalk = await resolveFromPathDirs(bin, dirs);
+  if (fromWalk) return fromWalk;
+
+  // Fallback raro: where/which (já com windowsHide).
   try {
     if (process.platform === 'win32') {
-      const { stdout } = await execFileAsync('where.exe', [bin], {
-        windowsHide: true,
-        timeout: 4000,
+      const { stdout } = await silentExecFile('where.exe', [bin], {
+        timeoutMs: 4000,
         env,
       });
       return preferWindowsExecutable(
         stdout.split(/\r?\n/).map((line) => line.trim()),
       );
     }
-    const { stdout } = await execFileAsync('which', [bin], {
-      timeout: 4000,
+    const { stdout } = await silentExecFile('which', [bin], {
+      timeoutMs: 4000,
       env,
     });
     const first = stdout.trim().split(/\r?\n/)[0]?.trim();
@@ -328,7 +392,7 @@ async function probeBackend(
 
   const resolved = await resolveCliBinary(id, preferred);
   if (resolved) {
-    const auth = await probeCliAuthentication(id, resolved);
+    const auth = await cachedCliAuth(id, resolved);
     if (!auth.authenticated) {
       return {
         ...base,

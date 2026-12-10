@@ -1,8 +1,6 @@
-import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import type { AgentBackendId } from './backend.js';
 import {
   listCursorModels,
@@ -11,8 +9,8 @@ import {
 } from './cursor-models.js';
 import { resolveBackendExecutable } from './backends/cli-status.js';
 import { resolveBin } from './backends/cli-process.js';
-
-const execFileAsync = promisify(execFile);
+import { toSpawnableCli } from './backends/spawnable-cli.js';
+import { silentExecSpawnable } from './backends/silent-exec.js';
 
 export type AgentModelInfo = CursorModelInfo;
 
@@ -247,13 +245,12 @@ async function runCliStdout(
   command: string,
   args: string[],
 ): Promise<string> {
-  const { stdout } = await execFileAsync(command, args, {
-    windowsHide: true,
-    timeout: 25_000,
+  const spawnable = toSpawnableCli(command, args);
+  const result = await silentExecSpawnable(spawnable, {
+    timeoutMs: 25_000,
     maxBuffer: 2 * 1024 * 1024,
-    encoding: 'utf8',
   });
-  return stdout ?? '';
+  return result.stdout ?? '';
 }
 
 async function listAntigravityModels(): Promise<ProviderModelsResult> {
@@ -406,6 +403,11 @@ async function listClaudeModels(): Promise<ProviderModelsResult> {
 }
 
 async function listCodexModels(): Promise<ProviderModelsResult> {
+  // Conta ChatGPT só aceita o modelo padrão — não vale spawnar `codex models`
+  // (flash de console no Windows). Live só com opt-in.
+  if (process.env.CODEX_LIVE_MODELS !== '1') {
+    return { provider: 'codex', models: CODEX_FALLBACK, source: 'fallback' };
+  }
   const bin =
     (await resolveBackendExecutable('codex')) ||
     resolveBin(['CODEX_BIN'], 'codex');

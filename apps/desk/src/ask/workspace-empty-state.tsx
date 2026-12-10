@@ -244,7 +244,7 @@ export function WorkspaceEmptyState({
                   type="button"
                   disabled={disabled || Boolean(busyAction)}
                   onClick={() => void onSelectExisting(project.slug)}
-                  className="ui-card flex w-full items-center gap-3 px-3 py-2.5 text-left transition hover:border-fg/30 hover:bg-subtle disabled:opacity-45"
+                  className="ui-card flex w-full items-center gap-3 px-3 py-2.5 text-left transition hover:border-fg/30 hover:bg-[var(--glass-hover)] disabled:opacity-45"
                 >
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">
@@ -272,7 +272,7 @@ export function WorkspaceEmptyState({
                 type="button"
                 disabled={disabled || Boolean(busyAction)}
                 onClick={action.onClick}
-                className="ui-card flex h-full w-full flex-col px-3.5 py-3 text-left transition hover:border-fg/30 hover:bg-subtle disabled:opacity-45"
+                className="ui-card flex h-full w-full flex-col px-3.5 py-3 text-left transition hover:border-fg/30 hover:bg-[var(--glass-hover)] disabled:opacity-45"
               >
                 <span className="flex h-5 w-5 items-center justify-center rounded-md bg-subtle font-mono text-[11px] font-semibold text-fg-muted">
                   {index + 1}

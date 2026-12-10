@@ -1,7 +1,7 @@
 import { createDecipheriv } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { silentExecFile } from './backends/silent-exec.js';
 
 export const CURSOR_SAFE_STORAGE_PREFIX = 'cursor-safe-storage:v1:';
 
@@ -33,66 +33,38 @@ function readOsCryptEncryptedKey(localStatePath: string): Buffer | null {
   }
 }
 
-/** DPAPI CurrentUser via PowerShell — blob só no stdin (nunca em argv). */
-function unprotectDpapiCurrentUser(blob: Buffer): Promise<Buffer | null> {
-  return new Promise((resolve) => {
-    const ps = spawn(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        [
-          'Add-Type -AssemblyName System.Security;',
-          '$b64 = [Console]::In.ReadToEnd().Trim();',
-          'if (-not $b64) { exit 2 };',
-          '$encrypted = [Convert]::FromBase64String($b64);',
-          '$decrypted = [System.Security.Cryptography.ProtectedData]::Unprotect($encrypted, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser);',
-          '[Convert]::ToBase64String($decrypted)',
-        ].join(' '),
-      ],
-      {
-        windowsHide: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      },
-    );
-
-    let stdout = '';
-    let settled = false;
-    const finish = (value: Buffer | null) => {
-      if (settled) return;
-      settled = true;
-      resolve(value);
-    };
-
-    ps.stdout.on('data', (chunk: Buffer | string) => {
-      stdout += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-    });
-    ps.on('error', () => finish(null));
-    ps.on('close', (code) => {
-      if (code !== 0) {
-        finish(null);
-        return;
-      }
-      try {
-        finish(Buffer.from(stdout.trim(), 'base64'));
-      } catch {
-        finish(null);
-      }
-    });
-
-    ps.stdin.write(blob.toString('base64'));
-    ps.stdin.end();
-
-    setTimeout(() => {
-      try {
-        ps.kill();
-      } catch {
-        // ignore
-      }
-      finish(null);
-    }, 8_000);
-  });
+/** DPAPI CurrentUser via PowerShell hidden — blob em env (não em argv). */
+async function unprotectDpapiCurrentUser(blob: Buffer): Promise<Buffer | null> {
+  const b64 = blob.toString('base64');
+  const script = [
+    'Add-Type -AssemblyName System.Security;',
+    '$b64 = $env:DA_DPAPI_BLOB;',
+    'if (-not $b64) { exit 2 };',
+    '$encrypted = [Convert]::FromBase64String($b64);',
+    '$decrypted = [System.Security.Cryptography.ProtectedData]::Unprotect($encrypted, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser);',
+    '[Convert]::ToBase64String($decrypted)',
+  ].join(' ');
+  const result = await silentExecFile(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-WindowStyle',
+      'Hidden',
+      '-Command',
+      script,
+    ],
+    {
+      timeoutMs: 8_000,
+      env: { DA_DPAPI_BLOB: b64 },
+    },
+  );
+  if (result.code !== 0) return null;
+  try {
+    return Buffer.from(result.stdout.trim(), 'base64');
+  } catch {
+    return null;
+  }
 }
 
 async function resolveChromiumMasterKey(dbPath: string): Promise<Buffer | null> {

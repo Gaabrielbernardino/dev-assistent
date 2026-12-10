@@ -1,9 +1,6 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import type { AgentBackendId } from '../backend.js';
 import { toSpawnableCli } from './spawnable-cli.js';
-
-const execFileAsync = promisify(execFile);
+import { silentExecSpawnable } from './silent-exec.js';
 
 export type CliAuthProbe = {
   authenticated: boolean;
@@ -16,29 +13,14 @@ async function runCapture(
   timeoutMs = 10_000,
 ): Promise<{ text: string; code: number | null }> {
   const spawnable = toSpawnableCli(resolved, args);
-  try {
-    const { stdout, stderr } = await execFileAsync(
-      spawnable.command,
-      spawnable.args,
-      {
-        windowsHide: true,
-        timeout: timeoutMs,
-        maxBuffer: 2_000_000,
-        env: { ...process.env, NO_COLOR: '1', TERM: 'dumb' },
-      },
-    );
-    return { text: `${stdout}\n${stderr}`.trim(), code: 0 };
-  } catch (error) {
-    const err = error as {
-      stdout?: string;
-      stderr?: string;
-      code?: number | string | null;
-    };
-    return {
-      text: `${err.stdout ?? ''}\n${err.stderr ?? ''}`.trim(),
-      code: typeof err.code === 'number' ? err.code : 1,
-    };
-  }
+  const result = await silentExecSpawnable(spawnable, {
+    timeoutMs,
+    maxBuffer: 2_000_000,
+  });
+  return {
+    text: `${result.stdout}\n${result.stderr}`.trim(),
+    code: result.code,
+  };
 }
 
 function firstJsonObject(text: string): unknown | null {

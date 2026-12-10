@@ -105,7 +105,7 @@ export function OrderFilesPanel({
   return (
     <aside
       aria-label="Arquivos do pedido"
-      className="flex min-h-0 min-w-0 flex-col overflow-hidden border-t border-line bg-sidebar lg:border-l lg:border-t-0"
+      className="flex min-h-0 min-w-0 flex-col overflow-hidden border-t border-line/70 bg-sidebar/80 backdrop-blur-xl lg:border-l lg:border-t-0"
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2.5 sm:px-3.5">
         <div className="min-w-0">
@@ -181,11 +181,10 @@ export function OrderFilesPanel({
                   <button
                     type="button"
                     onClick={() => pick(file.path)}
-                    className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition ${
-                      selected
-                        ? "bg-subtle ring-1 ring-line"
-                        : "hover:bg-subtle"
+                    className={`ui-menu-item flex w-full items-start gap-2 px-2.5 py-2 text-left transition ${
+                      selected ? "ring-1 ring-fg/15" : ""
                     }`}
+                    data-selected={selected ? "true" : undefined}
                     title={file.path}
                   >
                     <span

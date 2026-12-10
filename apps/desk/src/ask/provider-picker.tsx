@@ -201,7 +201,7 @@ export function ProviderPicker({
           id={listId}
           role="listbox"
           aria-label="Agentes"
-          className="absolute left-0 top-[calc(100%+0.5rem)] z-30 w-[min(22rem,calc(100vw-2rem))] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] overflow-hidden ui-popover"
+          className="absolute left-0 top-[calc(100%+0.5rem)] z-[60] w-[min(22rem,calc(100vw-2rem))] origin-top-left animate-[ask-pop_140ms_cubic-bezier(0.16,1,0.3,1)] overflow-hidden ui-popover"
         >
           <div className="flex items-center justify-between px-3.5 pb-2 pt-3">
             <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-fg/40">
@@ -234,11 +234,10 @@ export function ProviderPicker({
               return (
                 <li key={backend.id}>
                   <div
-                    className={`rounded-lg transition duration-150 ${
-                      active
-                        ? "bg-subtle ring-1 ring-line"
-                        : "hover:bg-subtle"
+                    className={`ui-menu-item transition duration-150 ${
+                      active ? "ring-1 ring-fg/15" : ""
                     }`}
+                    data-selected={active ? "true" : undefined}
                   >
                     <button
                       type="button"

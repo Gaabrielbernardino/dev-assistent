@@ -62,7 +62,7 @@ export function AgentUsagePanel({
         {formatAgentCost(usage.costUsd)}
       </p>
       {showTable ? (
-        <div className="overflow-x-auto rounded-xl border border-line bg-surface/60">
+        <div className="ui-card overflow-x-auto">
           <table className="w-full min-w-[320px] text-left text-xs">
             <thead>
               <tr className="border-b border-line text-[10px] font-semibold uppercase tracking-[0.08em] text-fg-muted">

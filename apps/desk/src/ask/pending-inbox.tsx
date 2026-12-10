@@ -59,7 +59,7 @@ export function PendingInbox({
           "Sem projeto";
         return (
           <section key={group.projectSlug ?? "none"}>
-            <div className="sticky top-0 z-[1] bg-sidebar/95 px-2 py-1.5 backdrop-blur-sm">
+            <div className="sticky top-0 z-[1] bg-sidebar/80 px-2 py-1.5 backdrop-blur-xl">
               <h2 className="ui-eyebrow flex items-center justify-between gap-2">
                 <span className="truncate">{projectName}</span>
                 <span className="tabular-nums text-fg-muted">
@@ -78,7 +78,7 @@ export function PendingInbox({
                     className={`rounded-lg border px-2.5 py-2 transition ${
                       selected
                         ? "border-fg/25 bg-fg/5"
-                        : "border-transparent hover:border-line hover:bg-subtle/70"
+                        : "border-transparent hover:border-line hover:bg-[var(--glass-hover)]"
                     }`}
                   >
                     <button

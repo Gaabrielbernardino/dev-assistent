@@ -237,11 +237,10 @@ export function ProjectPicker({
                   return (
                     <li key={project.id}>
                       <div
-                        className={`rounded-lg transition duration-150 ${
-                          selected
-                            ? "bg-subtle ring-1 ring-line"
-                            : "hover:bg-subtle"
+                        className={`ui-menu-item transition duration-150 ${
+                          selected ? "ring-1 ring-fg/15" : ""
                         }`}
+                        data-selected={selected ? "true" : undefined}
                       >
                         <button
                           type="button"

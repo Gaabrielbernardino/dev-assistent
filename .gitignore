@@ -2,6 +2,8 @@ node_modules/
 .next/
 dist/
 build/
+!apps/desktop/build/
+!apps/desktop/build/**
 coverage/
 .env
 .env.local
@@ -18,3 +20,7 @@ apps/data/provider-config.json
 *.tsbuildinfo
 apps/api/.agents/
 apps/api/.claude/
+apps/desktop/resources/
+apps/desktop/release/
+apps/orchestrator/build/
+*.spec.bak

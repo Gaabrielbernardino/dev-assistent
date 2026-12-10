@@ -58,16 +58,16 @@ export function ReliabilityPanel() {
           <h2 className="text-sm font-semibold tracking-tight">
             Confiabilidade
           </h2>
-          <div className="flex gap-1 rounded-lg border border-line bg-subtle/60 p-0.5">
+          <div className="flex gap-1 rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-0.5 shadow-[var(--glass-highlight)] backdrop-blur-xl">
             {([7, 30] as const).map((d) => (
               <button
                 key={d}
                 type="button"
                 onClick={() => setDays(d)}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
                   days === d
-                    ? "bg-surface text-fg shadow-card"
-                    : "text-fg-muted hover:text-fg"
+                    ? "bg-[var(--glass-selected)] text-fg shadow-card"
+                    : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
                 }`}
               >
                 {d}d

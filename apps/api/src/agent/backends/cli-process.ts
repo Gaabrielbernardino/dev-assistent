@@ -2,6 +2,7 @@ import {
   spawn,
   type ChildProcessByStdio,
 } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { AgentProgress } from '../agent-progress.js';
 import type { AgentRunInput, AgentRunResult } from '../backend.js';
@@ -26,7 +27,7 @@ import {
   createUserActionOpener,
   looksLikeInteractiveLogin,
 } from './open-user-action.js';
-import { toSpawnableCli } from './spawnable-cli.js';
+import { envForSpawnable, toSpawnableCli } from './spawnable-cli.js';
 
 export type CliCommand = {
   command: string;
@@ -99,14 +100,25 @@ registerProcessExitHooks();
  * Evita hang de git/editor em spawn sem TTY.
  * Não força CI=1: vários CLIs (codex login) usam CI para NÃO abrir o browser.
  */
+function resolveNoopGitEditor(): string {
+  if (process.platform !== 'win32') return 'true';
+  // Evita `cmd.exe /c exit 0` (flash de console no Windows).
+  for (const candidate of [
+    'C:\\Program Files\\Git\\usr\\bin\\true.exe',
+    'C:\\Program Files (x86)\\Git\\usr\\bin\\true.exe',
+  ]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return `"${process.execPath}" -e "process.exit(0)"`;
+}
+
 function headlessCliEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const gitEditor =
-    process.platform === 'win32' ? 'cmd.exe /c exit 0' : 'true';
+  const gitEditor = process.env.GIT_EDITOR || resolveNoopGitEditor();
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     NO_COLOR: '1',
     TERM: process.env.TERM || 'dumb',
-    GIT_EDITOR: process.env.GIT_EDITOR || gitEditor,
+    GIT_EDITOR: gitEditor,
     GIT_TERMINAL_PROMPT: '0',
     GCM_INTERACTIVE: process.env.GCM_INTERACTIVE || 'never',
     EDITOR: process.env.EDITOR || gitEditor,
@@ -184,7 +196,7 @@ export async function runCliBackend(
     // pode ficar ~30s em “Reading additional input from stdin…”.
     child = spawn(spawnable.command, spawnable.args, {
       cwd: input.localPath,
-      env: headlessCliEnv(cmd.env),
+      env: envForSpawnable(spawnable, headlessCliEnv(cmd.env)),
       shell: false,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],

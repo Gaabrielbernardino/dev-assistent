@@ -28,6 +28,7 @@ type DeskDecisionResult = {
 interface DeskAssistantBridge {
   isNative?: boolean;
   pickDirectory?: () => Promise<{ path: string; name: string } | null>;
+  getVersion?: () => Promise<string>;
   windowMinimize?: () => Promise<void>;
   windowMaximizeToggle?: () => Promise<boolean>;
   windowClose?: () => Promise<void>;

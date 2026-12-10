@@ -1,0 +1,44 @@
+appId: com.devassistent.desktop
+productName: Dev Assistant
+copyright: Copyright © Dev Assistant
+electronVersion: 39.8.10
+directories:
+  output: release
+  buildResources: build
+afterPack: ./after-pack.cjs
+files:
+  - main.cjs
+  - preload.cjs
+  - confirm-preload.cjs
+  - confirm-popup.html
+  - ensure-electron.cjs
+  - package.json
+extraResources:
+  - from: resources/desk
+    to: desk
+    filter:
+      - "**/*"
+  # filter explícito: sem isso o electron-builder omite node_modules (gitignore).
+  - from: resources/api
+    to: api
+    filter:
+      - "**/*"
+  - from: resources/orchestrator
+    to: orchestrator
+    filter:
+      - "**/*"
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: Dev-Assistant-Setup-${version}.${ext}
+  # Sem Authenticode neste corte (beta/interno). SmartScreen pode avisar.
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Dev Assistant
+publish: null

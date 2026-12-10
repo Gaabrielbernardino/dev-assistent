@@ -1,5 +1,6 @@
 {
   "name": "dev-assistent",
+  "version": "0.1.7",
   "private": true,
   "workspaces": [
     "apps/web",
@@ -14,7 +15,12 @@
     "dev:orchestrator": "cd apps/orchestrator && .venv\\Scripts\\python.exe -m uvicorn app.main:app --reload --port 8000",
     "dev:desktop": "npm run build -w apps/api && npm run start -w apps/desktop",
     "desktop": "npm run start -w apps/desktop",
-    "dev": "echo Landing: dev:web · Mesa: dev:desktop (API+Vite+Electron) · ou dev:desk + dev:api"
+    "dev": "echo Landing: dev:web · Mesa: dev:desktop (API+Vite+Electron) · ou dev:desk + dev:api",
+    "version:sync": "node scripts/version-sync.cjs",
+    "version:tag": "node scripts/version-sync.cjs --tag",
+    "build:orchestrator": "node scripts/build-orchestrator.cjs",
+    "prepare:desktop-resources": "node scripts/prepare-desktop-resources.cjs",
+    "build:desktop": "npm run version:sync && npm run build -w apps/api && npm run build --prefix apps/desk && npm run build:orchestrator && npm run prepare:desktop-resources && npm run dist -w apps/desktop"
   },
   "allowScripts": {
     "electron@39.8.10": true,

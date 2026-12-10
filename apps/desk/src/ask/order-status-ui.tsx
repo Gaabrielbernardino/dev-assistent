@@ -137,7 +137,7 @@ export function OrderPhaseBanner({ order }: { order: Order }) {
     <div
       role="status"
       aria-live="polite"
-      className="flex items-start gap-2.5 rounded-xl border border-line bg-surface/80 px-3.5 py-3"
+      className="ui-card flex items-start gap-2.5 px-3.5 py-3"
     >
       <StatusOrb
         state={

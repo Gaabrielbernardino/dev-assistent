@@ -11,23 +11,40 @@
 :root {
   --font-inter: "Inter", "Segoe UI", system-ui, sans-serif;
   --font-jetbrains: "JetBrains Mono", ui-monospace, monospace;
-  --canvas: #f9f9fb;
-  --surface: #ffffff;
-  --subtle: #f0f0f3;
-  --sidebar: #fcfcfd;
-  --line: #e2e3e8;
-  --line-strong: #cdced6;
+  --canvas: #eef1f6;
+  --surface: rgba(255, 255, 255, 0.62);
+  --subtle: rgba(255, 255, 255, 0.38);
+  --sidebar: rgba(252, 253, 255, 0.72);
+  --line: rgba(28, 32, 36, 0.1);
+  --line-strong: rgba(28, 32, 36, 0.18);
   --fg: #1c2024;
   --fg-muted: #60646c;
   --on-fg: #ffffff;
   --accent: #0d74ce;
-  --accent-soft: #e6f4fe;
+  --accent-soft: rgba(13, 116, 206, 0.14);
   --success: #218358;
   --warning: #ab6400;
   --danger: #ce2c31;
-  --shadow-color: 220 3% 15%;
-  --grid: rgba(28, 32, 36, 0.045);
+  --shadow-color: 220 12% 28%;
+  --grid: rgba(28, 32, 36, 0.05);
   --selection: #c2e5ff;
+
+  /* Glass (cards, dropdowns, dialogs) — frosted, edge highlight. */
+  --glass-bg: rgba(255, 255, 255, 0.7);
+  --glass-bg-strong: rgba(255, 255, 255, 0.94);
+  --glass-border: rgba(255, 255, 255, 0.82);
+  --glass-border-outer: rgba(28, 32, 36, 0.08);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --glass-hover: rgba(255, 255, 255, 0.52);
+  --glass-selected: rgba(255, 255, 255, 0.64);
+  --glass-blur: 64px;
+  --glass-blur-pop: 96px;
+  --glass-saturate: 1.55;
+  --glass-radius: 1.125rem;
+  --glass-radius-sm: 0.875rem;
+  --canvas-glow-a: rgba(125, 168, 255, 0.28);
+  --canvas-glow-b: rgba(255, 168, 140, 0.18);
+  --canvas-glow-c: rgba(120, 220, 200, 0.16);
 
   /* Aliases legados (estilos inline/SVG antigos). */
   --ink: var(--fg);
@@ -39,23 +56,37 @@
 }
 
 .dark {
-  --canvas: #0f1011;
-  --surface: #161719;
-  --subtle: #212225;
-  --sidebar: #121314;
-  --line: #2b2d31;
-  --line-strong: #3d4046;
-  --fg: #edeef0;
-  --fg-muted: #a0a4ab;
+  --canvas: #0c0d10;
+  --surface: rgba(28, 29, 34, 0.55);
+  --subtle: rgba(255, 255, 255, 0.06);
+  --sidebar: rgba(16, 17, 20, 0.72);
+  --line: rgba(255, 255, 255, 0.1);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  --fg: #f4f5f7;
+  --fg-muted: #a8adb6;
   --on-fg: #111113;
   --accent: #70b8ff;
-  --accent-soft: #0d2847;
+  --accent-soft: rgba(112, 184, 255, 0.14);
   --success: #3dd68c;
   --warning: #ffca16;
   --danger: #ff9592;
   --shadow-color: 0 0% 0%;
-  --grid: rgba(237, 238, 240, 0.04);
+  --grid: rgba(237, 238, 240, 0.045);
   --selection: #104d87;
+
+  --glass-bg: rgba(14, 15, 18, 0.82);
+  --glass-bg-strong: rgba(12, 13, 16, 0.94);
+  --glass-border: rgba(255, 255, 255, 0.18);
+  --glass-border-outer: rgba(0, 0, 0, 0.5);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --glass-hover: rgba(255, 255, 255, 0.1);
+  --glass-selected: rgba(255, 255, 255, 0.14);
+  --glass-blur: 72px;
+  --glass-blur-pop: 110px;
+  --glass-saturate: 1.65;
+  --canvas-glow-a: rgba(64, 120, 255, 0.22);
+  --canvas-glow-b: rgba(255, 110, 90, 0.12);
+  --canvas-glow-c: rgba(60, 200, 170, 0.1);
 
   color-scheme: dark;
 }
@@ -77,8 +108,12 @@
   --color-danger: var(--danger);
   --font-sans: var(--font-inter), "Segoe UI", system-ui, sans-serif;
   --font-mono: var(--font-jetbrains), ui-monospace, monospace;
-  --shadow-card: 0 1px 2px hsl(var(--shadow-color) / 0.06), 0 1px 1px hsl(var(--shadow-color) / 0.04);
-  --shadow-pop: 0 12px 32px -12px hsl(var(--shadow-color) / 0.28), 0 2px 6px -2px hsl(var(--shadow-color) / 0.12);
+  --shadow-card:
+    0 1px 2px hsl(var(--shadow-color) / 0.06),
+    0 8px 24px -12px hsl(var(--shadow-color) / 0.22);
+  --shadow-pop:
+    0 4px 6px -2px hsl(var(--shadow-color) / 0.12),
+    0 18px 48px -16px hsl(var(--shadow-color) / 0.42);
 }
 
 @layer base {
@@ -93,7 +128,12 @@
     height: 100%;
     overflow: hidden;
     color: var(--fg);
-    background: var(--canvas);
+    background-color: var(--canvas);
+    background-image:
+      radial-gradient(ellipse 90% 60% at 12% -10%, var(--canvas-glow-a), transparent 55%),
+      radial-gradient(ellipse 70% 50% at 92% 8%, var(--canvas-glow-b), transparent 50%),
+      radial-gradient(ellipse 60% 45% at 70% 95%, var(--canvas-glow-c), transparent 55%);
+    background-attachment: fixed;
     font-family: var(--font-inter), "Segoe UI", system-ui, sans-serif;
     font-feature-settings: "cv11", "ss01";
     -webkit-font-smoothing: antialiased;
@@ -103,6 +143,7 @@
   #root {
     height: 100%;
     overflow: hidden;
+    background: transparent;
   }
 
   ::selection {
@@ -126,11 +167,22 @@
 }
 
 /*
- * Primitivas de UI (linguagem do dashboard do Expo): controles de 32px,
- * raio 8px, borda fina, sombra mínima. Utilitários Tailwind no JSX
- * sobrescrevem estas classes quando necessário.
+ * Primitivas de UI — superfícies glass (frost + edge highlight).
+ * Cards, dropdowns e dialogs compartilham o mesmo material.
  */
 @layer components {
+  .ui-glass {
+    border-radius: var(--glass-radius);
+    border: 1px solid var(--glass-border);
+    background: var(--glass-bg);
+    box-shadow:
+      var(--glass-highlight),
+      0 0 0 1px var(--glass-border-outer),
+      var(--shadow-card);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  }
+
   .ui-btn {
     display: inline-flex;
     align-items: center;
@@ -138,7 +190,7 @@
     gap: 0.4rem;
     height: 2.25rem;
     padding: 0 0.875rem;
-    border-radius: 0.5rem;
+    border-radius: 0.625rem;
     border: 1px solid transparent;
     font-size: 0.875rem;
     font-weight: 500;
@@ -173,29 +225,33 @@
     background: color-mix(in oklab, var(--fg) 86%, var(--canvas));
   }
   .ui-btn-secondary {
-    background: var(--surface);
-    border-color: var(--line);
+    border-color: var(--glass-border);
+    background: var(--glass-bg);
     color: var(--fg);
-    box-shadow: var(--shadow-card);
+    box-shadow: var(--glass-highlight), var(--shadow-card);
+    -webkit-backdrop-filter: blur(16px) saturate(var(--glass-saturate));
+    backdrop-filter: blur(16px) saturate(var(--glass-saturate));
   }
   .ui-btn-secondary:hover:not(:disabled) {
-    background: var(--subtle);
+    background: var(--glass-hover);
     border-color: var(--line-strong);
   }
   .ui-btn-ghost {
     color: var(--fg-muted);
   }
   .ui-btn-ghost:hover:not(:disabled) {
-    background: var(--subtle);
+    background: var(--glass-hover);
     color: var(--fg);
   }
   .ui-btn-danger {
-    background: color-mix(in oklab, var(--danger) 9%, var(--surface));
-    border-color: color-mix(in oklab, var(--danger) 30%, transparent);
+    background: color-mix(in oklab, var(--danger) 12%, transparent);
+    border-color: color-mix(in oklab, var(--danger) 35%, transparent);
     color: var(--danger);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
   }
   .ui-btn-danger:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--danger) 15%, var(--surface));
+    background: color-mix(in oklab, var(--danger) 18%, transparent);
   }
 
   .ui-icon-btn {
@@ -205,14 +261,14 @@
     height: 2rem;
     width: 2rem;
     flex-shrink: 0;
-    border-radius: 0.5rem;
+    border-radius: 0.625rem;
     color: var(--fg-muted);
     transition:
       background-color 0.15s ease,
       color 0.15s ease;
   }
   .ui-icon-btn:hover:not(:disabled) {
-    background: var(--subtle);
+    background: var(--glass-hover);
     color: var(--fg);
   }
   .ui-icon-btn:disabled {
@@ -226,60 +282,83 @@
     gap: 0.4rem;
     height: 2rem;
     padding: 0 0.625rem;
-    border-radius: 0.5rem;
-    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    border: 1px solid var(--glass-border);
     font-size: 0.8125rem;
     font-weight: 500;
     white-space: nowrap;
+    box-shadow: var(--glass-highlight);
+    -webkit-backdrop-filter: blur(16px) saturate(var(--glass-saturate));
+    backdrop-filter: blur(16px) saturate(var(--glass-saturate));
     transition:
       background-color 0.15s ease,
       border-color 0.15s ease;
   }
   .ui-chip-idle {
-    background: var(--surface);
+    background: var(--glass-bg);
     color: var(--fg);
   }
   .ui-chip-idle:hover:not(:disabled) {
-    background: var(--subtle);
+    background: var(--glass-hover);
     border-color: var(--line-strong);
   }
   .ui-chip-open {
-    background: var(--subtle);
+    background: var(--glass-selected);
     border-color: var(--line-strong);
     color: var(--fg);
   }
 
   .ui-popover {
-    border-radius: 0.75rem;
-    border: 1px solid var(--line);
-    background: var(--surface);
-    box-shadow: var(--shadow-pop);
+    z-index: 60;
+    isolation: isolate;
+    border-radius: var(--glass-radius);
+    border: 1px solid var(--glass-border);
+    background: var(--glass-bg-strong);
+    color: var(--fg);
+    box-shadow:
+      var(--glass-highlight),
+      0 0 0 1px var(--glass-border-outer),
+      var(--shadow-pop);
+    -webkit-backdrop-filter: blur(var(--glass-blur-pop)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur-pop)) saturate(var(--glass-saturate));
   }
 
   .ui-card {
-    border-radius: 0.75rem;
-    border: 1px solid var(--line);
-    background: var(--surface);
-    box-shadow: var(--shadow-card);
+    border-radius: var(--glass-radius);
+    border: 1px solid var(--glass-border);
+    background: var(--glass-bg);
+    box-shadow:
+      var(--glass-highlight),
+      0 0 0 1px var(--glass-border-outer),
+      var(--shadow-card);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   }
 
   .ui-field {
     width: 100%;
     height: 2.25rem;
     padding: 0 0.75rem;
-    border-radius: 0.5rem;
-    border: 1px solid var(--line);
-    background: var(--surface);
+    border-radius: 0.75rem;
+    border: 1px solid var(--glass-border);
+    background: var(--glass-bg);
     color: var(--fg);
     font-size: 0.875rem;
     outline: none;
+    box-shadow: var(--glass-highlight);
+    -webkit-backdrop-filter: blur(16px) saturate(var(--glass-saturate));
+    backdrop-filter: blur(16px) saturate(var(--glass-saturate));
     transition:
       border-color 0.15s ease,
-      box-shadow 0.15s ease;
+      box-shadow 0.15s ease,
+      background-color 0.15s ease;
   }
   .ui-field:focus {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent);
+    border-color: color-mix(in oklab, var(--accent) 55%, var(--glass-border));
+    background: var(--glass-bg-strong);
+    box-shadow:
+      var(--glass-highlight),
+      0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent);
   }
 
   .ui-eyebrow {
@@ -306,15 +385,35 @@
     align-items: center;
     height: 1.25rem;
     padding: 0 0.35rem;
-    border-radius: 0.3rem;
-    border: 1px solid var(--line);
-    background: var(--subtle);
+    border-radius: 0.4rem;
+    border: 1px solid var(--glass-border);
+    background: var(--glass-hover);
     font-family: var(--font-jetbrains), ui-monospace, monospace;
     font-size: 0.6875rem;
     color: var(--fg-muted);
   }
 
-  /* Abas com sublinhado (sub-navegação estilo Expo). */
+  /* Separador fino estilo menu glass. */
+  .ui-menu-sep {
+    height: 1px;
+    margin: 0.35rem 0.75rem;
+    background: color-mix(in oklab, var(--fg) 12%, transparent);
+  }
+
+  .ui-menu-item {
+    border-radius: 0.75rem;
+    transition: background-color 0.14s ease;
+  }
+  .ui-menu-item:hover,
+  .ui-menu-item[data-active="true"] {
+    background: var(--glass-hover);
+  }
+  .ui-menu-item[aria-selected="true"],
+  .ui-menu-item[data-selected="true"] {
+    background: var(--glass-selected);
+  }
+
+  /* Abas com sublinhado. */
   .ui-tab {
     position: relative;
     display: inline-flex;
@@ -352,19 +451,26 @@
     background: color-mix(in oklab, var(--danger) 88%, var(--fg));
   }
 
-  /* Modais: overlay + painel com rodapé destacado (padrão Expo). */
+  /* Modais: overlay + painel glass. */
   .ui-overlay {
-    background: color-mix(in oklab, var(--canvas) 30%, rgb(0 0 0 / 0.55));
-    backdrop-filter: blur(2px);
+    background: color-mix(in oklab, var(--canvas) 35%, rgb(0 0 0 / 0.45));
+    -webkit-backdrop-filter: blur(10px) saturate(1.2);
+    backdrop-filter: blur(10px) saturate(1.2);
     animation: ui-fade 120ms ease-out;
   }
   .ui-dialog {
     overflow: hidden;
-    border-radius: 0.875rem;
-    border: 1px solid var(--line);
-    background: var(--surface);
+    isolation: isolate;
+    border-radius: calc(var(--glass-radius) + 0.125rem);
+    border: 1px solid var(--glass-border);
+    background: var(--glass-bg-strong);
     color: var(--fg);
-    box-shadow: var(--shadow-pop);
+    box-shadow:
+      var(--glass-highlight),
+      0 0 0 1px var(--glass-border-outer),
+      var(--shadow-pop);
+    -webkit-backdrop-filter: blur(var(--glass-blur-pop)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur-pop)) saturate(var(--glass-saturate));
     animation: ask-pop 140ms cubic-bezier(0.16, 1, 0.3, 1);
   }
   .ui-dialog-footer {
@@ -373,8 +479,8 @@
     justify-content: flex-end;
     gap: 0.5rem;
     padding: 0.75rem 1.25rem;
-    border-top: 1px solid var(--line);
-    background: var(--subtle);
+    border-top: 1px solid color-mix(in oklab, var(--fg) 10%, transparent);
+    background: color-mix(in oklab, var(--glass-bg) 70%, transparent);
   }
 
   /* Cabeçalho de card: título à esquerda, ações à direita. */
@@ -385,14 +491,14 @@
     gap: 0.75rem;
     min-height: 3rem;
     padding: 0.5rem 0.75rem 0.5rem 1rem;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid color-mix(in oklab, var(--fg) 10%, transparent);
   }
 
   /* Item de lista navegável (histórico, sessões). */
   .ui-row {
     display: block;
     width: 100%;
-    border-radius: 0.625rem;
+    border-radius: var(--glass-radius-sm);
     border: 1px solid transparent;
     text-align: left;
     transition:
@@ -401,19 +507,19 @@
       box-shadow 0.15s ease;
   }
   .ui-row:hover {
-    background: var(--subtle);
+    background: var(--glass-hover);
   }
   .ui-row[aria-current="true"] {
-    background: var(--surface);
-    border-color: var(--line);
-    box-shadow: var(--shadow-card);
+    background: var(--glass-selected);
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-highlight), var(--shadow-card);
   }
 
   .ui-divider-v {
     width: 1px;
     height: 1.25rem;
     flex-shrink: 0;
-    background: var(--line);
+    background: color-mix(in oklab, var(--fg) 14%, transparent);
   }
 }
 
