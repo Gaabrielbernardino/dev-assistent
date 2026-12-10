@@ -1,6 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { CursorModelInfo, ModelSelection } from "@/lib/api";
-import { modelBrandIconSrc } from "./agent-icons";
+import type {
+  AgentBackendId,
+  CursorModelInfo,
+  ModelSelection,
+} from "@/lib/api";
+import { brandIconClassName, modelBrandIconSrc } from "./agent-icons";
 
 function optimizeLabel(value: string): string {
   if (value === "cost") return "Custo";
@@ -104,12 +108,14 @@ export function ModelPicker({
   disabled,
   onChange,
   label = "Modelos",
+  provider = null,
 }: {
   models: CursorModelInfo[];
   selection: ModelSelection | null;
   disabled?: boolean;
   onChange: (next: ModelSelection) => void;
   label?: string;
+  provider?: AgentBackendId | null;
 }) {
   const [open, setOpen] = useState(false);
   const [draftModelId, setDraftModelId] = useState<string | null>(null);
@@ -189,18 +195,24 @@ export function ModelPicker({
             : "ui-chip-idle"
         }`}
       >
-        {modelBrandIconSrc(selection?.id || models[0]?.id) ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={modelBrandIconSrc(selection?.id || models[0]?.id)!}
-            alt=""
-            width={14}
-            height={14}
-            className="h-3.5 w-3.5 shrink-0 object-contain"
-          />
-        ) : (
-          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-success" />
-        )}
+        {(() => {
+          const iconSrc = modelBrandIconSrc(
+            selection?.id || models[0]?.id,
+            provider,
+          );
+          return iconSrc ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={iconSrc}
+              alt=""
+              width={14}
+              height={14}
+              className={`h-3.5 w-3.5 shrink-0 ${brandIconClassName(iconSrc)}`}
+            />
+          ) : (
+            <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-success" />
+          );
+        })()}
         <span className="truncate">{summary}</span>
       </button>
 
@@ -240,16 +252,19 @@ export function ModelPicker({
                     data-selected={active ? "true" : undefined}
                   >
                     <span className="flex min-w-0 items-center gap-2 font-medium transition group-hover:translate-x-0.5">
-                      {modelBrandIconSrc(model.id) ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={modelBrandIconSrc(model.id)!}
-                          alt=""
-                          width={16}
-                          height={16}
-                          className="h-4 w-4 shrink-0 object-contain"
-                        />
-                      ) : null}
+                      {(() => {
+                        const iconSrc = modelBrandIconSrc(model.id, provider);
+                        return iconSrc ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={iconSrc}
+                            alt=""
+                            width={16}
+                            height={16}
+                            className={`h-4 w-4 shrink-0 ${brandIconClassName(iconSrc)}`}
+                          />
+                        ) : null;
+                      })()}
                       <span className="truncate">{modelDisplayName(model)}</span>
                     </span>
                     {effortSideParams(model).length > 0 ? (

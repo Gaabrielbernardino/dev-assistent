@@ -82,7 +82,11 @@ import {
   closeNativeDecisionPrompt,
   showNativeDecisionPrompt,
 } from "@/lib/native-decision";
-import { modelBrandIconSrc, providerIconSrc } from "./agent-icons";
+import {
+  brandIconClassName,
+  modelBrandIconSrc,
+  providerIconSrc,
+} from "./agent-icons";
 import { BranchPicker } from "./branch-picker";
 import { formatModelSelectionLabel, ModelPicker } from "./model-picker";
 import { OrderDiffView } from "./order-diff-view";
@@ -96,7 +100,6 @@ import { ProjectToolingPanel } from "./project-tooling-panel";
 import {
   AgentRunningPanel,
   OrderOutcomeHint,
-  OrderPhaseBanner,
   StatusPill,
 } from "./order-status-ui";
 import { PendingInbox } from "./pending-inbox";
@@ -1849,6 +1852,7 @@ function AskPageContent() {
                   disabled={deskLocked}
                   onChange={(next) => void onModelChange(next)}
                   label="Modelos"
+                  provider={effectiveProvider}
                 />
               ) : null}
               <span aria-hidden className="ui-divider-v mx-0.5 hidden sm:block" />
@@ -2303,10 +2307,6 @@ function AskPageContent() {
 
                   <OrderOutcomeHint order={order} />
 
-                  {order.status !== "running" ? (
-                    <OrderPhaseBanner order={order} />
-                  ) : null}
-
                   {order.status === "needs_confirmation" ? (
                     <div className="flex items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/8 px-3.5 py-3">
                       <div className="flex min-w-0 items-start gap-2.5">
@@ -2505,7 +2505,7 @@ function AskPageContent() {
                               alt=""
                               width={14}
                               height={14}
-                              className="h-3.5 w-3.5 object-contain"
+                              className={`h-3.5 w-3.5 ${brandIconClassName(providerIconSrc(order.agentProvider))}`}
                             />
                             {providerLabel(order.agentProvider)}
                           </span>
@@ -2517,7 +2517,7 @@ function AskPageContent() {
                               alt=""
                               width={14}
                               height={14}
-                              className="h-3.5 w-3.5 object-contain"
+                              className={`h-3.5 w-3.5 ${brandIconClassName(providerIconSrc(effectiveProvider))}`}
                             />
                             {providerLabel(effectiveProvider)}
                           </span>
@@ -2533,16 +2533,24 @@ function AskPageContent() {
                             className="inline-flex min-w-0 items-center gap-1.5"
                             title="Modelo e nível (effort) do agente ativo"
                           >
-                            {modelBrandIconSrc(modelSelection?.id) ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={modelBrandIconSrc(modelSelection?.id)!}
-                                alt=""
-                                width={14}
-                                height={14}
-                                className="h-3.5 w-3.5 shrink-0 object-contain"
-                              />
-                            ) : null}
+                            {(() => {
+                              const modelIcon = modelBrandIconSrc(
+                                modelSelection?.id,
+                                order.agentProvider === "local"
+                                  ? null
+                                  : (order.agentProvider ?? effectiveProvider),
+                              );
+                              return modelIcon ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={modelIcon}
+                                  alt=""
+                                  width={14}
+                                  height={14}
+                                  className={`h-3.5 w-3.5 shrink-0 ${brandIconClassName(modelIcon)}`}
+                                />
+                              ) : null;
+                            })()}
                             <span className="truncate">{modelFocusLabel}</span>
                           </span>
                         ) : (

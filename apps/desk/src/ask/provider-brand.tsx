@@ -1,5 +1,5 @@
 import type { AgentBackendId } from "@/lib/api";
-import { providerIconSrc } from "./agent-icons";
+import { brandIconClassName, providerIconSrc } from "./agent-icons";
 
 const LABEL: Record<AgentBackendId, string> = {
   cursor: "Cursor",
@@ -26,7 +26,7 @@ export function ProviderBrandMark({
         alt=""
         width={18}
         height={18}
-        className="h-[18px] w-[18px] shrink-0 object-contain"
+        className={`h-[18px] w-[18px] shrink-0 ${brandIconClassName(providerIconSrc(id))}`}
       />
       <span className="truncate text-sm font-medium">{LABEL[id] ?? id}</span>
     </span>

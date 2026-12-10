@@ -1,11 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AgentBackendId, Order } from "@/lib/api";
 import { AgentUsagePanel } from "./agent-usage-ui";
-import {
-  executionStateLabel,
-  statusLabel,
-  statusTone,
-} from "./ask-labels";
+import { statusLabel, statusTone } from "./ask-labels";
 import {
   ACTIVITY_LABEL,
   appendActivity,
@@ -114,78 +110,6 @@ function elapsedTone(
   if (elapsedSec >= 600) return "critical";
   if (preferred === "stale") return "stale";
   return preferred;
-}
-
-/** Banner de phase/executionState — evita “silêncio” estilo Orca. */
-export function OrderPhaseBanner({ order }: { order: Order }) {
-  const phaseLabel =
-    executionStateLabel(order.executionState) ??
-    statusLabel(order.status);
-  const lastEvent =
-    order.agentProgress?.phase ||
-    order.message ||
-    order.confirmationPrompt ||
-    order.reason ||
-    null;
-  const detail = order.agentProgress?.detail;
-
-  if (order.status === "running") {
-    return null;
-  }
-
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="ui-card flex items-start gap-2.5 px-3.5 py-3"
-    >
-      <StatusOrb
-        state={
-          order.executionState === "waiting_confirmation"
-            ? "waiting"
-            : order.executionState === "processing" ||
-                order.executionState === "retrying"
-              ? "thinking"
-              : order.status === "done"
-                ? "done"
-                : order.status === "failed" || order.status === "error"
-                  ? "error"
-                  : "idle"
-        }
-        tone={
-          order.executionState === "waiting_confirmation"
-            ? "warning"
-            : order.status === "done"
-              ? "success"
-              : order.status === "failed" || order.status === "error"
-                ? "destructive"
-                : "current"
-        }
-        size={28}
-        className="mt-0.5 shrink-0"
-      />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-sm font-semibold text-fg">{phaseLabel}</p>
-          <StatusPill status={order.status} />
-        </div>
-        {lastEvent ? (
-          <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-fg-muted">
-            {lastEvent}
-          </p>
-        ) : (
-          <p className="mt-1 text-xs text-fg-muted">
-            Sem evento recente — a mesa ainda acompanha este pedido.
-          </p>
-        )}
-        {detail ? (
-          <p className="mt-0.5 line-clamp-1 font-mono text-[11px] text-fg/45">
-            {detail}
-          </p>
-        ) : null}
-      </div>
-    </div>
-  );
 }
 
 export function StatusPill({

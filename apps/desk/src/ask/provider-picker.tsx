@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useId, useRef, useState } from "react";
 import type { AgentBackendId, AgentBackendStatus } from "@/lib/api";
 import { updateAgentBackendConfig } from "@/lib/api";
-import { providerIconSrc } from "./agent-icons";
+import { brandIconClassName, providerIconSrc } from "./agent-icons";
 import { LoadingLabel } from "./loading-ui";
 
 export function ProviderPicker({
@@ -184,7 +184,7 @@ export function ProviderPicker({
           alt=""
           width={14}
           height={14}
-          className="h-3.5 w-3.5 shrink-0 object-contain"
+          className={`h-3.5 w-3.5 shrink-0 ${brandIconClassName(providerIconSrc(selected.id))}`}
         />
         <span
           aria-hidden
@@ -252,9 +252,7 @@ export function ProviderPicker({
                       <span
                         aria-hidden
                         className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                          backend.ready
-                            ? "bg-success/8"
-                            : "bg-warning/10"
+                          backend.ready ? "bg-fg/6" : "bg-warning/10"
                         }`}
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -263,7 +261,7 @@ export function ProviderPicker({
                           alt=""
                           width={20}
                           height={20}
-                          className="h-5 w-5 object-contain"
+                          className={`h-5 w-5 ${brandIconClassName(providerIconSrc(backend.id))}`}
                         />
                       </span>
 
@@ -290,7 +288,7 @@ export function ProviderPicker({
                         </span>
 
                         {backend.ready ? (
-                          <span className="mt-1 block text-[12px] leading-snug text-success/90">
+                          <span className="mt-1 block text-[12px] leading-snug text-fg-muted">
                             {readyCopy}
                           </span>
                         ) : (
@@ -300,10 +298,10 @@ export function ProviderPicker({
                         )}
 
                         {active ? (
-                          <span className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.06em] text-fg/40">
+                          <span className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.06em] text-fg/45">
                             <span
                               aria-hidden
-                              className="inline-block h-1 w-1 rounded-full bg-success"
+                              className="inline-block h-1 w-1 rounded-full bg-fg/45"
                             />
                             Em uso
                           </span>
@@ -330,7 +328,7 @@ export function ProviderPicker({
                                 href={backend.loginAction.url}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="rounded-full bg-success px-2.5 py-1 text-[11px] font-medium text-on-fg transition hover:bg-success/90"
+                                className="rounded-full bg-fg px-2.5 py-1 text-[11px] font-medium text-on-fg transition hover:opacity-90"
                                 onClick={(event) => event.stopPropagation()}
                               >
                                 {backend.loginAction.label}
@@ -341,7 +339,7 @@ export function ProviderPicker({
                                 disabled={
                                   disabled || loggingInId === backend.id
                                 }
-                                className="rounded-full bg-success px-2.5 py-1 text-[11px] font-medium text-on-fg transition hover:bg-success/90 disabled:opacity-45"
+                                className="rounded-full bg-fg px-2.5 py-1 text-[11px] font-medium text-on-fg transition hover:opacity-90 disabled:opacity-45"
                                 onClick={(event) => {
                                   event.stopPropagation();
                                   void onClickLogin(backend);
@@ -376,7 +374,7 @@ export function ProviderPicker({
                             href={backend.docsUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="rounded-full px-2.5 py-1 text-[11px] font-medium text-success transition hover:bg-success/8"
+                            className="rounded-full px-2.5 py-1 text-[11px] font-medium text-fg-muted transition hover:bg-fg/6 hover:text-fg"
                             onClick={(event) => event.stopPropagation()}
                           >
                             Docs

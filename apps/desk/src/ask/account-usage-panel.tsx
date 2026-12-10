@@ -5,7 +5,7 @@ import type {
   UsageBucket,
 } from "@/lib/api";
 import { listAccountUsage } from "@/lib/api";
-import { providerIconSrc } from "./agent-icons";
+import { brandIconClassName, providerIconSrc } from "./agent-icons";
 import { LoadingLabel, SkeletonUsageCards } from "./loading-ui";
 
 function formatReset(resetAt: string | null): string | null {
@@ -125,7 +125,7 @@ function ProviderUsageBlock({ item }: { item: ProviderAccountUsage }) {
             alt=""
             width={16}
             height={16}
-            className="h-4 w-4 shrink-0 object-contain"
+            className={`h-4 w-4 shrink-0 ${brandIconClassName(providerIconSrc(item.provider))}`}
           />
           <div className="min-w-0">
             <p className="truncate text-sm font-medium text-fg">
