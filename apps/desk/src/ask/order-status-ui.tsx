@@ -134,22 +134,9 @@ export function StatusPill({
   );
 }
 
-function errorClassLabel(errorClass: Order["errorClass"]): string | null {
-  switch (errorClass) {
-    case "transient":
-      return "Temporário";
-    case "permission":
-      return "Permissão / setup";
-    case "ambiguity":
-      return "Ambiguidade";
-    case "fatal":
-      return "Falha";
-    default:
-      return null;
-  }
-}
-
 export function OrderOutcomeHint({ order }: { order: Order }) {
+  // Falha (failed/error): o "Resultado do agente" já mostra o feedback —
+  // evita banner duplicado.
   if (order.status === "rejected") {
     return (
       <div className="flex items-start gap-2.5 rounded-lg border border-danger/20 bg-danger/5 px-3.5 py-2.5">
@@ -160,33 +147,6 @@ export function OrderOutcomeHint({ order }: { order: Order }) {
           {order.message?.trim() ||
             "nenhuma execução foi iniciada neste pedido."}
         </p>
-      </div>
-    );
-  }
-
-  if (order.status === "error" || order.status === "failed") {
-    const classLabel = errorClassLabel(order.errorClass);
-    return (
-      <div className="flex items-start gap-2.5 rounded-lg border border-danger/20 bg-danger/5 px-3.5 py-2.5">
-        <StatusOrb state="error" tone="destructive" size={32} className="mt-0.5" />
-        <div className="min-w-0 space-y-1">
-          <p className="text-sm leading-relaxed text-fg/68">
-            <span className="font-medium text-fg/82">Falhou</span>
-            {classLabel ? (
-              <span className="ml-1.5 rounded-full border border-danger/25 bg-danger/10 px-1.5 py-0.5 text-[10px] font-medium text-danger">
-                {classLabel}
-              </span>
-            ) : null}
-            {" — "}
-            {order.message?.trim() || "algo deu errado na execução."}
-          </p>
-          {order.errorNextStep ? (
-            <p className="text-xs leading-relaxed text-fg-muted">
-              <span className="font-medium text-fg/70">Próximo passo:</span>{" "}
-              {order.errorNextStep}
-            </p>
-          ) : null}
-        </div>
       </div>
     );
   }

@@ -43,6 +43,7 @@ import {
   submitAgentBackendLoginCode,
   cancelAgentBackendLogin,
   undoOrder,
+  getOrderChanges,
   type AgentBackendId,
   type AgentBackendStatus,
   type CursorModelInfo,
@@ -1524,10 +1525,39 @@ function AskPageContent() {
     };
   }, []);
 
+  const undoCandidateId =
+    order?.undoBaseline &&
+    order.status === "done" &&
+    order.id === latestDoneOrderIdForSession
+      ? order.id
+      : null;
+  const [undoHasChanges, setUndoHasChanges] = useState<{
+    id: string;
+    has: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (!undoCandidateId) return;
+    let cancelled = false;
+    getOrderChanges(undoCandidateId)
+      .then((c) => {
+        if (!cancelled)
+          setUndoHasChanges({
+            id: undoCandidateId,
+            has: c.available && c.total > 0,
+          });
+      })
+      .catch(() => {
+        if (!cancelled) setUndoHasChanges({ id: undoCandidateId, has: false });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [undoCandidateId]);
+
   const canUndo =
-    Boolean(order?.undoBaseline) &&
-    order?.status === "done" &&
-    order.id === latestDoneOrderIdForSession;
+    Boolean(undoCandidateId) &&
+    undoHasChanges?.id === undoCandidateId &&
+    undoHasChanges.has;
 
   const canRetry =
     Boolean(order) &&
@@ -2359,7 +2389,9 @@ function AskPageContent() {
                 <div className="flex w-full flex-col gap-4 px-4 py-4 sm:px-5">
                   {order.message &&
                   order.status !== "rejected" &&
-                  order.status !== "running" ? (
+                  order.status !== "running" &&
+                  order.status !== "failed" &&
+                  order.status !== "error" ? (
                     <p className="flex items-start gap-2 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-fg-muted">
                       <InfoIcon />
                       <span className="min-w-0">{order.message}</span>

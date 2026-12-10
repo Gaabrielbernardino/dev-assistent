@@ -94,9 +94,12 @@ export function resolveNpmCmdShim(
   }
   const dir = path.dirname(path.resolve(cmdPath));
 
+  // Shims npm oficiais usam %~dp0; outros usam %dp0%.
   const exeRel =
     text.match(/"%dp0%[\\/]([^"\r\n]+?\.exe)"/i)?.[1] ||
-    text.match(/'%dp0%[\\/]([^'\r\n]+?\.exe)'/i)?.[1];
+    text.match(/'%dp0%[\\/]([^'\r\n]+?\.exe)'/i)?.[1] ||
+    text.match(/"%~dp0[\\/]([^"\r\n]+?\.exe)"/i)?.[1] ||
+    text.match(/'%~dp0[\\/]([^'\r\n]+?\.exe)'/i)?.[1];
   if (exeRel) {
     const full = path.resolve(dir, exeRel.replace(/\//g, path.sep));
     if (existsSync(full)) return { command: full, args };
@@ -104,10 +107,23 @@ export function resolveNpmCmdShim(
 
   const jsRel =
     text.match(/"%dp0%[\\/]([^"\r\n]+?\.js)"/i)?.[1] ||
-    text.match(/'%dp0%[\\/]([^'\r\n]+?\.js)'/i)?.[1];
+    text.match(/'%dp0%[\\/]([^'\r\n]+?\.js)'/i)?.[1] ||
+    text.match(/"%~dp0[\\/]([^"\r\n]+?\.js)"/i)?.[1] ||
+    text.match(/'%~dp0[\\/]([^'\r\n]+?\.js)'/i)?.[1];
   if (jsRel) {
     const full = path.resolve(dir, jsRel.replace(/\//g, path.sep));
     if (existsSync(full)) return nodeRunnerForScript(full, args);
+  }
+
+  // Fallback: node_modules/<bin>/bin/*-cli.js ao lado do .cmd (npm, npx, …).
+  const base = path.basename(cmdPath).replace(/\.(cmd|bat)$/i, '').toLowerCase();
+  const knownCliJs: Record<string, string[]> = {
+    npm: [path.join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js')],
+    npx: [path.join(dir, 'node_modules', 'npm', 'bin', 'npx-cli.js')],
+    corepack: [path.join(dir, 'node_modules', 'corepack', 'dist', 'corepack.js')],
+  };
+  for (const candidate of knownCliJs[base] ?? []) {
+    if (existsSync(candidate)) return nodeRunnerForScript(candidate, args);
   }
 
   return null;

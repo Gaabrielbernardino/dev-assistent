@@ -23,6 +23,10 @@ import {
   runDirectGit,
 } from '../agent/direct-git.js';
 import {
+  resolveDirectPkgPlanAsync,
+  runDirectPkg,
+} from '../agent/direct-pkg.js';
+import {
   captureUndoBaseline,
   getCurrentBranch,
   restoreUndoBaseline,
@@ -1129,8 +1133,13 @@ export class OrdersService implements OnModuleInit {
       input.backendId,
     );
     const directGitPlan = resolveDirectGitPlan(input.intent, input.utterance);
+    const directPkgPlan = await resolveDirectPkgPlanAsync(
+      input.intent,
+      input.utterance,
+      input.localPath,
+    );
     const skipAgentReadyCheck =
-      Boolean(directGitPlan) &&
+      (Boolean(directGitPlan) || Boolean(directPkgPlan)) &&
       !(input.attachments && input.attachments.length > 0);
 
     const [{ backends: backendStatuses }, modelSelection] = await Promise.all([
@@ -1200,7 +1209,7 @@ export class OrdersService implements OnModuleInit {
     const now = new Date().toISOString();
     await this.patchOrder(orderId, {
       message: skipAgentReadyCheck
-        ? 'Executando git na mesa (sem agente)…'
+        ? 'Executando na mesa (sem agente)…'
         : continuing
           ? `Continuando no ${input.backendLabel} (mesma sessão)…`
           : `Executando no ${input.backendLabel}…`,
@@ -1210,12 +1219,18 @@ export class OrdersService implements OnModuleInit {
       changesBaseTree,
       agentProgress: {
         phase: skipAgentReadyCheck
-          ? 'Git local…'
+          ? directPkgPlan
+            ? 'Instalação local…'
+            : 'Git local…'
           : continuing
             ? `Retomando sessão ${input.backendLabel}…`
             : `Iniciando agente ${input.backendLabel}…`,
         detail: null,
-        toolName: skipAgentReadyCheck ? 'git' : null,
+        toolName: skipAgentReadyCheck
+          ? directPkgPlan
+            ? 'pkg'
+            : 'git'
+          : null,
         lastEventAt: now,
         eventCount: still.agentProgress?.eventCount ?? 0,
       },
@@ -1437,8 +1452,13 @@ export class OrdersService implements OnModuleInit {
         onProgress: (progress: AgentProgress) =>
           this.reportProgress(orderId, progress),
       };
-      // Commit/push claros: git local na mesa (sem Claude/Codex — evita vitest/explore).
+      // Git / install claros: execução local na mesa (sem Claude/Codex).
       const directGit = resolveDirectGitPlan(input.intent, input.utterance);
+      const directPkg = await resolveDirectPkgPlanAsync(
+        input.intent,
+        input.utterance,
+        input.localPath,
+      );
       const hasAttachments = (input.attachments?.length ?? 0) > 0;
       let result;
       let resultProvider: AgentBackendId | 'local' | null = effectiveProvider;
@@ -1456,6 +1476,17 @@ export class OrdersService implements OnModuleInit {
           utterance: input.utterance,
           plan: directGit,
           commitMessage: input.commitMessage,
+          onProgress: runInput.onProgress,
+        });
+      } else if (directPkg && !hasAttachments) {
+        resultProvider = 'local';
+        await this.patchOrder(orderId, {
+          message: 'Executando na mesa (instalação local)…',
+          agentProvider: 'local',
+        });
+        result = await runDirectPkg({
+          localPath: input.localPath,
+          plan: directPkg,
           onProgress: runInput.onProgress,
         });
       } else {

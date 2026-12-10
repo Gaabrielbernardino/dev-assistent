@@ -53,4 +53,34 @@ describe('spawnable-cli', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('resolve shim npm oficial (%~dp0 + npm-cli.js)', () => {
+    const root = path.join(os.tmpdir(), `da-npm-shim-${Date.now()}`);
+    const cliDir = path.join(root, 'node_modules', 'npm', 'bin');
+    mkdirSync(cliDir, { recursive: true });
+    const cliJs = path.join(cliDir, 'npm-cli.js');
+    writeFileSync(cliJs, 'console.log("ok")');
+    const cmd = path.join(root, 'npm.cmd');
+    writeFileSync(
+      cmd,
+      [
+        '@ECHO OFF',
+        'SET "NODE_EXE=%~dp0\\node.exe"',
+        'SET "NPM_CLI_JS=%~dp0\\node_modules\\npm\\bin\\npm-cli.js"',
+        '"%NODE_EXE%" "%NPM_CLI_JS%" %*',
+        '',
+      ].join('\r\n'),
+    );
+    try {
+      const resolved = resolveNpmCmdShim(cmd, ['--version']);
+      expect(resolved?.command.toLowerCase()).not.toContain('cmd.exe');
+      expect(resolved?.args.at(-1)?.toLowerCase()).toBe('--version');
+      expect(
+        resolved?.args.some((a) => a.toLowerCase().endsWith('npm-cli.js')),
+      ).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
+

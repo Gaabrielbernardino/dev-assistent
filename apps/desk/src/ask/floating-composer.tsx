@@ -406,12 +406,6 @@ export function FloatingComposer({
           </div>
         </div>
 
-        <p className="mt-1.5 hidden items-center gap-1.5 px-1 text-[11px] text-fg-muted sm:flex">
-          <kbd className="ui-kbd">Enter</kbd> envia
-          <span aria-hidden>·</span>
-          <kbd className="ui-kbd">Shift</kbd>+<kbd className="ui-kbd">Enter</kbd> nova linha
-        </p>
-
         {attachError ? (
           <p role="alert" className="mt-2 text-[11px] text-danger">
             {attachError}
