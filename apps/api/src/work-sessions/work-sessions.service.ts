@@ -31,6 +31,16 @@ function normalizeSession(session: WorkSession): WorkSession {
   };
 }
 
+/** Evita colisão de título após deletes (`Sessão 2` recriado como `Sessão 2`). */
+export function nextDefaultSessionTitle(existing: WorkSession[]): string {
+  let max = 0;
+  for (const session of existing) {
+    const match = /^Sessão\s+(\d+)$/i.exec(session.title.trim());
+    if (match) max = Math.max(max, Number(match[1]));
+  }
+  return `Sessão ${max + 1}`;
+}
+
 @Injectable()
 export class WorkSessionsService {
   private readonly store = new WorkSessionsStore();
@@ -68,8 +78,7 @@ export class WorkSessionsService {
     }
 
     const existing = await this.list(projectSlug);
-    const title =
-      dto.title?.trim() || `Sessão ${existing.length + 1}`;
+    const title = dto.title?.trim() || nextDefaultSessionTitle(existing);
     const now = new Date().toISOString();
     const session: WorkSession = {
       id: randomUUID(),
@@ -88,7 +97,7 @@ export class WorkSessionsService {
     });
 
     await this.sessionService.touchProject(projectSlug, session.id);
-    return session;
+    return normalizeSession(session);
   }
 
   /** Garante uma sessão ativa para o projeto (cria a primeira se preciso). */
@@ -168,24 +177,6 @@ export class WorkSessionsService {
         agentProvider: agentProvider ?? current.agentProvider,
         providerSessionId,
         cursorAgentId: providerSessionId,
-        updatedAt: new Date().toISOString(),
-      };
-      return items;
-    });
-    return normalizeSession(updated.find((item) => item.id === id)!);
-  }
-
-  async patch(
-    id: string,
-    patch: Partial<Pick<WorkSession, 'title' | 'agentProvider'>>,
-  ): Promise<WorkSession> {
-    const updated = await this.store.update((items) => {
-      const index = items.findIndex((item) => item.id === id);
-      if (index < 0) throw new NotFoundException('Sessão não encontrada');
-      const current = normalizeSession(items[index]);
-      items[index] = {
-        ...current,
-        ...patch,
         updatedAt: new Date().toISOString(),
       };
       return items;

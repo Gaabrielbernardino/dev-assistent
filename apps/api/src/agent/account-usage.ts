@@ -540,17 +540,28 @@ async function readCodexSessionRateLimits(): Promise<{
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
     if (!line.includes('"rate_limits"')) continue;
-    let ev: any;
+    let ev: {
+      timestamp?: unknown;
+      rate_limits?: unknown;
+      payload?: {
+        rate_limits?: unknown;
+        info?: { rate_limits?: unknown };
+      };
+    };
     try {
-      ev = JSON.parse(line);
+      ev = JSON.parse(line) as typeof ev;
     } catch {
       continue;
     }
-    const rl = ev?.payload?.rate_limits ?? ev?.rate_limits ?? ev?.payload?.info?.rate_limits;
+    const rl =
+      ev.payload?.rate_limits ??
+      ev.rate_limits ??
+      ev.payload?.info?.rate_limits;
     if (!rl || typeof rl !== 'object') continue;
+    const rateLimits = rl as Record<string, unknown>;
     const buckets: UsageBucket[] = [];
     for (const [key, fallback] of [['primary', 'Primário'], ['secondary', 'Secundário']] as const) {
-      const w = rl[key] as CodexRateWindow;
+      const w = rateLimits[key] as CodexRateWindow;
       if (!w || typeof w.used_percent !== 'number') continue;
       const used = Math.max(0, Math.min(100, w.used_percent));
       const label = codexWindowLabel(w.window_minutes, fallback);
@@ -567,7 +578,8 @@ async function readCodexSessionRateLimits(): Promise<{
     if (buckets.length === 0) continue;
     return {
       buckets,
-      planType: typeof rl.plan_type === 'string' ? rl.plan_type : null,
+      planType:
+        typeof rateLimits.plan_type === 'string' ? rateLimits.plan_type : null,
       observedAt: typeof ev.timestamp === 'string' ? ev.timestamp : null,
     };
   }

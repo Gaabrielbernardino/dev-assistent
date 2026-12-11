@@ -15,11 +15,3 @@ export function markOnboardingCompleted(): void {
     // ignore
   }
 }
-
-export function clearOnboardingCompleted(): void {
-  try {
-    localStorage.removeItem(KEY);
-  } catch {
-    // ignore
-  }
-}

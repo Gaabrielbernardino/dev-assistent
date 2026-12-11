@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  inferAgyPlan,
   parseAgyUsagePayload,
   parseClaudeRateLimitFromStream,
   parseCodexDoctorAuth,
@@ -99,6 +100,34 @@ describe('account-usage', () => {
         },
       }).mode,
     ).toBe('api');
+  });
+
+  it('infere tier do Antigravity por campo explícito e por frase afirmativa', () => {
+    expect(
+      inferAgyPlan({
+        command: { data: { subscription_type: 'pro' } },
+      }),
+    ).toEqual({ planLabel: 'Google AI Pro', planKind: 'pro' });
+
+    expect(
+      inferAgyPlan({
+        command: {
+          data: {
+            description: 'You are on the free tier until upgrade.',
+          },
+        },
+      }),
+    ).toEqual({ planLabel: 'Gratuito', planKind: 'free' });
+
+    expect(
+      inferAgyPlan({
+        command: {
+          data: {
+            description: 'If on a supported paid plan, quotas differ.',
+          },
+        },
+      }),
+    ).toBeNull();
   });
 
   it('parseia usage-summary do Cursor em barras Pro', () => {

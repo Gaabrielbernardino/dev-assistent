@@ -219,12 +219,8 @@ function StepFooter({
   );
 }
 
-/** true = splash fica parado até Continuar/Pular (revisão visual). */
-const HOLD_SPLASH = false;
-
 function SplashStep({ onContinue }: { onContinue: () => void }) {
   useEffect(() => {
-    if (HOLD_SPLASH) return;
     const t = window.setTimeout(() => onContinue(), 2200);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only splash
@@ -935,7 +931,23 @@ function RepoStep({ onContinue }: { onContinue: () => void }) {
                   <button
                     type="button"
                     disabled={Boolean(busy)}
-                    onClick={() => void finishWithProject(project)}
+                    onClick={() => {
+                      void (async () => {
+                        setError(null);
+                        setBusy(`use:${project.id}`);
+                        try {
+                          await finishWithProject(project);
+                        } catch (err) {
+                          setError(
+                            err instanceof Error
+                              ? err.message
+                              : "Falha ao ativar projeto",
+                          );
+                        } finally {
+                          setBusy(null);
+                        }
+                      })();
+                    }}
                     className="flex w-full items-center gap-3 rounded-xl border border-line/60 bg-surface/35 px-4 py-3.5 text-left transition hover:border-fg/25 hover:bg-[var(--glass-hover)] disabled:opacity-45"
                   >
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-subtle text-fg-muted">

@@ -1497,16 +1497,6 @@ body.desk-col-resizing .desk-history-resize-line {
   }
 }
 
-@keyframes onboard-logo-breathe {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-  50% {
-    transform: scale(1.035);
-  }
-}
-
 @keyframes onboard-row-in {
   from {
     opacity: 0;
@@ -1520,10 +1510,6 @@ body.desk-col-resizing .desk-history-resize-line {
 
 .onboard-splash {
   animation: onboard-splash-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.onboard-splash-logo {
-  animation: onboard-logo-breathe 2.4s ease-in-out infinite;
 }
 
 .onboard-agent-row {
