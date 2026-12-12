@@ -9,12 +9,19 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
-import { isAgentBackendId } from './backend.js';
+import { isAgentBackendId, type AgentBackendId } from './backend.js';
+import {
+  CAPABILITY_PREFERENCE,
+  routeCapability,
+  type RoutingDecision,
+} from './capability-routing.js';
 import {
   invalidateCliAuthCache,
   listAgentBackendStatuses,
   resolveProviderApiKey,
 } from './backends/cli-status.js';
+import { listReadyBackendIds } from './ready-backends.js';
+import type { Capability } from '../build/build.types.js';
 import {
   cancelDeskCliLogin,
   getDeskLoginStatus,
@@ -89,6 +96,57 @@ export class AgentController {
   @Get('usage')
   async listUsage() {
     return listAccountUsage();
+  }
+
+  /**
+   * Diagnóstico do roteador: não executa nada.
+   * Query: capability=code&orderPin=codex&sessionPin=&projectPin=
+   */
+  @Get('route')
+  async route(
+    @Query('capability') capabilityRaw?: string,
+    @Query('orderPin') orderPin?: string,
+    @Query('sessionPin') sessionPin?: string,
+    @Query('projectPin') projectPin?: string,
+  ): Promise<RoutingDecision & { preference: AgentBackendId[] | null }> {
+    const capability = (capabilityRaw?.trim() || 'code') as Capability;
+    const known: Capability[] = [
+      'code',
+      'review',
+      'tests',
+      'ui',
+      'docs',
+      'research',
+      'git',
+    ];
+    if (!known.includes(capability)) {
+      throw new BadRequestException(
+        `capability inválida: ${capabilityRaw}. Use: ${known.join(', ')}`,
+      );
+    }
+    const pin = (value?: string): AgentBackendId | null => {
+      const id = value?.trim();
+      if (!id) return null;
+      if (!isAgentBackendId(id)) {
+        throw new BadRequestException(`provider inválido: ${id}`);
+      }
+      return id;
+    };
+    const ready = await listReadyBackendIds();
+    const decision = routeCapability({
+      capability,
+      ready,
+      pins: {
+        order: pin(orderPin),
+        session: pin(sessionPin),
+        project: pin(projectPin),
+      },
+    });
+    return {
+      ...decision,
+      preference:
+        capability === 'git' ? null : [...CAPABILITY_PREFERENCE[capability]],
+    };
   }
 
   @Put('backends/:id/config')

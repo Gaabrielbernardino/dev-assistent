@@ -9,6 +9,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from "react";
+import { renderTextWithProjectFileLinks } from "@/lib/project-file-links";
 import { UiSpinner } from "./loading-ui";
 import { ThinkingOrbs } from "./panel-thinking-orbs";
 
@@ -62,6 +63,13 @@ function readFileAsAttachment(file: File): Promise<PendingAttachment> {
   });
 }
 
+export type ComposerAsk = {
+  /** Pergunta da mesa, exibida dentro do composer (acima do textarea). */
+  message: string;
+  /** Atalhos; o pai decide se preenche o campo ou resolve a ação. */
+  hints?: string[];
+};
+
 type FloatingComposerProps = {
   value: string;
   onChange: (value: string) => void;
@@ -74,6 +82,14 @@ type FloatingComposerProps = {
   canUseVoice?: boolean;
   onMicToggle?: () => void;
   showFallbackHint?: boolean;
+  placeholder?: string;
+  /** Pergunta conversacional dentro do mesmo bloco do textarea. */
+  ask?: ComposerAsk | null;
+  onAskHint?: (hint: string) => void;
+  /** Abre caminho de arquivo mencionado na pergunta (ex.: docs/foo.md). */
+  onOpenProjectFile?: (path: string) => void;
+  /** `dock`: rodapé da lateral. `centered`: centralizado na mesa (Construir). */
+  variant?: "dock" | "centered";
 };
 
 export function FloatingComposer({
@@ -85,6 +101,11 @@ export function FloatingComposer({
   canUseVoice = false,
   onMicToggle,
   showFallbackHint = false,
+  placeholder,
+  ask = null,
+  onAskHint,
+  onOpenProjectFile,
+  variant = "dock",
 }: FloatingComposerProps) {
   const fileInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -235,7 +256,13 @@ export function FloatingComposer({
     (value.trim().length > 0 || attachments.length > 0);
 
   return (
-    <div className="shrink-0 border-t border-line/60 bg-sidebar/80 px-3 py-3 backdrop-blur-xl sm:px-4">
+    <div
+      className={
+        variant === "centered"
+          ? "shrink-0 py-3 pl-4 pr-20 sm:px-20"
+          : "shrink-0 border-t border-line/60 bg-sidebar/80 px-3 py-3 backdrop-blur-xl sm:px-4"
+      }
+    >
       <form
         onSubmit={(e) => void handleSubmit(e)}
         onDragEnter={(e) => {
@@ -252,13 +279,55 @@ export function FloatingComposer({
           setDragging(false);
         }}
         onDrop={onDrop}
-        className="w-full"
+        className={variant === "centered" ? "mx-auto w-full max-w-3xl" : "w-full"}
       >
         <div
           className={`ui-card overflow-hidden text-fg transition focus-within:shadow-[0_0_0_3px_color-mix(in_oklab,var(--accent)_16%,transparent)] ${
             dragging ? "border-accent ring-1 ring-accent/35" : ""
           }`}
         >
+          {ask?.message ? (
+            <div className="border-b border-line px-3 pt-3 pb-2.5">
+              <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-fg-muted">
+                Mesa
+              </p>
+              <p
+                role="status"
+                className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-fg"
+              >
+                {onOpenProjectFile
+                  ? renderTextWithProjectFileLinks(
+                      ask.message,
+                      onOpenProjectFile,
+                    )
+                  : ask.message}
+              </p>
+              {ask.hints && ask.hints.length > 0 ? (
+                <ul
+                  className="mt-2.5 flex flex-wrap gap-1.5"
+                  aria-label="Respostas rápidas"
+                >
+                  {ask.hints.map((hint) => (
+                    <li key={hint}>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          if (onAskHint) onAskHint(hint);
+                          else onChange(hint);
+                          textareaRef.current?.focus();
+                        }}
+                        className="rounded-full border border-line bg-transparent px-2.5 py-1 text-left text-[12px] leading-snug text-fg-muted transition-[color,border-color,background-color] hover:border-line-strong hover:bg-subtle hover:text-fg disabled:opacity-50"
+                      >
+                        {hint}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+
           {attachments.length > 0 ? (
             <ul className="flex flex-wrap gap-2 border-b border-line px-3 pt-3 pb-2">
               {attachments.map((item) => (
@@ -303,7 +372,7 @@ export function FloatingComposer({
           ) : null}
 
           <label htmlFor="floating-utterance" className="sr-only">
-            Enviar uma mensagem
+            {ask?.message ? "Resposta" : "Enviar uma mensagem"}
           </label>
           <textarea
             id="floating-utterance"
@@ -316,9 +385,9 @@ export function FloatingComposer({
             rows={1}
             title="Cole uma imagem (Ctrl+V) ou arraste arquivos para anexar"
             placeholder={
-              showFallbackHint
-                ? "Enviar uma mensagem… (mic indisponível)"
-                : "Enviar uma mensagem..."
+              (placeholder ??
+                (ask?.message ? "Sua resposta…" : "Enviar uma mensagem...")) +
+              (showFallbackHint ? " (mic indisponível)" : "")
             }
             className="ask-composer-input block w-full resize-none overflow-y-auto bg-transparent px-3 pt-3 pb-2 text-sm leading-relaxed text-fg outline-none placeholder:text-fg/35 disabled:opacity-55"
           />

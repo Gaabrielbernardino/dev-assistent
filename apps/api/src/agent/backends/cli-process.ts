@@ -7,6 +7,7 @@ import type { Readable } from 'node:stream';
 import type { AgentProgress } from '../agent-progress.js';
 import type { AgentRunInput, AgentRunResult } from '../backend.js';
 import { formatAttachmentsPromptBlock } from '../../orders/order-attachments.js';
+import { agentLimitsInstruction } from '../../orders/effect-summary.js';
 import {
   extractFollowUps,
   FOLLOWUPS_PROMPT_HINT,
@@ -131,6 +132,11 @@ function headlessCliEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return env;
 }
 
+function limitsLine(intent: string | null): string[] {
+  const line = agentLimitsInstruction(intent);
+  return line ? [line] : [];
+}
+
 export function buildAgentPrompt(input: AgentRunInput): string {
   const intentHint = input.intent
     ? `Intenção detectada: ${input.intent}.`
@@ -159,6 +165,7 @@ export function buildAgentPrompt(input: AgentRunInput): string {
     gitFast
       ? 'Pedido de commit/push: faça só git status → git add -A → git commit -m "…" → git push (se pedido). Não rode testes nem leia dezenas de arquivos antes.'
       : 'Prefira a menor sequência de ferramentas que cumpra o pedido.',
+    ...limitsLine(input.intent),
     'Se o pedido for login/OAuth (codex login, claude auth, etc.): execute o comando, imprima a URL de autorização assim que existir (texto puro, sem esperar o usuário terminar), e deixe o processo em background até o login concluir. A mesa abre o navegador automaticamente.',
     'Nunca apague, limpe nem altere a pasta apps/data/ (projetos, sessão, pedidos).',
     'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',

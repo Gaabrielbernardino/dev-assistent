@@ -38,6 +38,7 @@ describe('WorkSessionsService', () => {
           }
         : null,
     ),
+    setProviderSessionId: vi.fn(async () => undefined),
   };
 
   const sessionService = {
@@ -55,6 +56,7 @@ describe('WorkSessionsService', () => {
     await mkdir(dataDir, { recursive: true });
     await writeFile(path.join(dataDir, 'work-sessions.json'), '[]', 'utf8');
     projectsService.getBySlug.mockClear();
+    projectsService.setProviderSessionId.mockClear();
     sessionService.touchProject.mockClear();
     sessionService.getView.mockReset();
     sessionService.getView.mockResolvedValue({
@@ -145,6 +147,41 @@ describe('WorkSessionsService', () => {
 
     const again = await svc.ensureActiveForProject('demo');
     expect(again.id).toBe(ensured.id);
+  });
+
+  it('resetContext mantém o projeto e cria sessão limpa sem provider', async () => {
+    const svc = service();
+    const first = await svc.create({ projectSlug: 'demo', title: 'Sessão 1' });
+    await svc.setProviderSession(first.id, 'agent-old');
+
+    sessionService.getView.mockResolvedValue({
+      active: true,
+      activeProjectSlug: 'demo',
+      activeWorkSessionId: first.id,
+    });
+
+    const fresh = await svc.resetContext();
+    expect(fresh.projectSlug).toBe('demo');
+    expect(fresh.id).not.toBe(first.id);
+    expect(fresh.providerSessionId).toBeNull();
+    expect(fresh.title).toBe('Sessão 2');
+    expect(projectsService.setProviderSessionId).toHaveBeenCalledWith(
+      'demo',
+      null,
+    );
+    expect(sessionService.touchProject).toHaveBeenCalledWith(
+      'demo',
+      fresh.id,
+    );
+
+    const old = await svc.getById(first.id);
+    expect(old.providerSessionId).toBeNull();
+  });
+
+  it('resetContext exige projeto ativo', async () => {
+    await expect(service().resetContext()).rejects.toThrow(
+      /Nenhum projeto ativo/,
+    );
   });
 
   it('serializa creates paralelos sem perder sessões', async () => {

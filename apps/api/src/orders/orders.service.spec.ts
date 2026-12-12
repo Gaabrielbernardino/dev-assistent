@@ -22,6 +22,7 @@ vi.mock('../agent/cursor-agent.runner.js', () => ({
 
 vi.mock('../agent/git-undo.js', () => ({
   captureUndoBaseline: vi.fn(async () => 'deadbeef'),
+  readHeadSha: vi.fn(async () => 'head-sha'),
   restoreUndoBaseline: vi.fn(async () => ({
     ok: true,
     summary: 'undo simulado',
@@ -46,6 +47,7 @@ const { interpretUtteranceMock } = vi.hoisted(() => ({
           status: 'needs_confirmation',
           confirmationPrompt: 'Interpretei commit e push. Confirma?',
           message: null,
+          interpretationErrorCode: 'high_impact_gate',
           source: (body as { source?: string }).source ?? 'text',
         };
       }
@@ -94,6 +96,9 @@ function makeDeps() {
     agentProvider: null as 'cursor' | 'stub' | null,
     providerSessionId: null as string | null,
     cursorAgentId: null,
+    methodologyId: 'auto',
+    currentStageId: 'mvp',
+    stageHistory: [] as { stageId: string; enteredAt: string; approvedBy: 'user' }[],
     createdAt: new Date().toISOString(),
   };
   const outro = {
@@ -368,6 +373,102 @@ describe('OrdersService', () => {
     await expect(service.retry(again.id)).rejects.toThrow(/Só é possível/);
   });
 
+  it('retry de passo do plano herda buildStepRef e entra no orderIds', async () => {
+    const { BuildStore } = await import('../build/build.store.js');
+    const buildStore = new BuildStore();
+    const goalId = 'goal-retry-1';
+    const stepId = 'step-retry-1';
+    await buildStore.update(() => [
+      {
+        id: goalId,
+        projectSlug: 'dev-assistent',
+        workSessionId: null,
+        utterance: 'app',
+        source: 'text',
+        title: 'app',
+        status: 'active',
+        planSummary: 'plano',
+        plannerId: 'test',
+        recipeId: null,
+        steps: [
+          {
+            id: stepId,
+            index: 1,
+            title: 'Passo 1',
+            instruction: 'faça o passo',
+            effectSummary: 'efeito',
+            limitsSummary: null,
+            capability: 'docs',
+            highImpact: false,
+            status: 'failed',
+            orderIds: [],
+            milestoneIds: [],
+          },
+        ],
+        milestones: [],
+        planConfirmedAt: new Date().toISOString(),
+        cancelledAt: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ]);
+
+    const { projectsService, sessionService, workSessionsService, settingsService } =
+      makeDeps();
+    const service = new OrdersService(
+      projectsService as never,
+      sessionService as never,
+      workSessionsService as never,
+      settingsService as never,
+    );
+
+    const failed = await service.create(
+      { utterance: 'Passo 1 do plano — faça o passo', source: 'text' },
+      {
+        buildStepRef: { goalId, stepId },
+        interpretation: {
+          projectSlug: 'dev-assistent',
+          intent: 'implement',
+          interpretedAction: 'implement',
+          confidence: 1,
+          risk: 'low',
+          reason: 'passo',
+          alternatives: [],
+          highImpact: false,
+          status: 'error',
+          confirmationPrompt: null,
+          message: 'falhou no teste',
+          source: 'text',
+          interpretationErrorCode: null,
+        },
+      },
+    );
+    expect(failed.buildStepRef).toEqual({ goalId, stepId });
+
+    // Marca como failed (status error do create já é terminal em alguns fluxos).
+    const terminal =
+      failed.status === 'error' || failed.status === 'failed'
+        ? failed
+        : await service.cancel(failed.id);
+
+    await buildStore.update((goals) => {
+      const g = goals.find((item) => item.id === goalId)!;
+      g.steps[0].orderIds = [terminal.id];
+      return goals;
+    });
+
+    const again = await service.retry(terminal.id);
+    expect(again.id).not.toBe(terminal.id);
+    expect(again.buildStepRef).toEqual({ goalId, stepId });
+    expect(again.retriedFromOrderId).toBe(terminal.id);
+
+    const goals = await buildStore.readAll();
+    const step = goals.find((g) => g.id === goalId)?.steps[0];
+    expect(step?.orderIds).toContain(terminal.id);
+    expect(step?.orderIds).toContain(again.id);
+    expect(step?.orderIds.at(-1)).toBe(again.id);
+  });
+
   it('lists needs_confirmation for session resume', async () => {
     const { projectsService, sessionService, workSessionsService, settingsService } =
       makeDeps();
@@ -462,6 +563,47 @@ describe('OrdersService', () => {
     });
     expect(created.status).not.toBe('needs_confirmation');
     expect(created.confirmationPrompt).toBeNull();
+  });
+
+  it('setting disabled does not skip ambiguity confirmation', async () => {
+    const { projectsService, sessionService, workSessionsService, settingsService } =
+      makeDeps();
+    settingsService.get.mockResolvedValue({
+      requireHighImpactConfirmation: false,
+      nativeDecisionPopup: true,
+      recordDecisionAudit: true,
+      telemetryConsent: 'unset',
+      telemetryEnabled: false,
+      updatedAt: null,
+    });
+    interpretUtteranceMock.mockResolvedValueOnce({
+      projectSlug: 'dev-assistent',
+      intent: 'unknown',
+      interpretedAction: 'unknown',
+      confidence: 0.4,
+      risk: 'high',
+      reason: 'Ação não reconhecida',
+      alternatives: [],
+      highImpact: false,
+      status: 'needs_confirmation',
+      confirmationPrompt: 'Entendi o projeto, mas não a ação.',
+      message: null,
+      source: 'text',
+      interpretationErrorCode: 'unknown_intent',
+    });
+    const service = new OrdersService(
+      projectsService as never,
+      sessionService as never,
+      workSessionsService as never,
+      settingsService as never,
+    );
+
+    const created = await service.create({
+      utterance: 'faz aquilo no dev-assistent',
+      source: 'text',
+    });
+    expect(created.status).toBe('needs_confirmation');
+    expect(created.effectSummary).toBe('Nada roda até você dizer qual ação quer.');
   });
 
 

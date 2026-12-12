@@ -7,6 +7,7 @@ import {
   Query,
 } from '@nestjs/common';
 import type {
+  AnswerAskDto,
   ConfirmOrderDto,
   CreateOrderDto,
   DeferOrderDto,
@@ -129,6 +130,14 @@ export class OrdersController {
   @Post(':id/reject')
   reject(@Param('id') id: string): Promise<Order> {
     return this.ordersService.reject(id);
+  }
+
+  @Post(':id/answer-ask')
+  answerAsk(
+    @Param('id') id: string,
+    @Body() body: AnswerAskDto,
+  ): Promise<Order> {
+    return this.ordersService.answerAsk(id, body);
   }
 
   @Post(':id/defer')

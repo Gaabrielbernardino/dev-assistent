@@ -6,15 +6,21 @@ import {
 } from '@nestjs/common';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, readdir, rm, stat } from 'node:fs/promises';
+import { access, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { isAgentBackendId } from '../agent/backend.js';
+import {
+  getMethodology,
+  getStage,
+  inferAutoStage,
+} from '../build/build-methodology.js';
 import type {
   CloneProjectDto,
   CreateBlankProjectDto,
   CreateProjectDto,
   Project,
+  SetProjectStageDto,
   UpdateProjectDto,
 } from './project.types.js';
 import { ProjectsStore } from './projects.store.js';
@@ -80,6 +86,34 @@ function isLikelyGitRemote(repoUrl: string): boolean {
   return false;
 }
 
+/** Garante `.git` local — a mesa (undo, status, passos) espera um repo. */
+async function ensureGitRepo(dir: string): Promise<void> {
+  try {
+    await access(path.join(dir, '.git'));
+    return;
+  } catch {
+    // init abaixo
+  }
+  try {
+    await execFileAsync('git', ['init'], {
+      cwd: dir,
+      windowsHide: true,
+      timeout: 30_000,
+    });
+  } catch (error) {
+    const detail = String(
+      (error as { stderr?: string; message?: string }).stderr ??
+        (error as { message?: string }).message ??
+        'falha no git init',
+    ).trim();
+    throw new BadRequestException(
+      detail
+        ? `Não foi possível inicializar git em ${dir}: ${detail.slice(0, 240)}`
+        : `Não foi possível inicializar git em ${dir}`,
+    );
+  }
+}
+
 async function ensureEmptyTarget(targetPath: string): Promise<void> {
   try {
     await access(targetPath);
@@ -102,12 +136,18 @@ function normalize(project: Project): Project {
     typeof rawProvider === 'string' && isAgentBackendId(rawProvider)
       ? rawProvider
       : null;
+  const methodologyId = project.methodologyId?.trim() || 'auto';
+  // Projetos antigos sem campo: idea (mais restritivo; usuário avança explicitamente).
+  const currentStageId = project.currentStageId?.trim() || 'idea';
   return {
     ...project,
     localPath: project.localPath ?? null,
     agentProvider,
     providerSessionId,
     cursorAgentId: providerSessionId,
+    methodologyId,
+    currentStageId,
+    stageHistory: Array.isArray(project.stageHistory) ? project.stageHistory : [],
   };
 }
 
@@ -156,6 +196,19 @@ export class ProjectsService {
       throw new ConflictException(`Já existe um projeto com slug "${slug}"`);
     }
 
+    const now = new Date().toISOString();
+    let repoEmpty = true;
+    if (localPath) {
+      try {
+        const entries = await readdir(localPath);
+        repoEmpty = entries.every((name) =>
+          ['.git', '.gitignore', '.DS_Store', 'Thumbs.db'].includes(name),
+        );
+      } catch {
+        repoEmpty = true;
+      }
+    }
+    const stageId = inferAutoStage(repoEmpty);
     const project: Project = {
       id: randomUUID(),
       name,
@@ -165,12 +218,15 @@ export class ProjectsService {
       agentProvider: null,
       providerSessionId: null,
       cursorAgentId: null,
-      createdAt: new Date().toISOString(),
+      methodologyId: 'auto',
+      currentStageId: stageId,
+      stageHistory: [{ stageId, enteredAt: now, approvedBy: 'user' }],
+      createdAt: now,
     };
 
     projects.push(project);
     await this.store.writeAll(projects);
-    return project;
+    return normalize(project);
   }
 
   async createBlank(dto: CreateBlankProjectDto): Promise<Project> {
@@ -187,18 +243,34 @@ export class ProjectsService {
     if (!folder) {
       throw new BadRequestException('name inválido para pasta');
     }
-    const localPath = path.join(parentPath, folder);
-    await ensureEmptyTarget(localPath);
-    await mkdir(localPath, { recursive: true });
+    // Se o parent já é a pasta do projeto (ex.: …/teste-app + name teste-app),
+    // não aninha teste-app/teste-app.
+    const parentIsProjectFolder =
+      path.basename(parentPath).toLowerCase() === folder.toLowerCase();
+    const localPath = parentIsProjectFolder
+      ? parentPath
+      : path.join(parentPath, folder);
+    const createdFolder = !parentIsProjectFolder;
+    if (createdFolder) {
+      await ensureEmptyTarget(localPath);
+      await mkdir(localPath, { recursive: true });
+    } else {
+      await assertExistingDir(localPath, 'parentPath');
+    }
 
     try {
+      await ensureGitRepo(localPath);
       return await this.create({
         name,
         speakableAlias,
         localPath,
       });
     } catch (error) {
-      await rm(localPath, { recursive: true, force: true }).catch(() => undefined);
+      if (createdFolder) {
+        await rm(localPath, { recursive: true, force: true }).catch(
+          () => undefined,
+        );
+      }
       throw error;
     }
   }
@@ -267,6 +339,42 @@ export class ProjectsService {
     }
   }
 
+  /**
+   * Caminho local pronto para executar: desfaz nest `slug/slug`, cria pasta se
+   * faltar, garante `git init`, e persiste o path corrigido.
+   */
+  async resolveExecutionPath(project: Project): Promise<string> {
+    const raw = project.localPath?.trim();
+    if (!raw) {
+      throw new BadRequestException(
+        `O projeto ${project.slug} não tem pasta local configurada.`,
+      );
+    }
+    let localPath = path.resolve(raw);
+    const base = path.basename(localPath);
+    const parent = path.dirname(localPath);
+    if (path.basename(parent).toLowerCase() === base.toLowerCase()) {
+      // …/teste-app/teste-app → …/teste-app
+      try {
+        await access(path.join(localPath, '.git'));
+      } catch {
+        localPath = parent;
+      }
+    }
+
+    try {
+      await assertExistingDir(localPath, 'localPath');
+    } catch {
+      await mkdir(localPath, { recursive: true });
+    }
+    await ensureGitRepo(localPath);
+
+    if (localPath !== path.resolve(raw)) {
+      await this.update(project.id, { localPath });
+    }
+    return localPath;
+  }
+
   async update(id: string, dto: UpdateProjectDto): Promise<Project> {
     const projects = await this.store.readAll();
     const index = projects.findIndex((item) => item.id === id);
@@ -302,6 +410,15 @@ export class ProjectsService {
       }
     }
 
+    let methodologyId = current.methodologyId;
+    if (dto.methodologyId !== undefined) {
+      const next = dto.methodologyId.trim();
+      if (!getMethodology(next)) {
+        throw new BadRequestException(`Metodologia desconhecida: ${next}`);
+      }
+      methodologyId = next;
+    }
+
     const updated: Project = {
       ...current,
       name: nextName,
@@ -309,10 +426,52 @@ export class ProjectsService {
       slug: nextSlug,
       localPath: nextPath,
       agentProvider: nextProvider,
+      methodologyId,
+      currentStageId:
+        methodologyId === current.methodologyId
+          ? current.currentStageId
+          : (getMethodology(methodologyId)?.stages[0]?.id ?? 'idea'),
     };
     projects[index] = updated;
     await this.store.writeAll(projects);
-    return updated;
+    return normalize(updated);
+  }
+
+  async setStageByIdOrSlug(idOrSlug: string, dto: SetProjectStageDto): Promise<Project> {
+    const stageId = dto.stageId?.trim();
+    if (!stageId) throw new BadRequestException('stageId é obrigatório');
+
+    const projects = await this.store.readAll();
+    const index = projects.findIndex(
+      (item) => item.id === idOrSlug || item.slug === idOrSlug,
+    );
+    if (index < 0) throw new NotFoundException('Projeto não encontrado');
+
+    const current = normalize(projects[index]);
+    const stage = getStage(current.methodologyId, stageId);
+    if (!stage) {
+      throw new BadRequestException(
+        `Etapa “${stageId}” não existe na metodologia ${current.methodologyId}.`,
+      );
+    }
+    if (current.currentStageId === stageId) return current;
+
+    const now = new Date().toISOString();
+    const updated: Project = {
+      ...current,
+      currentStageId: stageId,
+      stageHistory: [
+        ...current.stageHistory,
+        {
+          stageId,
+          enteredAt: now,
+          approvedBy: dto.fromSuggestion ? 'inferred_confirmed' : 'user',
+        },
+      ],
+    };
+    projects[index] = updated;
+    await this.store.writeAll(projects);
+    return normalize(updated);
   }
 
   async setCursorAgentId(
@@ -338,6 +497,71 @@ export class ProjectsService {
     projects[index] = updated;
     await this.store.writeAll(projects);
     return updated;
+  }
+
+  /**
+   * Lê arquivo de texto do disco do projeto (caminho relativo).
+   * Bloqueia path traversal e binários grandes.
+   */
+  async readProjectFile(
+    idOrSlug: string,
+    relativePath: string,
+  ): Promise<{
+    path: string;
+    content: string;
+    truncated: boolean;
+    size: number;
+  }> {
+    const projects = await this.store.readAll();
+    const project = projects.find(
+      (item) => item.id === idOrSlug || item.slug === idOrSlug,
+    );
+    if (!project) throw new NotFoundException('Projeto não encontrado');
+    const root = await this.resolveExecutionPath(normalize(project));
+    const raw = relativePath?.trim().replace(/\\/g, '/') ?? '';
+    if (!raw || raw.includes('\0') || path.isAbsolute(raw)) {
+      throw new BadRequestException('Caminho de arquivo inválido');
+    }
+    const cleaned = raw.replace(/^\.\//, '');
+    if (
+      cleaned.split('/').some((part) => part === '..' || part === '') ||
+      cleaned.includes('..')
+    ) {
+      throw new BadRequestException('Caminho de arquivo inválido');
+    }
+    const absolute = path.resolve(root, cleaned);
+    const rel = path.relative(root, absolute);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw new BadRequestException('Arquivo fora do projeto');
+    }
+    try {
+      const info = await stat(absolute);
+      if (!info.isFile()) {
+        throw new BadRequestException('Caminho não é um arquivo');
+      }
+      const maxBytes = 512 * 1024;
+      const buf = await readFile(absolute);
+      const truncated = buf.byteLength > maxBytes;
+      const slice = truncated ? buf.subarray(0, maxBytes) : buf;
+      // Heurística simples de binário
+      const sample = slice.subarray(0, Math.min(800, slice.byteLength));
+      if (sample.includes(0)) {
+        throw new BadRequestException('Arquivo binário — não dá para abrir aqui');
+      }
+      return {
+        path: cleaned.replace(/\\/g, '/'),
+        content: slice.toString('utf8'),
+        truncated,
+        size: info.size,
+      };
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      const err = error as NodeJS.ErrnoException;
+      if (err.code === 'ENOENT') {
+        throw new NotFoundException(`Arquivo não encontrado: ${cleaned}`);
+      }
+      throw error;
+    }
   }
 
   async remove(id: string): Promise<void> {

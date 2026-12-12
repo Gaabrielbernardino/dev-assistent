@@ -27,6 +27,44 @@ def test_t3_review_on_named_project():
     assert result.source == "voice"
 
 
+def test_verifique_is_review():
+    result = interpret(
+        InterpretRequest(
+            utterance="Verifique as ultimas implementações",
+            projects=[DEV],
+            activeProjectSlug="dev-assistent",
+        )
+    )
+    assert result.intent == "review"
+    assert result.status == "accepted_stub"
+
+
+def test_verifique_e_corrige_is_implement():
+    for utterance in (
+        "Verifica se o login funciona e corrige",
+        "Revise o header e conserte o espaçamento",
+    ):
+        result = interpret(
+            InterpretRequest(
+                utterance=utterance,
+                projects=[DEV],
+                activeProjectSlug="dev-assistent",
+            )
+        )
+        assert result.intent == "implement", utterance
+
+
+def test_corrige_alone_is_implement():
+    result = interpret(
+        InterpretRequest(
+            utterance="Corrige o bug do botão",
+            projects=[DEV],
+            activeProjectSlug="dev-assistent",
+        )
+    )
+    assert result.intent == "implement"
+
+
 def test_t4_two_projects_resolves_named():
     result = interpret(
         InterpretRequest(
@@ -152,6 +190,54 @@ def test_sticky_active_project_without_naming():
     assert result.intent == "implement"
     assert result.status == "accepted_stub"
     assert result.highImpact is False
+
+
+def test_run_project_locally_uses_sticky_not_unknown_project():
+    """“Roda o projeto localmente” não trata “localmente” como nome de projeto."""
+    result = interpret(
+        InterpretRequest(
+            utterance="Roda o projeto localmente",
+            projects=[DEV, OTHER],
+            activeProjectSlug="dev-assistent",
+            source="text",
+        )
+    )
+    assert result.status != "error"
+    assert result.interpretationErrorCode != "unknown_project"
+    assert result.projectSlug == "dev-assistent"
+    assert result.intent == "implement"
+    assert result.status == "accepted_stub"
+
+
+def test_suba_projeto_localmente_is_run_not_push():
+    """“Suba o projeto localmente” = levantar o app; sticky do projeto ativo."""
+    result = interpret(
+        InterpretRequest(
+            utterance="Suba o projeto localmente",
+            projects=[DEV, OTHER],
+            activeProjectSlug="dev-assistent",
+            source="text",
+        )
+    )
+    assert result.interpretationErrorCode != "unknown_project"
+    assert result.message != "Projeto não encontrado"
+    assert result.projectSlug == "dev-assistent"
+    assert result.intent == "implement"
+    assert result.highImpact is False
+    assert result.status == "accepted_stub"
+
+
+def test_suba_alteracoes_still_push():
+    result = interpret(
+        InterpretRequest(
+            utterance="Suba as ultimas alteracoes",
+            projects=[DEV],
+            activeProjectSlug="dev-assistent",
+            source="text",
+        )
+    )
+    assert result.intent == "push"
+    assert result.highImpact is True
 
 
 def test_sticky_active_with_empty_catalog_asks_to_recadastrar():

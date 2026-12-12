@@ -60,6 +60,12 @@ export async function isGitRepo(cwd: string): Promise<boolean> {
   return result.code === 0 && result.stdout === 'true';
 }
 
+/** SHA completo do HEAD; null fora de repo ou sem commits. */
+export async function readHeadSha(cwd: string): Promise<string | null> {
+  const result = await git(cwd, ['rev-parse', 'HEAD']);
+  return result.code === 0 && result.stdout ? result.stdout : null;
+}
+
 /** Nome da branch atual (`HEAD` detached → null ou SHA curto). */
 export async function getCurrentBranch(cwd: string): Promise<string | null> {
   if (!(await isGitRepo(cwd))) return null;

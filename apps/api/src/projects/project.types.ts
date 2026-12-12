@@ -1,4 +1,5 @@
 import type { AgentBackendId } from '../agent/backend.js';
+import type { StageHistoryEntry } from '../build/build-methodology.js';
 
 export type Project = {
   id: string;
@@ -14,6 +15,11 @@ export type Project = {
    * @deprecated Preferir `providerSessionId`.
    */
   cursorAgentId: string | null;
+  /** Metodologia ativa (default `auto`). */
+  methodologyId: string;
+  /** Etapa atual dentro da metodologia. */
+  currentStageId: string;
+  stageHistory: StageHistoryEntry[];
   createdAt: string;
 };
 
@@ -45,4 +51,11 @@ export type UpdateProjectDto = {
   slug?: string;
   localPath?: string | null;
   agentProvider?: AgentBackendId | null;
+  methodologyId?: string;
+};
+
+export type SetProjectStageDto = {
+  stageId: string;
+  /** Confirma sugestão inferida (senão conta como escolha explícita). */
+  fromSuggestion?: boolean;
 };

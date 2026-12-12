@@ -10,12 +10,27 @@ import { randomUUID } from 'node:crypto';
 import type { AgentProgress } from '../agent/agent-progress.js';
 import type { AgentBackendId } from '../agent/backend.js';
 import {
+  capabilityFromIntent,
+  parseOrderProviderPin,
+  routeCapability,
+  type RoutingDecision,
+} from '../agent/capability-routing.js';
+import {
   resolveCliLoginFromUtterance,
   runDirectCliLogin,
 } from '../agent/backends/cli-login.js';
 import { cancelCliBackend } from '../agent/backends/cli-process.js';
 import { listAgentBackendStatuses } from '../agent/backends/cli-status.js';
 import { getAgentBackend } from '../agent/backends/registry.js';
+import { listReadyBackendIds } from '../agent/ready-backends.js';
+import {
+  allowForIntent,
+  getStage,
+  stageAllows,
+  stageGateMessage,
+} from '../build/build-methodology.js';
+import { BuildStore } from '../build/build.store.js';
+import type { Capability } from '../build/build.types.js';
 import {
   proposeCommitMessage,
   isDirectGitWorkflow,
@@ -23,12 +38,18 @@ import {
   runDirectGit,
 } from '../agent/direct-git.js';
 import {
+  describeOrderEffect,
+  detectGitLimitViolation,
+  LIMIT_VIOLATION_MESSAGE,
+} from './effect-summary.js';
+import {
   resolveDirectPkgPlanAsync,
   runDirectPkg,
 } from '../agent/direct-pkg.js';
 import {
   captureUndoBaseline,
   getCurrentBranch,
+  readHeadSha,
   restoreUndoBaseline,
 } from '../agent/git-undo.js';
 import {
@@ -37,7 +58,10 @@ import {
   diffFileBetween,
   listChangedFilesBetween,
 } from '../agent/git-changes.js';
-import { interpretUtterance } from '../orchestrator/orchestrator.client.js';
+import {
+  interpretUtterance,
+  type InterpretResponse,
+} from '../orchestrator/orchestrator.client.js';
 import { ProjectsService } from '../projects/projects.service.js';
 import { SessionService } from '../session/session.service.js';
 import { SettingsService } from '../settings/settings.service.js';
@@ -56,6 +80,7 @@ import {
   type ReliabilityMetrics,
 } from '../metrics/reliability.js';
 import type {
+  AnswerAskDto,
   ConfirmOrderDto,
   CreateOrderDto,
   DeferOrderDto,
@@ -72,6 +97,11 @@ import {
   RETRYABLE_ORDER_STATUSES,
   VALID_EXECUTION_TRANSITIONS,
 } from './order.types.js';
+import {
+  formatAskAnswers,
+  parseMesaAsk,
+  stripMesaAskBlock,
+} from './mesa-ask.js';
 import { OrdersStore } from './orders.store.js';
 
 const ACTIVE_RETRY_CHILD_STATUSES: OrderStatus[] = [
@@ -99,6 +129,7 @@ export const ORPHANED_RUN_MESSAGE =
 @Injectable()
 export class OrdersService implements OnModuleInit {
   private readonly store = new OrdersStore();
+  private readonly buildStore = new BuildStore();
   private readonly logger = new Logger(OrdersService.name);
 
   constructor(
@@ -179,7 +210,21 @@ export class OrdersService implements OnModuleInit {
     return this.normalize(order);
   }
 
-  async create(dto: CreateOrderDto): Promise<Order> {
+  /**
+   * `options` é só para chamadas internas (ex.: passo de plano): a interpretação
+   * vem pronta e o pedido fica ligado ao passo. Não exposto via HTTP.
+   */
+  async create(
+    dto: CreateOrderDto,
+    options: {
+      interpretation?: InterpretResponse;
+      buildStepRef?: Order['buildStepRef'];
+      /** Capability do passo (Modo Construir); Ask deriva do intent. */
+      capability?: Capability;
+      /** Pin explícito do passo/pedido (já resolvido). */
+      providerPin?: AgentBackendId | null;
+    } = {},
+  ): Promise<Order> {
     const attachmentInputs = Array.isArray(dto.attachments)
       ? dto.attachments
       : [];
@@ -265,16 +310,18 @@ export class OrdersService implements OnModuleInit {
       explicitProjectSlug || explicitWorkSessionId,
     );
 
-    const interpreted = await interpretUtterance({
-      utterance,
-      source,
-      activeProjectSlug: contextProjectSlug,
-      projects: projects.map((project) => ({
-        slug: project.slug,
-        name: project.name,
-        speakableAlias: project.speakableAlias,
-      })),
-    });
+    const interpreted =
+      options.interpretation ??
+      (await interpretUtterance({
+        utterance,
+        source,
+        activeProjectSlug: contextProjectSlug,
+        projects: projects.map((project) => ({
+          slug: project.slug,
+          name: project.name,
+          speakableAlias: project.speakableAlias,
+        })),
+      }));
 
     let workSessionId: string | null = explicitWorkSessionId;
     if (interpreted.projectSlug) {
@@ -309,9 +356,11 @@ export class OrdersService implements OnModuleInit {
     let message = interpreted.message ?? null;
     let executionState = this.executionStateForStatus(status);
 
+    // A configuração dispensa só o gate de alto impacto; ambiguidade sempre confirma.
     if (
       status === 'needs_confirmation' &&
       !settings.requireHighImpactConfirmation &&
+      interpreted.interpretationErrorCode === 'high_impact_gate' &&
       interpreted.projectSlug
     ) {
       status = 'accepted_stub';
@@ -319,6 +368,27 @@ export class OrdersService implements OnModuleInit {
       message =
         'Confirmação dispensada nas configurações (alto impacto).';
       executionState = this.executionStateForStatus(status);
+    }
+
+    // Soft-gate da metodologia: etapa atual não permite esta ação → confirma.
+    let interpretationErrorCode = interpreted.interpretationErrorCode ?? null;
+    if (
+      status === 'accepted_stub' &&
+      interpreted.projectSlug &&
+      !options.buildStepRef
+    ) {
+      const project = await this.projectsService.getBySlug(interpreted.projectSlug);
+      const allow = allowForIntent(interpreted.intent);
+      if (project && allow) {
+        const stage = getStage(project.methodologyId, project.currentStageId);
+        if (stage && !stageAllows(stage, allow)) {
+          status = 'needs_confirmation';
+          confirmationPrompt = stageGateMessage(stage, allow);
+          message = confirmationPrompt;
+          interpretationErrorCode = 'stage_gate';
+          executionState = this.executionStateForStatus(status);
+        }
+      }
     }
 
     const directGitPlan = resolveDirectGitPlan(
@@ -376,7 +446,7 @@ export class OrdersService implements OnModuleInit {
                     : 'ambiguity',
             }).errorNextStep
           : null,
-      interpretationErrorCode: interpreted.interpretationErrorCode ?? null,
+      interpretationErrorCode,
       retriedFromOrderId: null,
       gitBranch: await this.resolveGitBranch(interpreted.projectSlug),
       deferredUntil: null,
@@ -390,12 +460,16 @@ export class OrdersService implements OnModuleInit {
       agentUsage: null,
       executionStartedAt: null,
       agentProvider: null,
+      routing: null,
+      routeCapability: options.capability ?? null,
+      providerPin: options.providerPin ?? parseOrderProviderPin(utterance),
       agentRunId: null,
       agentId: null,
       workSessionId,
       undoBaseline: null,
       attachments,
       decisionAudit: null,
+      buildStepRef: options.buildStepRef ?? null,
       createdAt: now,
       updatedAt: now,
     });
@@ -581,6 +655,8 @@ export class OrdersService implements OnModuleInit {
   /**
    * Reenvia o mesmo pedido (texto + anexos + contexto) como um novo Order.
    * Idempotente: se já existe filho ativo deste retry, devolve o existente.
+   * Se o original era passo do plano (`buildStepRef`), o filho herda o vínculo
+   * e entra em `orderIds` do passo — assim o plano avança quando concluir.
    */
   async retry(id: string): Promise<Order> {
     const current = await this.getById(id);
@@ -602,33 +678,125 @@ export class OrdersService implements OnModuleInit {
           (ACTIVE_RETRY_CHILD_STATUSES.includes(order.status) ||
             order.executionState === 'retrying' ||
             order.executionState === 'processing' ||
-            order.executionState === 'waiting_confirmation'),
+            order.executionState === 'waiting_confirmation' ||
+            order.status === 'done' ||
+            order.status === 'running'),
       );
     if (existingChild) {
+      if (current.buildStepRef) {
+        if (!existingChild.buildStepRef) {
+          await this.patchOrder(existingChild.id, {
+            buildStepRef: current.buildStepRef,
+          });
+        }
+        await this.linkOrderToBuildStep(current.buildStepRef, existingChild.id);
+      }
       return existingChild;
     }
 
     const attachments = await attachmentsToCreateDto(current.attachments);
-    const created = await this.create({
-      utterance:
-        utterance || 'Analise os arquivos anexados a este pedido.',
-      source: current.source,
-      projectSlug: current.projectSlug,
-      workSessionId: current.workSessionId,
-      attachments,
-    });
+    const buildStepRef = current.buildStepRef ?? null;
+    // Pedidos antigos sem projeto: herda sticky da sessão no retry.
+    const stickySlug =
+      current.projectSlug ??
+      (await this.sessionService.getActiveProjectSlug());
+    const created = await this.create(
+      {
+        utterance:
+          utterance || 'Analise os arquivos anexados a este pedido.',
+        source: current.source,
+        projectSlug: stickySlug,
+        workSessionId: current.workSessionId,
+        attachments,
+      },
+      buildStepRef
+        ? {
+            buildStepRef,
+            capability: current.routeCapability ?? undefined,
+            providerPin: current.providerPin ?? null,
+            interpretation: {
+              projectSlug: stickySlug,
+              intent: current.intent ?? 'implement',
+              interpretedAction:
+                current.interpretedAction ?? current.intent ?? 'implement',
+              confidence: current.confidence || 1,
+              risk: current.risk ?? (current.highImpact ? 'high' : 'low'),
+              reason: 'Retry de passo do plano confirmado',
+              alternatives: [],
+              highImpact: current.highImpact,
+              status: current.highImpact
+                ? 'needs_confirmation'
+                : 'accepted_stub',
+              confirmationPrompt: current.highImpact
+                ? (current.confirmationPrompt ?? current.message)
+                : null,
+              message: null,
+              source: current.source,
+              interpretationErrorCode: current.highImpact
+                ? 'high_impact_gate'
+                : null,
+            },
+          }
+        : {},
+    );
+
+    if (buildStepRef) {
+      await this.linkOrderToBuildStep(buildStepRef, created.id);
+    }
 
     const patch: Partial<Order> = {
       retriedFromOrderId: id,
     };
     if (
-      created.executionState === 'processing' ||
-      created.executionState === 'waiting_confirmation'
+      created.status !== 'running' &&
+      created.status !== 'done' &&
+      (created.executionState === 'processing' ||
+        created.executionState === 'waiting_confirmation')
     ) {
       patch.executionState = 'retrying';
       patch.message = created.message ?? 'Tentando de novo…';
     }
     return this.patchOrder(created.id, patch);
+  }
+
+  /** Anexa o pedido ao passo do BuildGoal (último orderIds = status do passo). */
+  private async linkOrderToBuildStep(
+    ref: { goalId: string; stepId: string },
+    orderId: string,
+  ): Promise<void> {
+    await this.buildStore.update((goals) => {
+      const index = goals.findIndex((goal) => goal.id === ref.goalId);
+      if (index < 0) return goals;
+      const goal = goals[index];
+      const step = goal.steps.find((item) => item.id === ref.stepId);
+      if (!step || step.orderIds.includes(orderId)) return goals;
+      const now = new Date().toISOString();
+      goals[index] = {
+        ...goal,
+        updatedAt: now,
+        steps: goal.steps.map((item) =>
+          item.id === ref.stepId
+            ? { ...item, orderIds: [...item.orderIds, orderId] }
+            : item,
+        ),
+      };
+      return goals;
+    });
+  }
+
+  /** Pedidos ligados a um passo (inclui retries), do mais antigo ao mais novo. */
+  async listOrdersForBuildStep(
+    goalId: string,
+    stepId: string,
+  ): Promise<Order[]> {
+    return (await this.store.readAll())
+      .map((order) => this.normalize(order))
+      .filter(
+        (order) =>
+          order.buildStepRef?.goalId === goalId &&
+          order.buildStepRef?.stepId === stepId,
+      )
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
   async confirm(
@@ -653,6 +821,11 @@ export class OrdersService implements OnModuleInit {
       if (current.status !== 'needs_confirmation') {
         throw new ConflictException(
           'Só é possível confirmar pedidos em needs_confirmation',
+        );
+      }
+      if (current.userAsk) {
+        throw new ConflictException(
+          'Este pedido pede respostas estruturadas — use o formulário da etapa (answer-ask).',
         );
       }
 
@@ -1054,19 +1227,61 @@ export class OrdersService implements OnModuleInit {
 
     const workSession = await this.workSessionsService.getById(workSessionId);
     const deskProvider = await this.sessionService.getAgentProvider();
+    const sessionProvider = deskProvider ?? workSession.agentProvider ?? null;
+    const routing = await this.resolveRouting(normalized, {
+      projectProvider: project.agentProvider ?? null,
+      sessionProvider,
+    });
+
+    if (routing.reason === 'none_ready') {
+      const classified = classifyOrderFailure({ kind: 'cli_unready' });
+      return this.patchOrder(orderId, {
+        status: 'failed',
+        executionState: 'finished',
+        routing,
+        agentProvider: null,
+        message:
+          routing.notice ??
+          'Nenhum agente pronto para este pedido. Configure um executor na mesa.',
+        errorClass: classified.errorClass,
+        errorNextStep: classified.errorNextStep,
+      });
+    }
+
+    // git direto: o prepareAndExecute troca para `local`; qualquer id serve de placeholder.
     const backend = getAgentBackend(
-      project.agentProvider ?? deskProvider ?? workSession.agentProvider,
+      routing.provider ??
+        sessionProvider ??
+        project.agentProvider ??
+        'cursor',
     );
 
-    const executionCwd = project.localPath.trim();
+    let executionCwd: string;
+    try {
+      executionCwd = await this.projectsService.resolveExecutionPath(project);
+    } catch (error) {
+      const detail =
+        error instanceof Error ? error.message : 'Pasta local inválida';
+      const classified = classifyOrderFailure({ kind: 'cli_unready' });
+      return this.patchOrder(orderId, {
+        status: 'failed',
+        executionState: 'finished',
+        message: detail,
+        errorClass: classified.errorClass,
+        errorNextStep: classified.errorNextStep,
+      });
+    }
 
     // Marca running imediatamente para a UI não esperar git/probe de CLIs.
     const startedAt = new Date().toISOString();
     const preparing = await this.patchOrder(orderId, {
       status: 'running',
       executionState: 'running',
-      message: 'Preparando execução…',
+      message: routing.notice
+        ? `Preparando execução… (${routing.notice})`
+        : 'Preparando execução…',
       agentProvider: backend.id,
+      routing,
       workSessionId,
       gitBranch: normalized.gitBranch ?? null,
       changesResultTree: null,
@@ -1460,6 +1675,7 @@ export class OrdersService implements OnModuleInit {
         input.localPath,
       );
       const hasAttachments = (input.attachments?.length ?? 0) > 0;
+      let limitViolation = false;
       let result;
       let resultProvider: AgentBackendId | 'local' | null = effectiveProvider;
       if (loginRequest) {
@@ -1490,7 +1706,17 @@ export class OrdersService implements OnModuleInit {
           onProgress: runInput.onProgress,
         });
       } else {
+        const headBefore = await readHeadSha(input.localPath);
         result = await backend.run(orderId, runInput);
+        if (
+          detectGitLimitViolation({
+            intent: input.intent,
+            headBefore,
+            headAfter: await readHeadSha(input.localPath),
+          })
+        ) {
+          limitViolation = true;
+        }
       }
       if (result.cancelled || result.stalled || !result.ok) {
         if (resultProvider && resultProvider !== 'local') {
@@ -1515,6 +1741,7 @@ export class OrdersService implements OnModuleInit {
         ...result,
         agentProvider: resultProvider,
         changesResultTree: await this.captureResultTree(input.localPath),
+        limitViolation,
       });
     } catch (error) {
       this.logger.error(`Falha no runner do pedido ${orderId}`, error as Error);
@@ -1543,6 +1770,7 @@ export class OrdersService implements OnModuleInit {
       agentProvider?: AgentBackendId | 'local' | null;
       runUsage?: Order['agentUsage'];
       changesResultTree?: string | null;
+      limitViolation?: boolean;
     },
   ): Promise<void> {
     const changesResultTree = result.changesResultTree ?? null;
@@ -1607,16 +1835,38 @@ export class OrdersService implements OnModuleInit {
             message: failedMessage,
             summary: result.summary,
           });
+      const userAsk =
+        result.ok && !result.limitViolation
+          ? parseMesaAsk(result.summary)
+          : null;
+      const needsUserInput = Boolean(userAsk);
+      const cleanSummary =
+        needsUserInput && result.summary
+          ? stripMesaAskBlock(result.summary) || result.summary
+          : result.summary;
       orders[index] = {
         ...current,
         changesResultTree: changesResultTree ?? current.changesResultTree,
-        status: result.ok ? 'done' : 'failed',
-        executionState: 'finished',
-        message: result.ok
-          ? `Pedido executado no ${providerLabel}.`
-          : failedMessage,
-        agentSummary: result.summary,
-        followUps: result.ok ? followUps : [],
+        status: result.ok
+          ? needsUserInput
+            ? 'needs_confirmation'
+            : 'done'
+          : 'failed',
+        executionState: needsUserInput ? 'waiting_confirmation' : 'finished',
+        message: result.limitViolation
+          ? LIMIT_VIOLATION_MESSAGE
+          : needsUserInput
+            ? userAsk!.title
+            : result.ok
+              ? `Pedido executado no ${providerLabel}.`
+              : failedMessage,
+        confirmationPrompt: needsUserInput
+          ? userAsk!.summary || userAsk!.title
+          : current.confirmationPrompt,
+        userAsk: needsUserInput ? userAsk : null,
+        limitViolation: Boolean(result.limitViolation),
+        agentSummary: cleanSummary,
+        followUps: result.ok && !needsUserInput ? followUps : [],
         agentProgress: null,
         agentUsage,
         agentProvider: result.agentProvider ?? current.agentProvider,
@@ -1628,6 +1878,97 @@ export class OrdersService implements OnModuleInit {
       };
       return orders;
     });
+  }
+
+  /**
+   * Responde perguntas/definições/portão do agente e continua o mesmo passo
+   * do plano (novo pedido ligado ao buildStepRef).
+   */
+  async answerAsk(id: string, body: AnswerAskDto): Promise<Order> {
+    const current = this.normalize(await this.getById(id));
+    if (current.status !== 'needs_confirmation' || !current.userAsk) {
+      throw new ConflictException(
+        'Este pedido não está aguardando respostas estruturadas.',
+      );
+    }
+    const answers = Array.isArray(body.answers) ? body.answers : [];
+    const cleaned = answers
+      .map((row) => ({
+        itemId: String(row?.itemId ?? '').trim(),
+        value: String(row?.value ?? '').trim(),
+      }))
+      .filter((row) => row.itemId && row.value);
+    if (cleaned.length === 0) {
+      throw new BadRequestException('Informe ao menos uma resposta.');
+    }
+    const missing = current.userAsk.items.filter(
+      (item) => !cleaned.some((a) => a.itemId === item.id),
+    );
+    if (missing.length > 0) {
+      throw new BadRequestException(
+        `Faltam respostas: ${missing.map((m) => m.prompt).join('; ')}`,
+      );
+    }
+
+    const utterance = formatAskAnswers({
+      ask: current.userAsk,
+      answers: cleaned,
+    });
+    const buildStepRef = current.buildStepRef ?? null;
+
+    // Continuidade primeiro: último pedido do passo passa a ser o novo run.
+    const continuation = await this.create(
+      {
+        utterance,
+        source: current.source,
+        projectSlug: current.projectSlug,
+        workSessionId: current.workSessionId,
+      },
+      {
+        interpretation: {
+          projectSlug: current.projectSlug,
+          intent: current.intent ?? 'implement',
+          interpretedAction:
+            current.interpretedAction ?? current.intent ?? 'implement',
+          confidence: 1,
+          risk: 'low',
+          reason: 'Respostas do usuário à etapa (mesa-ask)',
+          alternatives: [],
+          highImpact: false,
+          status: 'accepted_stub',
+          confirmationPrompt: null,
+          message: null,
+          source: current.source,
+          interpretationErrorCode: null,
+        },
+        buildStepRef,
+        capability: current.routeCapability ?? undefined,
+        providerPin: current.providerPin ?? null,
+      },
+    );
+
+    if (buildStepRef) {
+      await this.linkOrderToBuildStep(buildStepRef, continuation.id);
+    }
+
+    await this.store.update((orders) => {
+      const index = orders.findIndex((item) => item.id === id);
+      if (index < 0) return orders;
+      const row = this.normalize(orders[index]);
+      if (row.status !== 'needs_confirmation' || !row.userAsk) return orders;
+      orders[index] = {
+        ...row,
+        status: 'done',
+        executionState: 'finished',
+        message: 'Respostas enviadas — etapa continua.',
+        confirmationPrompt: null,
+        userAsk: row.userAsk,
+        updatedAt: new Date().toISOString(),
+      };
+      return orders;
+    });
+
+    return continuation;
   }
 
   private async resolveWorkSessionForProject(
@@ -1668,6 +2009,15 @@ export class OrdersService implements OnModuleInit {
   private normalize(order: Order): Order {
     return {
       ...order,
+      ...describeOrderEffect({
+        status: order.status,
+        utterance: order.utterance ?? '',
+        projectSlug: order.projectSlug ?? null,
+        intent: order.intent ?? null,
+        interpretedAction: order.interpretedAction ?? null,
+        gitBranch: order.gitBranch ?? null,
+        commitMessage: order.commitMessage ?? null,
+      }),
       interpretedAction: order.interpretedAction ?? order.intent ?? null,
       risk: order.risk ?? (order.highImpact ? 'high' : 'low'),
       reason: order.reason ?? null,
@@ -1681,12 +2031,16 @@ export class OrdersService implements OnModuleInit {
       gitBranch: order.gitBranch ?? null,
       deferredUntil: order.deferredUntil ?? null,
       deferReason: order.deferReason ?? null,
+      userAsk: order.userAsk ?? null,
       agentSummary: order.agentSummary ?? null,
       followUps: Array.isArray(order.followUps) ? order.followUps : [],
       agentProgress: order.agentProgress ?? null,
       agentUsage: this.normalizeAgentUsage(order.agentUsage),
       executionStartedAt: order.executionStartedAt ?? null,
       agentProvider: order.agentProvider ?? null,
+      routing: order.routing ?? null,
+      routeCapability: order.routeCapability ?? null,
+      providerPin: order.providerPin ?? null,
       agentRunId: order.agentRunId ?? null,
       agentId: order.agentId ?? null,
       workSessionId: order.workSessionId ?? null,
@@ -1696,7 +2050,35 @@ export class OrdersService implements OnModuleInit {
       attachments: Array.isArray(order.attachments) ? order.attachments : [],
       commitMessage: order.commitMessage ?? null,
       decisionAudit: order.decisionAudit ?? null,
+      buildStepRef: order.buildStepRef ?? null,
     };
+  }
+
+  /**
+   * Precedência Ask: pin do pedido > sessão > projeto > tabela.
+   * Passo de Construir: só pin do pedido vence a tabela — o plano já escolheu
+   * a capability; a sessão/projeto não engessam o passo.
+   */
+  private async resolveRouting(
+    order: Order,
+    pins: {
+      projectProvider: AgentBackendId | null;
+      sessionProvider: AgentBackendId | null;
+    },
+  ): Promise<RoutingDecision> {
+    const capability =
+      order.routeCapability ?? capabilityFromIntent(order.intent);
+    const ready = await listReadyBackendIds();
+    const fromBuild = Boolean(order.buildStepRef);
+    return routeCapability({
+      capability,
+      ready,
+      pins: {
+        order: order.providerPin ?? parseOrderProviderPin(order.utterance),
+        session: fromBuild ? null : pins.sessionProvider,
+        project: fromBuild ? null : pins.projectProvider,
+      },
+    });
   }
 
   private buildDecisionAudit(input: {

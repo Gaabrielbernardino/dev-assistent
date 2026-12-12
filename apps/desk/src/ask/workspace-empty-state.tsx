@@ -3,6 +3,7 @@ import {
   cloneProject,
   createBlankProject,
   createProject,
+  deleteProject,
   type Project,
 } from "@/lib/api";
 import { canPickDirectory, pickDirectory } from "@/lib/pick-directory";
@@ -19,6 +20,7 @@ export function WorkspaceEmptyState({
   disabled,
   onReady,
   onSelectExisting,
+  onDeleted,
 }: {
   hasActiveProject: boolean;
   /** Força a tela de abrir/clonar/criar (ex.: botão +), mesmo com projeto ativo. */
@@ -28,10 +30,13 @@ export function WorkspaceEmptyState({
   disabled?: boolean;
   onReady: (project: Project) => void | Promise<void>;
   onSelectExisting?: (slug: string) => void | Promise<void>;
+  /** Após remover do cadastro (não apaga arquivos no disco). */
+  onDeleted?: (project: Project) => void | Promise<void>;
 }) {
   const showOpenProjects = forceOpenProjects || !hasActiveProject;
   const [mode, setMode] = useState<BootstrapMode>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [folderPickerAvailable, setFolderPickerAvailable] = useState(false);
 
@@ -238,28 +243,70 @@ export function WorkspaceEmptyState({
             Já cadastrados
           </p>
           <ul className="max-h-36 space-y-1 overflow-y-auto">
-            {projects.map((project) => (
-              <li key={project.id}>
-                <button
-                  type="button"
-                  disabled={disabled || Boolean(busyAction)}
-                  onClick={() => void onSelectExisting(project.slug)}
-                  className="ui-card flex w-full items-center gap-3 px-3 py-2.5 text-left transition hover:border-fg/30 hover:bg-[var(--glass-hover)] disabled:opacity-45"
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">
-                      {project.name}
-                    </span>
-                    <span className="mt-0.5 block truncate text-[11px] text-fg-muted">
-                      {project.localPath || project.speakableAlias}
-                    </span>
-                  </span>
-                  <span className="shrink-0 text-[11px] font-medium text-fg-muted">
-                    Abrir
-                  </span>
-                </button>
-              </li>
-            ))}
+            {projects.map((project) => {
+              const removing = deletingId === project.id;
+              const rowBusy =
+                disabled || Boolean(busyAction) || Boolean(deletingId);
+              return (
+                <li key={project.id}>
+                  <div className="ui-card group flex w-full items-center gap-1 px-1 py-1 transition hover:border-fg/30 hover:bg-[var(--glass-hover)]">
+                    <button
+                      type="button"
+                      disabled={rowBusy}
+                      onClick={() => void onSelectExisting(project.slug)}
+                      className="flex min-w-0 flex-1 items-center gap-3 px-2 py-1.5 text-left disabled:opacity-45"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">
+                          {project.name}
+                        </span>
+                        <span className="mt-0.5 block truncate text-[11px] text-fg-muted">
+                          {project.localPath || project.speakableAlias}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[11px] font-medium text-fg-muted">
+                        {removing ? "…" : "Abrir"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={rowBusy}
+                      title={`Remover “${project.name}” do cadastro`}
+                      aria-label={`Remover ${project.name} do cadastro`}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        void (async () => {
+                          const ok = window.confirm(
+                            `Remover o projeto “${project.name}” do cadastro? Isso não apaga arquivos no disco.`,
+                          );
+                          if (!ok) return;
+                          setDeletingId(project.id);
+                          setError(null);
+                          try {
+                            await deleteProject(project.id);
+                            await onDeleted?.(project);
+                          } catch (err) {
+                            setError(
+                              err instanceof Error
+                                ? err.message
+                                : "Falha ao remover projeto",
+                            );
+                          } finally {
+                            setDeletingId(null);
+                          }
+                        })();
+                      }}
+                      className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fg-muted opacity-70 transition hover:bg-danger/10 hover:text-danger group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-45"
+                    >
+                      <span aria-hidden className="text-base leading-none">
+                        ×
+                      </span>
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </div>
       ) : null}

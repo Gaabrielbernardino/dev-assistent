@@ -31,6 +31,21 @@ describe('resolveDirectGitPlan', () => {
     ).toBeNull();
   });
 
+  it('ignora limites “não faça commit/push” de passos de plano', () => {
+    expect(
+      resolveDirectGitPlan(
+        'implement',
+        'Passo 1/12 — Builder Brief. Etapa da metodologia. Não faça commit, push, merge nem deploy. Faça só este passo.',
+      ),
+    ).toBeNull();
+    expect(
+      resolveDirectGitPlan(
+        'implement',
+        'Implemente a landing. Não vou fazer commit, push nem merge.',
+      ),
+    ).toBeNull();
+  });
+
   it('roda git add localmente', () => {
     expect(resolveDirectGitPlan(null, 'git add')).toEqual({
       kind: 'command',

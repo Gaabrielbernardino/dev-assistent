@@ -132,6 +132,34 @@ export class WorkSessionsService {
     return session;
   }
 
+  /**
+   * Mantém o projeto ativo e descarta o contexto do LLM:
+   * zera providerSession no projeto/sessão atual e cria uma work session limpa.
+   */
+  async resetContext(): Promise<WorkSession> {
+    const desk = await this.sessionService.getView();
+    const slug = desk.activeProjectSlug?.trim();
+    if (!slug || !desk.active) {
+      throw new BadRequestException('Nenhum projeto ativo na mesa.');
+    }
+
+    if (desk.activeWorkSessionId) {
+      try {
+        await this.setProviderSession(desk.activeWorkSessionId, null);
+      } catch {
+        // id órfão — segue com sessão nova
+      }
+    }
+
+    try {
+      await this.projectsService.setProviderSessionId(slug, null);
+    } catch {
+      // projeto sem campo legado — ok
+    }
+
+    return this.create({ projectSlug: slug });
+  }
+
   async remove(id: string): Promise<{ ok: true; activatedId: string | null }> {
     const target = await this.getById(id);
     const siblings = await this.list(target.projectSlug);

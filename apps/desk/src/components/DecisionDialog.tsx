@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { EffectLine } from "./EffectLine";
 
 export interface DecisionDialogProps {
   open: boolean;
@@ -7,6 +8,9 @@ export interface DecisionDialogProps {
   risk?: "low" | "medium" | "high" | null;
   reason?: string | null;
   interpretedAction?: string | null;
+  /** Tradutor de efeito; escondido quando o usuário escolhe outra alternativa. */
+  effectSummary?: string | null;
+  limitsSummary?: string | null;
   alternatives?: string[];
   gitBranch?: string | null;
   projectLabel: string | null;
@@ -34,6 +38,8 @@ export function DecisionDialog({
   risk = null,
   reason = null,
   interpretedAction = null,
+  effectSummary = null,
+  limitsSummary = null,
   alternatives = [],
   gitBranch = null,
   projectLabel,
@@ -137,6 +143,10 @@ export function DecisionDialog({
         </div>
 
         <div className="space-y-3 p-4">
+          {!selectedAlternative ? (
+            <EffectLine effect={effectSummary} limits={limitsSummary} />
+          ) : null}
+
           <div className="flex flex-wrap gap-1.5">
             <span
               className={

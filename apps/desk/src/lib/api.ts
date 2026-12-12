@@ -13,6 +13,8 @@ export type Project = {
   name: string;
   slug: string;
   speakableAlias: string;
+  methodologyId?: string;
+  currentStageId?: string;
   localPath: string | null;
   agentProvider?: AgentBackendId | null;
   providerSessionId?: string | null;
@@ -54,6 +56,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function listProjects() {
   return request<Project[]>("/projects");
+}
+
+export type ProjectFileContent = {
+  path: string;
+  content: string;
+  truncated: boolean;
+  size: number;
+};
+
+export function getProjectFile(projectIdOrSlug: string, filePath: string) {
+  const q = new URLSearchParams({ path: filePath });
+  return request<ProjectFileContent>(
+    `/projects/${encodeURIComponent(projectIdOrSlug)}/files?${q}`,
+  );
 }
 
 export function createProject(input: {
@@ -200,6 +216,27 @@ export type OrderErrorClass =
   | "ambiguity"
   | "fatal";
 
+export type MesaAskOption = {
+  id: string;
+  label: string;
+  recommended?: boolean;
+};
+
+export type MesaAskItem = {
+  id: string;
+  prompt: string;
+  options?: MesaAskOption[];
+  allowCustom?: boolean;
+};
+
+export type MesaAsk = {
+  kind: "questions" | "definitions" | "gate";
+  title: string;
+  summary?: string;
+  checklist?: string[];
+  items: MesaAskItem[];
+};
+
 export type Order = {
   id: string;
   utterance: string;
@@ -222,6 +259,16 @@ export type Order = {
   deferredUntil?: string | null;
   deferReason?: string | null;
   confirmationPrompt: string | null;
+  /** Perguntas/definições/portão do agente — responder via answerOrderAsk. */
+  userAsk?: MesaAsk | null;
+  /** Passo do Modo Construir que gerou este pedido. */
+  buildStepRef?: { goalId: string; stepId: string } | null;
+  /** Tradutor de efeito: “Vou …”. */
+  effectSummary?: string | null;
+  /** Tradutor de efeito: “Não vou …”. */
+  limitsSummary?: string | null;
+  /** O agente mudou o histórico git num pedido que não autorizava. */
+  limitViolation?: boolean;
   commitMessage?: string | null;
   message: string | null;
   agentSummary: string | null;
@@ -230,6 +277,7 @@ export type Order = {
   agentUsage?: OrderAgentUsage | null;
   executionStartedAt?: string | null;
   agentProvider?: AgentBackendId | "local" | null;
+  routing?: RoutingDecision | null;
   agentRunId: string | null;
   agentId: string | null;
   workSessionId: string | null;
@@ -264,6 +312,321 @@ export function createOrder(input: {
   });
 }
 
+export type BuildCapability =
+  | "code"
+  | "review"
+  | "tests"
+  | "ui"
+  | "docs"
+  | "research"
+  | "git";
+
+export type BuildGoalStatus =
+  | "awaiting_plan_confirmation"
+  | "active"
+  | "completed"
+  | "cancelled";
+
+export type BuildStepStatus =
+  | "pending"
+  | "running"
+  | "needs_confirmation"
+  | "done"
+  | "failed"
+  | "skipped";
+
+export type RoutingReason =
+  | "preferred"
+  | "pinned_order"
+  | "pinned_session"
+  | "pinned_project"
+  | "fallback_not_ready"
+  | "fallback_quota"
+  | "none_ready"
+  | "direct_git";
+
+export type RoutingDecision = {
+  capability: BuildCapability;
+  provider: AgentBackendId | null;
+  reason: RoutingReason;
+  fallbackFrom: AgentBackendId | null;
+  policyVersion: number;
+  notice: string | null;
+};
+
+export type BuildStep = {
+  id: string;
+  index: number;
+  title: string;
+  instruction: string;
+  effectSummary: string;
+  limitsSummary: string | null;
+  capability: BuildCapability;
+  highImpact: boolean;
+  recipeId?: string | null;
+  routing?: RoutingDecision | null;
+  status: BuildStepStatus;
+  orderIds: string[];
+  milestoneIds: string[];
+};
+
+export type BuildMilestone = {
+  id: string;
+  label: string;
+  status: "pending" | "done" | "failed";
+  evidence: string | null;
+};
+
+export type BuildGoal = {
+  id: string;
+  projectSlug: string;
+  workSessionId: string | null;
+  utterance: string;
+  source: "voice" | "text" | "device";
+  title: string;
+  status: BuildGoalStatus;
+  planSummary: string;
+  plannerId: string;
+  recipeId?: string | null;
+  steps: BuildStep[];
+  milestones: BuildMilestone[];
+  planConfirmedAt: string | null;
+  cancelledAt: string | null;
+  stageSuggestion?: {
+    stageId: string;
+    label: string;
+    reason: string;
+  } | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type CopyPatternAsk = {
+  sourceProjectSlug: string;
+  targetProjectSlug: string;
+  patternHint: string;
+};
+
+export type MethodologyAsk =
+  | { kind: "import_skill"; source: "local" | "github"; ref: string }
+  | { kind: "create_custom"; label: string }
+  | { kind: "use_auto" }
+  | { kind: "prompt_choice" };
+
+export type BuildDetection = {
+  isBuildGoal: boolean;
+  recipe: {
+    query: string;
+    recipeId: string | null;
+    projectSlug: string | null;
+    suggestions: string[];
+  } | null;
+  copyPattern?: CopyPatternAsk | null;
+  methodology?: MethodologyAsk | null;
+};
+
+export type MethodologyStage = {
+  id: string;
+  label: string;
+  description: string;
+  allows: string[];
+  exit: string;
+  requiresApprovalToLeave: boolean;
+  extraGates: string[];
+  defaultCapability: BuildCapability | null;
+};
+
+export type Methodology = {
+  id: string;
+  kind: "auto" | "skill" | "custom";
+  label: string;
+  source: { type: string; ref?: string };
+  stages: MethodologyStage[];
+  snapshotVersion: number;
+};
+
+export type MethodologyProposal = Methodology & {
+  status: "proposed" | "active";
+  warnings: string[];
+  importedAt: string;
+  updatedAt: string;
+};
+
+export function detectBuildGoal(utterance: string) {
+  return request<BuildDetection>("/build/detect", {
+    method: "POST",
+    body: JSON.stringify({ utterance }),
+  });
+}
+
+export type BuildRecipe = {
+  id: string;
+  title: string;
+  description: string;
+  speakableAliases: string[];
+  allowedStages: string[];
+  requiresConfirmation: boolean;
+  origin: "builtin" | "methodology";
+  methodologyId: string | null;
+  steps: {
+    title: string;
+    effectSummary: string;
+    capability: BuildCapability;
+    highImpact: boolean;
+  }[];
+};
+
+export function listBuildRecipes() {
+  return request<BuildRecipe[]>("/build/recipes");
+}
+
+export function applyBuildRecipe(
+  recipeId: string,
+  input: {
+    source?: "voice" | "text" | "device";
+    projectSlug?: string | null;
+    workSessionId?: string | null;
+    utterance?: string | null;
+  },
+) {
+  return request<BuildGoal>(
+    `/build/recipes/${encodeURIComponent(recipeId)}/apply`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export function copyPattern(input: CopyPatternAsk & {
+  source?: "voice" | "text" | "device";
+  workSessionId?: string | null;
+}) {
+  return request<Order>("/build/copy-pattern", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function listMethodologies() {
+  return request<Methodology[]>("/methodologies");
+}
+
+export function listMethodologyProposals() {
+  return request<MethodologyProposal[]>("/methodologies/proposals");
+}
+
+export function importMethodology(input: {
+  source: "local" | "github" | "file";
+  ref: string;
+  projectSlug?: string | null;
+}) {
+  return request<MethodologyProposal>("/methodologies/import", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function confirmMethodologyImport(
+  id: string,
+  input: {
+    stages?: MethodologyStage[];
+    label?: string;
+    applyToProjectSlug?: string | null;
+  } = {},
+) {
+  return request<MethodologyProposal>(
+    `/methodologies/${encodeURIComponent(id)}/confirm-import`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export function createCustomMethodology(input: {
+  label: string;
+  fromId?: string;
+  stages?: MethodologyStage[];
+}) {
+  return request<MethodologyProposal>("/methodologies", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function patchMethodology(
+  id: string,
+  input: { label?: string; stages?: MethodologyStage[] },
+) {
+  return request<MethodologyProposal>(
+    `/methodologies/${encodeURIComponent(id)}`,
+    { method: "PATCH", body: JSON.stringify(input) },
+  );
+}
+
+export function exportMethodology(id: string) {
+  return request<{ methodologyJson: string; skillMd: string }>(
+    `/methodologies/${encodeURIComponent(id)}/export`,
+  );
+}
+
+export function applyMethodologyToProject(
+  methodologyId: string,
+  input: { projectSlug: string; confirm?: boolean; stageId?: string },
+) {
+  return request<{
+    projectSlug: string;
+    methodologyId: string;
+    currentStageId: string;
+    mapping: Array<{ from: string | null; to: string }>;
+    needsConfirmation?: boolean;
+    message?: string;
+  }>(`/methodologies/${encodeURIComponent(methodologyId)}/apply`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function listBuildGoals(projectSlug?: string) {
+  const q = projectSlug
+    ? `?projectSlug=${encodeURIComponent(projectSlug)}`
+    : "";
+  return request<BuildGoal[]>(`/build/goals${q}`);
+}
+
+export function createBuildGoal(input: {
+  utterance: string;
+  source?: "voice" | "text" | "device";
+  projectSlug?: string | null;
+  workSessionId?: string | null;
+}) {
+  return request<BuildGoal>("/build/goals", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function confirmBuildPlan(id: string) {
+  return request<BuildGoal>(`/build/goals/${id}/confirm-plan`, {
+    method: "POST",
+  });
+}
+
+export function advanceBuildGoal(id: string) {
+  return request<BuildGoal>(`/build/goals/${id}/advance`, {
+    method: "POST",
+  });
+}
+
+export function setProjectStage(
+  idOrSlug: string,
+  input: { stageId: string; fromSuggestion?: boolean },
+) {
+  return request<Project>(`/projects/${encodeURIComponent(idOrSlug)}/stage`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function cancelBuildGoal(id: string) {
+  return request<BuildGoal>(`/build/goals/${id}/cancel`, { method: "POST" });
+}
+
 export function listWorkSessions(projectSlug?: string) {
   const q = projectSlug
     ? `?projectSlug=${encodeURIComponent(projectSlug)}`
@@ -278,6 +641,13 @@ export function createWorkSession(input: {
   return request<WorkSession>("/work-sessions", {
     method: "POST",
     body: JSON.stringify(input),
+  });
+}
+
+/** Mantém o projeto ativo; zera contexto LLM e cria work session limpa. */
+export function resetWorkSessionContext() {
+  return request<WorkSession>("/work-sessions/reset-context", {
+    method: "POST",
   });
 }
 
@@ -352,6 +722,16 @@ export function confirmOrder(
   } = {},
 ) {
   return request<Order>(`/orders/${id}/confirm`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function answerOrderAsk(
+  id: string,
+  body: { answers: Array<{ itemId: string; value: string }> },
+) {
+  return request<Order>(`/orders/${encodeURIComponent(id)}/answer-ask`, {
     method: "POST",
     body: JSON.stringify(body),
   });

@@ -34,6 +34,12 @@ export class WorkSessionsController {
     return this.workSessionsService.create(body);
   }
 
+  /** Mantém o projeto; limpa contexto LLM e abre sessão de trabalho nova. */
+  @Post('reset-context')
+  resetContext(): Promise<WorkSession> {
+    return this.workSessionsService.resetContext();
+  }
+
   @Post(':id/activate')
   activate(@Param('id') id: string): Promise<WorkSession> {
     return this.workSessionsService.activate(id);

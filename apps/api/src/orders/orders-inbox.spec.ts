@@ -15,6 +15,7 @@ vi.mock('../agent/cursor-agent.runner.js', () => ({
 
 vi.mock('../agent/git-undo.js', () => ({
   captureUndoBaseline: vi.fn(async () => 'deadbeef'),
+  readHeadSha: vi.fn(async () => 'head-sha'),
   restoreUndoBaseline: vi.fn(async () => ({
     ok: true,
     summary: 'undo',
@@ -26,6 +27,9 @@ vi.mock('../agent/git-undo.js', () => ({
 
 vi.mock('../agent/direct-git.js', () => ({
   resolveDirectGitPlan: vi.fn(() => null),
+  isDirectGitWorkflow: vi.fn(
+    (plan: { kind?: string } | null) => plan?.kind === 'workflow',
+  ),
   proposeCommitMessage: vi.fn(async () => null),
   runDirectGit: vi.fn(async () => ({ ok: true, summary: 'ok' })),
 }));

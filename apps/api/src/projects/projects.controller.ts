@@ -7,12 +7,14 @@ import {
   Param,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
 import type {
   CloneProjectDto,
   CreateBlankProjectDto,
   CreateProjectDto,
   Project,
+  SetProjectStageDto,
   UpdateProjectDto,
 } from './project.types.js';
 import { ProjectsService } from './projects.service.js';
@@ -24,6 +26,20 @@ export class ProjectsController {
   @Get()
   list(): Promise<Project[]> {
     return this.projectsService.list();
+  }
+
+  /** Conteúdo de arquivo do projeto (caminho relativo). */
+  @Get(':id/files')
+  readFile(
+    @Param('id') id: string,
+    @Query('path') filePath?: string,
+  ): Promise<{
+    path: string;
+    content: string;
+    truncated: boolean;
+    size: number;
+  }> {
+    return this.projectsService.readProjectFile(id, filePath ?? '');
   }
 
   @Post()
@@ -52,6 +68,14 @@ export class ProjectsController {
     @Body() body: UpdateProjectDto,
   ): Promise<Project> {
     return this.projectsService.update(id, body);
+  }
+
+  @Post(':id/stage')
+  setStage(
+    @Param('id') id: string,
+    @Body() body: SetProjectStageDto,
+  ): Promise<Project> {
+    return this.projectsService.setStageByIdOrSlug(id, body ?? { stageId: '' });
   }
 
   @Delete(':id')

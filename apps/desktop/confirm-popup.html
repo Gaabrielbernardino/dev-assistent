@@ -115,6 +115,23 @@
         -webkit-box-orient: vertical;
         overflow: hidden;
       }
+      .effect {
+        border: 1px solid var(--line);
+        background: var(--subtle);
+        border-radius: 8px;
+        padding: 7px 10px;
+      }
+      .effect p {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.4;
+        color: var(--fg);
+      }
+      .effect .limits {
+        margin-top: 2px;
+        font-size: 11px;
+        color: var(--muted);
+      }
       .meta {
         display: flex;
         flex-wrap: wrap;
@@ -265,6 +282,10 @@
             <p class="body" id="body">Aguardando detalhes…</p>
           </div>
         </div>
+        <div class="effect" id="effect" hidden>
+          <p id="effectText"></p>
+          <p class="limits" id="limitsText" hidden></p>
+        </div>
         <div class="meta" id="meta"></div>
         <div class="alts" id="alts" hidden>
           <div class="alts-label">Quis outra coisa?</div>
@@ -295,6 +316,11 @@
       const titleEl = document.getElementById("title");
       const bodyEl = document.getElementById("body");
       const metaEl = document.getElementById("meta");
+      const effectEl = document.getElementById("effect");
+      const effectTextEl = document.getElementById("effectText");
+      const limitsTextEl = document.getElementById("limitsText");
+      let effectSummary = null;
+      let originalCommitMessage = null;
       const altsEl = document.getElementById("alts");
       const altsRowEl = document.getElementById("altsRow");
       const emptyEl = document.getElementById("empty");
@@ -353,6 +379,23 @@
         if (actionChip) {
           actionChip.textContent = selectedAlternative || interpretedAction || "";
         }
+        syncEffect();
+      }
+
+      // O tradutor descreve a interpretação original: some se o usuário escolhe outra.
+      function syncEffect() {
+        if (!effectSummary || selectedAlternative) {
+          effectEl.hidden = true;
+          return;
+        }
+        let text = effectSummary;
+        const original = (originalCommitMessage || "").trim();
+        const current = commitMessageEl.value.trim();
+        if (original && current && original !== current) {
+          text = text.replace(`“${original}”`, `“${current}”`);
+        }
+        effectTextEl.textContent = text;
+        effectEl.hidden = false;
       }
 
       function renderAlternatives(list) {
@@ -402,6 +445,10 @@
 
         interpretedAction = payload?.interpretedAction || null;
         selectedAlternative = null;
+        effectSummary = payload?.effectSummary || null;
+        originalCommitMessage = payload?.originalCommitMessage || null;
+        limitsTextEl.textContent = payload?.limitsSummary || "";
+        limitsTextEl.hidden = !payload?.limitsSummary;
 
         requireCommitMessage = Boolean(payload?.requireCommitMessage);
         if (requireCommitMessage) {
@@ -436,6 +483,7 @@
         metaEl.innerHTML = chips.join("");
 
         renderAlternatives(payload?.alternatives);
+        syncEffect();
 
         emptyEl.hidden = Boolean(projectSlug);
 
@@ -446,7 +494,10 @@
         }
       });
 
-      commitMessageEl.addEventListener("input", syncConfirmEnabled);
+      commitMessageEl.addEventListener("input", () => {
+        syncConfirmEnabled();
+        syncEffect();
+      });
       confirmBtn.addEventListener("click", () => resolve("confirm"));
       rejectBtn.addEventListener("click", () => resolve("reject"));
       closeBtn.addEventListener("click", () => bridge.resolve(null));

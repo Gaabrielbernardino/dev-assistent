@@ -1,6 +1,12 @@
+import type { AgentBackendId } from '../agent/backend.js';
+import type { RoutingDecision } from '../agent/capability-routing.js';
+import type { Capability } from '../build/build.types.js';
 import type { ChangedFile, FileDiff } from '../agent/git-changes.js';
+import type { MesaAsk } from './mesa-ask.js';
 
 export type { ChangedFile, FileDiff };
+export type { RoutingDecision };
+export type { MesaAsk };
 
 export type OrderStatus =
   | 'accepted_stub'
@@ -145,6 +151,17 @@ export type Order = {
   deferredUntil: string | null;
   deferReason: string | null;
   confirmationPrompt: string | null;
+  /**
+   * Pedido de input estruturado do agente (perguntas/definições/portão).
+   * Quando presente com status=needs_confirmation, a mesa mostra o card de respostas.
+   */
+  userAsk?: MesaAsk | null;
+  /** Tradutor de efeito: “Vou …” (derivado; ver effect-summary.ts). */
+  effectSummary?: string | null;
+  /** Tradutor de efeito: “Não vou …” — só limites garantidos ou instruídos ao agente. */
+  limitsSummary?: string | null;
+  /** O agente mudou o HEAD num pedido cujo limite proibia escrita em git. */
+  limitViolation?: boolean;
   /** Mensagem de commit proposta/confirmada (git local). */
   commitMessage: string | null;
   message: string | null;
@@ -159,6 +176,12 @@ export type Order = {
   executionStartedAt: string | null;
   /** Provider que executou (ou está executando) este pedido. */
   agentProvider: OrderAgentProvider | null;
+  /** Decisão do roteador de capability (null = git direto / sem roteamento). */
+  routing?: RoutingDecision | null;
+  /** Capability pedida (passo de plano); Ask deriva do intent se ausente. */
+  routeCapability?: Capability | null;
+  /** Pin de agente neste pedido (“usa o Codex”); vence sessão/projeto. */
+  providerPin?: AgentBackendId | null;
   agentRunId: string | null;
   /** Sessão nativa do provider usada neste pedido. */
   agentId: string | null;
@@ -174,6 +197,8 @@ export type Order = {
   attachments: OrderAttachment[];
   /** Última decisão de confirmação/rejeição (se houver). */
   decisionAudit: OrderDecisionAudit | null;
+  /** Passo do Modo Construir que gerou este pedido. */
+  buildStepRef?: { goalId: string; stepId: string } | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -206,6 +231,11 @@ export type ConfirmOrderDto = {
    * Pode ser slug de projeto ou ação (review/commit/…).
    */
   selectedAlternative?: string | null;
+};
+
+/** Resposta estruturada a um `userAsk` (perguntas/definições/portão). */
+export type AnswerAskDto = {
+  answers: Array<{ itemId: string; value: string }>;
 };
 
 export type DeferOrderDto = {

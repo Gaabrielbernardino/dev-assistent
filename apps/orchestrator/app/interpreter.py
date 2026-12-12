@@ -67,7 +67,9 @@ INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
     (
         "review",
         re.compile(
-            r"\b(revisao|revisar|revise|review|code\s*review)\b",
+            r"\b(revisao|revisar|revise|review|code\s*review|"
+            r"verifica|verifique|verificar|confira|confere|conferir|"
+            r"checa|cheque|checar)\b",
             re.I,
         ),
     ),
@@ -78,7 +80,13 @@ INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
             r"cria|crie|criar|adicione|adicionar|"
             r"exiba|exibir|mostra|mostrar|inclua|incluir|"
             r"remova|remover|remove|apaga|apagar|limpa|limpar|tire|tirar|"
-            r"altere|alterar|mude|mudar|atualize|atualizar)\b",
+            r"altere|alterar|mude|mudar|atualize|atualizar|"
+            r"corrige|corrija|corrigir|conserta|conserte|consertar|"
+            r"arruma|arrume|arrumar|ajusta|ajuste|ajustar|"
+            r"refatora|refatore|refatorar|"
+            # Rodar/iniciar o app local (dev server)
+            r"roda|rode|rodar|run|start|inicia|inicie|iniciar|"
+            r"sobe\s+o\s+server|levanta\s+o\s+server)\b",
             re.I,
         ),
     ),
@@ -87,6 +95,14 @@ INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
         re.compile(r"\b(duvida|explica|explique|o que|como|por que|porque)\b", re.I),
     ),
 ]
+
+# "verifica e corrige", "revise e conserte": o pedido altera arquivos, então é implementação.
+_FIX_VERBS = re.compile(
+    r"\b(corrige|corrija|corrigir|conserta|conserte|consertar|"
+    r"arruma|arrume|arrumar|ajusta|ajuste|ajustar|"
+    r"refatora|refatore|refatorar|implementa|implemente|implementar)\b",
+    re.I,
+)
 
 _UI_CHANGE = re.compile(
     r"\b(chat|campo|composer|textarea|input|pedido|ui|ux|tela|header|"
@@ -100,6 +116,18 @@ def _normalize(text: str) -> str:
     return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
 
 
+# "suba/sobe/roda o projeto (localmente)" = levantar o app, NÃO git push.
+_RUN_PROJECT = re.compile(
+    r"\b(roda|rode|rodar|run|start|inicia|inicie|iniciar|levanta|levante|levantar|"
+    r"sobe|suba|subir|subo)\b.{0,48}\b(projeto|app|aplicacao|servidor|server|dev\s*server)\b",
+    re.I,
+)
+_GIT_REMOTE_HINT = re.compile(
+    r"\b(github|gitlab|bitbucket|remote|origin|repositorio|\brepo\b|git\s+push)\b",
+    re.I,
+)
+
+
 def _detect_intent(utterance: str) -> tuple[Intent, float]:
     normalized = _normalize(utterance)
 
@@ -110,8 +138,14 @@ def _detect_intent(utterance: str) -> tuple[Intent, float]:
     ):
         return "implement", 0.88
 
+    # Antes do padrão de push: "suba o projeto localmente" ≠ git push.
+    if _RUN_PROJECT.search(normalized) and not _GIT_REMOTE_HINT.search(normalized):
+        return "implement", 0.9
+
     for intent, pattern in INTENT_PATTERNS:
         if pattern.search(normalized):
+            if intent == "review" and _FIX_VERBS.search(normalized):
+                return "implement", 0.85
             confidence = 0.9 if intent in HIGH_IMPACT_INTENTS else 0.85
             return intent, confidence
     # "faca uma revisao" etc. — verbo genérico só conta com objeto de ação já coberto acima
@@ -153,6 +187,26 @@ _PROJECT_NAME_STOPWORDS = {
     "atual",
     "sessao",
     "sessoes",
+    # "roda o projeto localmente" / "abre o projeto aqui"
+    "local",
+    "localmente",
+    "agora",
+    "aqui",
+    "ali",
+    "inteiro",
+    "todo",
+    "toda",
+    "completo",
+    "nova",
+    "novo",
+    "antes",
+    "depois",
+    "primeiro",
+    "somente",
+    "apenas",
+    "mesmo",
+    "outra",
+    "outro",
 }
 
 
@@ -163,6 +217,9 @@ def _explicit_project_name_token(normalized: str) -> str | None:
         return None
     token = match.group(1).strip("-_")
     if not token or token in _PROJECT_NAME_STOPWORDS:
+        return None
+    # Advérbios ("localmente", "rapidamente") não são slug de projeto.
+    if token.endswith("mente"):
         return None
     return token
 

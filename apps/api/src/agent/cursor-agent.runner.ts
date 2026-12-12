@@ -22,6 +22,7 @@ import {
   STALL_CHECK_EVERY_MS,
 } from './stall-watchdog.js';
 import { formatAttachmentsPromptBlock } from '../orders/order-attachments.js';
+import { agentLimitsInstruction } from '../orders/effect-summary.js';
 import type { AgentRunAttachment } from './backend.js';
 
 export type CursorRunInput = {
@@ -72,6 +73,8 @@ function buildPrompt(
     : 'Intenção não classificada; interprete o pedido.';
 
   const attachmentLines = formatAttachmentsPromptBlock(input.attachments);
+  const limits = agentLimitsInstruction(input.intent);
+  const limitsLines = limits ? [limits] : [];
 
   if (opts.resumed) {
     return [
@@ -79,6 +82,7 @@ function buildPrompt(
       'Mantenha o contexto das mensagens anteriores nesta sessão.',
       intentHint,
       'Execute o pedido do usuário. Não peça confirmação de novo salvo risco grave não previsto.',
+      ...limitsLines,
       'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',
       FOLLOWUPS_PROMPT_HINT,
       ...attachmentLines,
@@ -101,6 +105,7 @@ function buildPrompt(
     intentHint,
     'Execute o pedido do usuário neste repositório local.',
     'Respeite confirmações já dadas pelo usuário no controlador; não peça confirmação de novo salvo risco grave não previsto.',
+    ...limitsLines,
     'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',
     FOLLOWUPS_PROMPT_HINT,
     ...prior,

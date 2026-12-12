@@ -16,6 +16,7 @@ describe('cli-process helpers', () => {
     expect(prompt).toContain('Pedido: x');
     expect(prompt).toContain('git commit use sempre -m');
     expect(prompt).toContain('```followups');
+    expect(prompt).toContain('Não faça git commit, git push');
   });
 
   it('inclui anexos no prompt', () => {
@@ -56,6 +57,7 @@ describe('cli-process helpers', () => {
     });
     expect(prompt).toContain('Você é o agente');
     expect(prompt).toContain('últimas');
+    expect(prompt).not.toContain('Não faça git commit, git push');
     // argv inteiro: um string só — spawn(shell:false) preserva; shell:true no Win quebra
     expect(prompt.split(/\s+/).includes('é')).toBe(true);
   });

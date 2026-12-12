@@ -100,6 +100,7 @@ function openConfirmPopup(payload) {
   // Layout resumido: título + chips + ações (sem linhas repetidas).
   let height = 210;
   if (payload?.requireCommitMessage) height += 88;
+  if (payload?.effectSummary) height += payload?.limitsSummary ? 62 : 46;
   if (Array.isArray(payload?.alternatives) && payload.alternatives.length) {
     height += 52;
   }
@@ -212,6 +213,10 @@ function resolveOrchestratorLaunch() {
       '127.0.0.1',
       '--port',
       String(ORCH_PORT),
+      // Dev: recarrega interpreter.py sem reiniciar o Electron.
+      '--reload',
+      '--reload-dir',
+      path.join(ROOT, 'apps', 'orchestrator', 'app'),
     ],
     cwd: path.join(ROOT, 'apps', 'orchestrator'),
   };

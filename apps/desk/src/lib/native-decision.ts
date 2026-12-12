@@ -4,6 +4,10 @@ export type NativeDecisionPayload = {
   risk?: "low" | "medium" | "high" | null;
   reason?: string | null;
   interpretedAction?: string | null;
+  effectSummary?: string | null;
+  limitsSummary?: string | null;
+  /** Mensagem embutida em `effectSummary`, para trocá-la se o usuário editar. */
+  originalCommitMessage?: string | null;
   alternatives?: string[];
   gitBranch?: string | null;
   projectSlug: string | null;

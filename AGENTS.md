@@ -19,6 +19,8 @@ Memória do projeto: `docs/projeto/PROJETO.md`. Regras completas: `docs/projeto/
 - Dúvida / baixa confiança / ambiguidade → `needs_confirmation`; não executar.
 - Alto impacto (`commit`, `push`, `force push`, `merge`, delete, deploy, remotes, secrets, destrutivo) → **sempre** confirmar.
 - Só avança após confirmação explícita; “não”/silêncio = não executa.
+- _(Aprovado, a implementar na fatia B10 — ainda não existe no código)_ Alto impacto contíguo (mesmo projeto/branch) pode ser **um** aceite que lista cada ação; recusa cancela o grupo.
+- _(Aprovado, a implementar nas fatias B2/B5/B10)_ Plano confirmado (Modo Construir) autoriza só passos não-alto-impacto; roteamento de agente nunca pede aceite.
 
 ## DoD de fatia
 

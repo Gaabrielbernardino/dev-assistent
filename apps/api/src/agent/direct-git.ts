@@ -71,11 +71,26 @@ export function resolveDirectGitPlan(
   const fromPhrase = resolveGitCommandPhrase(text);
   if (fromPhrase) return fromPhrase;
 
+  // “Não faça commit/push” (limites de plano/metodologia) não é pedido de git.
+  if (forbidsGitWrites(text)) return null;
+
   const commit = intent === 'commit' || COMMIT_RE.test(text);
   const push = intent === 'push' || PUSH_RE.test(text);
   if (!commit && !push) return null;
 
   return { kind: 'workflow', commit, push };
+}
+
+/** Limites do tipo “não vou/faça commit, push…” — não executar git direto. */
+function forbidsGitWrites(text: string): boolean {
+  const n = text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  return (
+    /\b(nao|sem)\b[\s\S]{0,80}\b(commit|push)\b/.test(n) ||
+    /\b(commit|push)\b[\s\S]{0,40}\b(nao|proibido|vedado)\b/.test(n)
+  );
 }
 
 function tryParseGitCommandLine(text: string): DirectGitCommandPlan | null {

@@ -15,12 +15,36 @@ import {
 } from "react";
 import {
   activateWorkSession,
+  applyBuildRecipe,
+  applyMethodologyToProject,
+  confirmMethodologyImport,
+  createCustomMethodology,
+  importMethodology,
+  listBuildRecipes,
+  listMethodologies,
+  listMethodologyProposals,
+  type BuildDetection,
+  type BuildRecipe,
+  type MethodologyAsk,
+  type MethodologyProposal,
+  cancelBuildGoal,
   cancelOrder,
+  confirmBuildPlan,
+  createBuildGoal,
+  copyPattern,
+  detectBuildGoal,
+  listBuildGoals,
+  setProjectStage,
+  type BuildGoal,
+  type CopyPatternAsk,
+  type MesaAsk,
   clearOrdersInbox,
   clearSession,
+  answerOrderAsk,
   confirmOrder,
   createOrder,
   createWorkSession,
+  resetWorkSessionContext,
   deferOrder,
   deleteWorkSession,
   getOrder,
@@ -63,6 +87,9 @@ import {
 import { AuthCodeDialog } from "@/components/AuthCodeDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DecisionDialog } from "@/components/DecisionDialog";
+import { EffectLine, effectWithCommitMessage } from "@/components/EffectLine";
+import { LiquidMetalButton } from "@/components/LiquidMetalButton";
+import { DraftingCompass } from "lucide-react";
 import { TelemetryConsentDialog } from "@/components/TelemetryConsentDialog";
 import { BrandLogo } from "@/components/BrandLogo";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -93,6 +120,7 @@ import {
 import { BranchPicker } from "./branch-picker";
 import { formatModelSelectionLabel, ModelPicker } from "./model-picker";
 import { OrderDiffView } from "./order-diff-view";
+import { ProjectFileView } from "./project-file-view";
 import { OrderFilesPanel } from "./order-files-panel";
 import { ProviderPicker } from "./provider-picker";
 import { WorkspaceEmptyState } from "./workspace-empty-state";
@@ -107,10 +135,12 @@ import {
 } from "./order-status-ui";
 import { HistoryResizeHandle } from "./history-resize-handle";
 import { PendingInbox } from "./pending-inbox";
+import { BuildView } from "./build-panel";
 import { StatusOrb } from "./panel-thinking-orbs";
 import { useHistoryWidth } from "./use-history-width";
 import {
   FloatingComposer,
+  type ComposerAsk,
   type PendingAttachment,
 } from "./floating-composer";
 import {
@@ -162,6 +192,47 @@ function AskPageContent() {
   const [history, setHistory] = useState<Order[]>([]);
   const [inbox, setInbox] = useState<OrderInbox | null>(null);
   const [sidebarTab, setSidebarTab] = useState<"inbox" | "history">("history");
+  const [buildOpen, setBuildOpen] = useState(false);
+  const [buildFocusId, setBuildFocusId] = useState<string | null>(null);
+  const [buildGoals, setBuildGoals] = useState<BuildGoal[] | null>(null);
+  const [buildRecipes, setBuildRecipes] = useState<BuildRecipe[]>([]);
+  const [methodologyProposals, setMethodologyProposals] = useState<
+    MethodologyProposal[]
+  >([]);
+  /** Pergunta skill / custom / Auto antes de montar o plano. */
+  const [methodologyPrompt, setMethodologyPrompt] = useState(false);
+  /** Usuário escolheu “usar skill”; próximo texto = nome ou URL. */
+  const [awaitingSkillRef, setAwaitingSkillRef] = useState(false);
+  const awaitingSkillRefFlag = useRef(false);
+  /** Objetivo digitado; só vira BuildGoal depois da escolha de metodologia. */
+  const [pendingBuild, setPendingBuild] = useState<{
+    utterance: string;
+    source: "voice" | "text";
+  } | null>(null);
+  const pendingBuildRef = useRef(pendingBuild);
+  pendingBuildRef.current = pendingBuild;
+  /** Perguntas/definições do agente — respondidas no composer, etapa a etapa. */
+  const [stageAsk, setStageAsk] = useState<{
+    orderId: string;
+    ask: MesaAsk;
+    step: number;
+    answers: Record<string, string>;
+  } | null>(null);
+
+  function setAwaitingSkill(next: boolean) {
+    awaitingSkillRefFlag.current = next;
+    setAwaitingSkillRef(next);
+  }
+
+  function looksLikeSkillRef(raw: string): boolean {
+    const t = raw.trim();
+    if (!t) return false;
+    if (/^https?:\/\/github\.com\/\S+$/i.test(t)) return true;
+    if (/^(auto|sim|nao|não|ok|cancelar)$/i.test(t)) return false;
+    // Nome de skill: um token (ex.: builder-brief), sem frase de objetivo.
+    return /^[a-z0-9][\w./-]{1,80}$/i.test(t);
+  }
+  const [buildLoading, setBuildLoading] = useState(false);
   const { widthPx: historyWidthPx, setWidth: setHistoryWidthPx } =
     useHistoryWidth();
   const [session, setSession] = useState<DeskSession | null>(null);
@@ -175,6 +246,9 @@ function AskPageContent() {
   );
   const [showProjectBootstrap, setShowProjectBootstrap] = useState(false);
   const [selectedDiffPath, setSelectedDiffPath] = useState<string | null>(null);
+  const [selectedProjectFile, setSelectedProjectFile] = useState<string | null>(
+    null,
+  );
   const [workSessions, setWorkSessions] = useState<WorkSession[]>([]);
   const [confirmProjectSlug, setConfirmProjectSlug] = useState("");
   const [confirmCommitMessage, setConfirmCommitMessage] = useState("");
@@ -217,6 +291,22 @@ function AskPageContent() {
       setInbox(await getOrdersInbox());
     } catch {
       // inbox é auxiliar
+    }
+  }
+
+  async function refreshBuildGoals(projectSlug?: string | null) {
+    const slug = projectSlug ?? session?.activeProjectSlug ?? null;
+    if (!slug) {
+      setBuildGoals(null);
+      return;
+    }
+    setBuildLoading(true);
+    try {
+      setBuildGoals(await listBuildGoals(slug));
+    } catch {
+      // painel auxiliar
+    } finally {
+      setBuildLoading(false);
     }
   }
 
@@ -290,6 +380,12 @@ function AskPageContent() {
     try {
       const created = await retryOrder(item.id);
       setOrder(created);
+      if (created.projectSlug) {
+        void refreshWorkSessions(created.projectSlug);
+        void refreshBuildGoals(created.projectSlug);
+      } else {
+        void refreshBuildGoals(sessionsProjectSlug);
+      }
       void refreshHistory();
       void refreshInbox();
     } catch (err) {
@@ -568,7 +664,7 @@ function AskPageContent() {
   ]);
 
   useEffect(() => {
-    if (!order || order.status !== "needs_confirmation") {
+    if (!order || order.status !== "needs_confirmation" || order.userAsk) {
       setConfirmProjectSlug("");
       setConfirmCommitMessage("");
       setDecisionDialogOpen(false);
@@ -592,7 +688,7 @@ function AskPageContent() {
   }, [order, session?.activeProjectSlug, projects]);
 
   useEffect(() => {
-    if (!order || order.status !== "needs_confirmation") return;
+    if (!order || order.status !== "needs_confirmation" || order.userAsk) return;
     if (decisionPromptOrderIdRef.current === order.id) return;
     const orderId = order.id;
     decisionPromptOrderIdRef.current = orderId;
@@ -610,7 +706,7 @@ function AskPageContent() {
       await applyNativeDecisionResult(result, order);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [order?.id, order?.status]);
+  }, [order?.id, order?.status, order?.userAsk]);
 
   useEffect(() => {
     if (!order || order.status !== "running") return;
@@ -643,10 +739,681 @@ function AskPageContent() {
     void refreshWorkSessions(sessionsProjectSlug);
   }, [sessionsProjectSlug]);
 
+  useEffect(() => {
+    setBuildGoals(null);
+    void refreshBuildGoals(sessionsProjectSlug);
+  }, [sessionsProjectSlug]);
+
+  useEffect(() => {
+    if (!buildOpen || buildRecipes.length > 0) return;
+    listBuildRecipes()
+      .then(setBuildRecipes)
+      .catch(() => undefined);
+  }, [buildOpen, buildRecipes.length]);
+
+  async function refreshMethodologies() {
+    try {
+      const proposals = await listMethodologyProposals();
+      setMethodologyProposals(proposals);
+      // Mantém o catálogo aquecido (skills locais) mesmo sem painel de lista.
+      void listMethodologies();
+    } catch {
+      // API antiga sem endpoints de metodologia
+    }
+  }
+
+  useEffect(() => {
+    if (!buildOpen) return;
+    void refreshMethodologies();
+  }, [buildOpen]);
+
+  const focusedOrderId = order?.id ?? null;
+  const lastFocusedOrderIdRef = useRef(focusedOrderId);
+  const buildOpenRef = useRef(buildOpen);
+  buildOpenRef.current = buildOpen;
+  const buildFocusIdRef = useRef(buildFocusId);
+  buildFocusIdRef.current = buildFocusId;
+  /** Evita fechar Construir ao focar pedido criado pela própria continuidade do plano. */
+  const keepBuildOnOrderFocusRef = useRef(false);
+  useEffect(() => {
+    if (focusedOrderId && focusedOrderId !== lastFocusedOrderIdRef.current) {
+      const keep =
+        keepBuildOnOrderFocusRef.current ||
+        (buildOpenRef.current && Boolean(order?.buildStepRef));
+      keepBuildOnOrderFocusRef.current = false;
+      if (!keep) {
+        setBuildOpen(false);
+      }
+    }
+    lastFocusedOrderIdRef.current = focusedOrderId;
+  }, [focusedOrderId, order?.buildStepRef]);
+
+  const hasRunningBuildGoal = (buildGoals ?? []).some(
+    (goal) => goal.status === "active",
+  );
+  useEffect(() => {
+    if (!hasRunningBuildGoal || !sessionsProjectSlug) return;
+    const timer = window.setInterval(() => {
+      void refreshBuildGoals(sessionsProjectSlug);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [hasRunningBuildGoal, sessionsProjectSlug]);
+
+  /** Carrega perguntas do passo/pedido atual para o composer. */
+  useEffect(() => {
+    let cancelled = false;
+    async function loadStageAsk(orderId: string) {
+      try {
+        const next = await getOrder(orderId);
+        if (cancelled) return;
+        if (
+          next.status === "needs_confirmation" &&
+          next.userAsk &&
+          next.userAsk.items.length > 0
+        ) {
+          setStageAsk((prev) =>
+            prev?.orderId === next.id
+              ? prev
+              : {
+                  orderId: next.id,
+                  ask: next.userAsk!,
+                  step: 0,
+                  answers: {},
+                },
+          );
+          return;
+        }
+        setStageAsk((prev) => (prev?.orderId === orderId ? null : prev));
+      } catch {
+        if (!cancelled) {
+          setStageAsk((prev) => (prev?.orderId === orderId ? null : prev));
+        }
+      }
+    }
+
+    if (buildOpen) {
+      const goal =
+        (buildGoals ?? []).find((g) => g.id === buildFocusId) ??
+        (buildGoals ?? []).find(
+          (g) => g.status === "active" || g.status === "awaiting_plan_confirmation",
+        ) ??
+        null;
+      const waiting = goal?.steps.find((s) => s.status === "needs_confirmation");
+      const orderId = waiting?.orderIds.at(-1) ?? null;
+      if (orderId) {
+        void loadStageAsk(orderId);
+        return () => {
+          cancelled = true;
+        };
+      }
+    }
+
+    if (
+      !buildOpen &&
+      order?.status === "needs_confirmation" &&
+      order.userAsk &&
+      order.userAsk.items.length > 0
+    ) {
+      setStageAsk((prev) =>
+        prev?.orderId === order.id
+          ? prev
+          : {
+              orderId: order.id,
+              ask: order.userAsk!,
+              step: 0,
+              answers: {},
+            },
+      );
+      return;
+    }
+
+    if (!buildOpen) {
+      setStageAsk((prev) => {
+        if (!prev) return null;
+        if (order?.id === prev.orderId && order.userAsk) return prev;
+        return null;
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [buildOpen, buildGoals, buildFocusId, order?.id, order?.status, order?.userAsk]);
+
+  async function submitBuildGoal(utterance: string, source: "voice" | "text") {
+    const scope = orderContextFromAsk(searchParams, session);
+    const goal = await createBuildGoal({
+      utterance,
+      source,
+      projectSlug: scope.projectSlug ?? null,
+      workSessionId: scope.workSessionId ?? null,
+    });
+    setBuildGoals((prev) => [goal, ...(prev ?? []).filter((g) => g.id !== goal.id)]);
+    setBuildFocusId(goal.id);
+    setBuildOpen(true);
+    speech.setTranscript("");
+  }
+
+  /** Porta o pedido guardado a um plano — só depois de Auto / Custom / skill confirmada. */
+  async function flushPendingBuild() {
+    const next = pendingBuildRef.current;
+    if (!next) return;
+    pendingBuildRef.current = null;
+    setPendingBuild(null);
+    setMethodologyPrompt(false);
+    setAwaitingSkill(false);
+    await submitBuildGoal(next.utterance, next.source);
+  }
+
+  function holdBuildForMethodology(
+    utterance: string,
+    source: "voice" | "text",
+  ) {
+    const next = { utterance, source };
+    pendingBuildRef.current = next;
+    setPendingBuild(next);
+    setMethodologyPrompt(true);
+    setAwaitingSkill(false);
+    setBuildFocusId(null);
+    setBuildOpen(true);
+    speech.setTranscript("");
+  }
+
+  function dismissPendingBuild() {
+    pendingBuildRef.current = null;
+    setPendingBuild(null);
+    setMethodologyPrompt(false);
+    setAwaitingSkill(false);
+  }
+
+  async function submitCopyPattern(
+    _utterance: string,
+    source: "voice" | "text",
+    ask: CopyPatternAsk,
+  ) {
+    const scope = orderContextFromAsk(searchParams, session);
+    const created = await copyPattern({
+      ...ask,
+      source,
+      workSessionId: scope.workSessionId ?? null,
+    });
+    setOrder(created);
+    setBuildOpen(false);
+    setSidebarTab("history");
+    if (created.projectSlug) {
+      void refreshWorkSessions(created.projectSlug);
+    }
+    void refreshHistory();
+    speech.setTranscript("");
+  }
+
+  async function submitRecipe(
+    utterance: string,
+    source: "voice" | "text",
+    recipe: NonNullable<BuildDetection["recipe"]>,
+  ) {
+    if (!recipe.recipeId) {
+      setBuildOpen(true);
+      setError(
+        `Não achei a receita “${recipe.query}”.` +
+          (recipe.suggestions.length
+            ? ` Parecidas: ${recipe.suggestions.join(", ")}.`
+            : ""),
+      );
+      return;
+    }
+    const scope = orderContextFromAsk(searchParams, session);
+    const projectSlug = recipe.projectSlug ?? scope.projectSlug ?? null;
+    const goal = await applyBuildRecipe(recipe.recipeId, {
+      utterance,
+      source,
+      projectSlug,
+      workSessionId:
+        projectSlug === (scope.projectSlug ?? null)
+          ? (scope.workSessionId ?? null)
+          : null,
+    });
+    if (goal.projectSlug === sessionsProjectSlug) {
+      setBuildGoals((prev) => [goal, ...(prev ?? []).filter((g) => g.id !== goal.id)]);
+    } else {
+      await onSelectProject(goal.projectSlug);
+    }
+    setBuildFocusId(goal.id);
+    setBuildOpen(true);
+    speech.setTranscript("");
+  }
+
+  async function onApplyRecipe(recipeId: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await submitRecipe(`Receita ${recipeId}`, "text", {
+        query: recipeId,
+        recipeId,
+        projectSlug: null,
+        suggestions: [],
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao aplicar a receita");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onImportSkill(
+    ref: string,
+    source?: "local" | "github",
+  ) {
+    const projectSlug = sessionsProjectSlug;
+    if (!projectSlug) {
+      setError("Selecione um projeto antes de importar a skill.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const looksGithub = /^https?:\/\/github\.com\//i.test(ref);
+      await importMethodology({
+        source: source ?? (looksGithub ? "github" : "local"),
+        ref,
+        projectSlug,
+      });
+      // Mantém o gate aberto até confirmar a proposta; aí sim monta o plano.
+      setAwaitingSkill(false);
+      setMethodologyPrompt(true);
+      await refreshMethodologies();
+      speech.setTranscript("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao importar skill");
+      // Continua pedindo a skill; não transforma o nome em novo objetivo.
+      setAwaitingSkill(true);
+      setMethodologyPrompt(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitMethodologyAsk(ask: MethodologyAsk) {
+    setBuildOpen(true);
+    if (ask.kind === "prompt_choice") {
+      setMethodologyPrompt(true);
+      setAwaitingSkill(false);
+      speech.setTranscript("");
+      return;
+    }
+    if (ask.kind === "import_skill") {
+      await onImportSkill(ask.ref, ask.source);
+      return;
+    }
+    if (ask.kind === "create_custom") {
+      await onCreateCustomMethodology(ask.label, "auto");
+      speech.setTranscript("");
+      await flushPendingBuild();
+      return;
+    }
+    if (ask.kind === "use_auto") {
+      await onApplyMethodology("auto");
+      speech.setTranscript("");
+      await flushPendingBuild();
+    }
+  }
+
+  function onAskSkill() {
+    setMethodologyPrompt(true);
+    setAwaitingSkill(true);
+    speech.setTranscript("");
+  }
+
+  const methodologyComposerAsk: ComposerAsk | null = (() => {
+    const proposal = methodologyProposals[0];
+    if (proposal) {
+      return {
+        message: `Importar a skill “${proposal.label}” (${proposal.stages.length} etapas)? Nada aplica até você confirmar.`,
+        hints: ["Confirmar importação", "Cancelar"],
+      };
+    }
+    if (awaitingSkillRef) {
+      return {
+        message:
+          "Qual o nome da skill (se já estiver instalada) ou o link do GitHub?",
+        hints: ["Cancelar"],
+      };
+    }
+    if (pendingBuild || methodologyPrompt) {
+      const goalHint = pendingBuild?.utterance
+        ? ` para “${pendingBuild.utterance.length > 72 ? `${pendingBuild.utterance.slice(0, 72)}…` : pendingBuild.utterance}”`
+        : "";
+      return {
+        message: `Antes de montar o plano${goalHint}: quer usar uma skill, criar suas próprias etapas, ou continuar com o Auto?`,
+        hints: [
+          "Usar uma skill",
+          "Criar minhas próprias etapas",
+          "Continuar com o Auto",
+          ...(pendingBuild ? ["Cancelar pedido"] : []),
+        ],
+      };
+    }
+    return null;
+  })();
+
+  const stageComposerAsk: ComposerAsk | null = (() => {
+    if (!stageAsk) return null;
+    const item = stageAsk.ask.items[stageAsk.step];
+    if (!item) return null;
+    const total = stageAsk.ask.items.length;
+    const kindLabel =
+      stageAsk.ask.kind === "gate"
+        ? "Portão"
+        : stageAsk.ask.kind === "definitions"
+          ? "Definição"
+          : "Pergunta";
+    const lines = [
+      `${kindLabel} ${stageAsk.step + 1} de ${total} · ${stageAsk.ask.title}`,
+      item.prompt,
+    ];
+    if (stageAsk.step === 0 && stageAsk.ask.summary) {
+      lines.splice(1, 0, stageAsk.ask.summary);
+    }
+    return {
+      message: lines.join("\n\n"),
+      hints: (item.options ?? []).map((opt) =>
+        opt.recommended ? `${opt.label} · recomendado` : opt.label,
+      ),
+    };
+  })();
+
+  const planConfirmGoal =
+    buildOpen && !pendingBuild
+      ? ((buildGoals ?? []).find((g) => g.id === buildFocusId) ??
+          (buildGoals ?? []).find(
+            (g) => g.status === "awaiting_plan_confirmation",
+          ) ??
+          null)
+      : null;
+
+  const planConfirmComposerAsk: ComposerAsk | null = (() => {
+    if (
+      methodologyComposerAsk ||
+      stageComposerAsk ||
+      !planConfirmGoal ||
+      planConfirmGoal.status !== "awaiting_plan_confirmation"
+    ) {
+      return null;
+    }
+    const n = planConfirmGoal.steps.length;
+    return {
+      message: [
+        `Confirmar plano · ${planConfirmGoal.title}`,
+        `Revise as etapas acima. Não vou fazer commit nem push. Nada roda até você confirmar (${n} ${n === 1 ? "passo" : "passos"}).`,
+      ].join("\n\n"),
+      hints: ["Confirmar plano", "Pedido avulso", "Cancelar"],
+    };
+  })();
+
+  const deskComposerAsk =
+    methodologyComposerAsk ?? stageComposerAsk ?? planConfirmComposerAsk;
+
+  function onDeskAskHint(hint: string) {
+    const lower = hint.toLowerCase();
+    if (methodologyComposerAsk) {
+      if (lower.startsWith("usar")) {
+        onAskSkill();
+        return;
+      }
+      if (lower.includes("próprias") || lower.includes("proprias")) {
+        void onChooseCustomMethodology("Meu método", "auto");
+        return;
+      }
+      if (lower.includes("auto")) {
+        void onChooseAutoMethodology();
+        return;
+      }
+      if (lower.startsWith("confirmar") && methodologyProposals[0]) {
+        void onConfirmMethodologyImport(methodologyProposals[0].id);
+        return;
+      }
+      if (lower === "cancelar" && awaitingSkillRefFlag.current) {
+        setAwaitingSkill(false);
+        speech.setTranscript("");
+        return;
+      }
+      if (lower.startsWith("cancelar")) {
+        dismissPendingBuild();
+        return;
+      }
+      speech.setTranscript(hint);
+      return;
+    }
+    if (stageAsk) {
+      speech.setTranscript(hint.replace(/\s*·\s*recomendado\s*$/i, "").trim());
+      return;
+    }
+    if (
+      planConfirmGoal &&
+      planConfirmGoal.status === "awaiting_plan_confirmation"
+    ) {
+      if (lower.startsWith("confirmar")) {
+        void onBuildConfirm(planConfirmGoal);
+        return;
+      }
+      if (lower.includes("avulso")) {
+        void onBuildSendAsOrder(planConfirmGoal);
+        return;
+      }
+      if (lower.startsWith("cancelar")) {
+        void onBuildCancel(planConfirmGoal);
+        return;
+      }
+    }
+    speech.setTranscript(hint);
+  }
+
+  async function onConfirmMethodologyImport(id: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await confirmMethodologyImport(id, {
+        applyToProjectSlug: sessionsProjectSlug,
+      });
+      setAwaitingSkill(false);
+      await refreshMethodologies();
+      void listProjects()
+        .then(setProjects)
+        .catch(() => undefined);
+      await flushPendingBuild();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao confirmar importação",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onCreateCustomMethodology(label: string, fromId?: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await createCustomMethodology({ label, fromId });
+      if (sessionsProjectSlug) {
+        await applyMethodologyToProject(created.id, {
+          projectSlug: sessionsProjectSlug,
+          confirm: true,
+        });
+        void listProjects()
+          .then(setProjects)
+          .catch(() => undefined);
+      }
+      await refreshMethodologies();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao criar Custom");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onApplyMethodology(methodologyId: string) {
+    if (!sessionsProjectSlug) {
+      setError("Selecione um projeto para aplicar a metodologia.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await applyMethodologyToProject(methodologyId, {
+        projectSlug: sessionsProjectSlug,
+        confirm: true,
+      });
+      if (result.needsConfirmation && result.message) {
+        setError(result.message);
+      }
+      void listProjects()
+        .then(setProjects)
+        .catch(() => undefined);
+      await refreshMethodologies();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao aplicar metodologia",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onChooseCustomMethodology(label: string, fromId?: string) {
+    await onCreateCustomMethodology(label, fromId);
+    await flushPendingBuild();
+  }
+
+  async function onChooseAutoMethodology() {
+    await onApplyMethodology("auto");
+    await flushPendingBuild();
+  }
+
+  async function onBuildConfirm(goal: BuildGoal) {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await confirmBuildPlan(goal.id);
+      setBuildGoals((prev) =>
+        (prev ?? []).map((g) => (g.id === updated.id ? updated : g)),
+      );
+      void refreshHistory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao confirmar o plano");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onBuildCancel(goal: BuildGoal) {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await cancelBuildGoal(goal.id);
+      setBuildGoals((prev) =>
+        (prev ?? []).map((g) => (g.id === updated.id ? updated : g)),
+      );
+      void refreshHistory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao cancelar o objetivo");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onBuildSendAsOrder(goal: BuildGoal) {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await cancelBuildGoal(goal.id);
+      setBuildGoals((prev) =>
+        (prev ?? []).map((g) => (g.id === updated.id ? updated : g)),
+      );
+      setBuildOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao cancelar o objetivo");
+      setBusy(false);
+      return;
+    }
+    setBusy(false);
+    await submitUtterance(goal.utterance, goal.source === "voice" ? "voice" : "text", [], {
+      skipBuildDetection: true,
+    });
+  }
+
+  async function onBuildOpenOrder(orderId: string) {
+    try {
+      setOrder(await getOrder(orderId));
+      setBuildOpen(false);
+      setSidebarTab("history");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Pedido não encontrado");
+    }
+  }
+
+  async function onBuildAnswerAsk(
+    orderId: string,
+    answers: Array<{ itemId: string; value: string }>,
+  ) {
+    setBusy(true);
+    setError(null);
+    try {
+      const continuation = await answerOrderAsk(orderId, { answers });
+      setStageAsk(null);
+      keepBuildOnOrderFocusRef.current = true;
+      setBuildOpen(true);
+      setBuildFocusId(continuation.buildStepRef?.goalId ?? buildFocusId);
+      // Atualiza o pedido em foco sem sair do Construir (efeito de foco respeita o flag).
+      setOrder(continuation);
+      lastFocusedOrderIdRef.current = continuation.id;
+      void refreshBuildGoals(
+        continuation.projectSlug ?? sessionsProjectSlug,
+      );
+      void refreshHistory();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao enviar respostas",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function answerStageAskStep(text: string): Promise<boolean> {
+    if (!stageAsk) return false;
+    const item = stageAsk.ask.items[stageAsk.step];
+    if (!item) return false;
+    const value = text.trim();
+    if (!value) {
+      setError("Escreva a resposta no campo abaixo.");
+      return true;
+    }
+    const nextAnswers = { ...stageAsk.answers, [item.id]: value };
+    const isLast = stageAsk.step >= stageAsk.ask.items.length - 1;
+    speech.setTranscript("");
+    if (!isLast) {
+      setStageAsk({
+        ...stageAsk,
+        step: stageAsk.step + 1,
+        answers: nextAnswers,
+      });
+      return true;
+    }
+    await onBuildAnswerAsk(
+      stageAsk.orderId,
+      stageAsk.ask.items.map((row) => ({
+        itemId: row.id,
+        value: (nextAnswers[row.id] ?? "").trim(),
+      })),
+    );
+    return true;
+  }
+
   async function submitUtterance(
     utterance: string,
     source: "voice" | "text",
     pendingAttachments: PendingAttachment[] = [],
+    options: { skipBuildDetection?: boolean } = {},
   ) {
     const text = utterance.trim();
     if (!text && pendingAttachments.length === 0) {
@@ -656,12 +1423,84 @@ function AskPageContent() {
     setBusy(true);
     setError(null);
     try {
+      if (text && pendingAttachments.length === 0 && !options.skipBuildDetection) {
+        const inMethodologyGate =
+          Boolean(pendingBuildRef.current) ||
+          methodologyPrompt ||
+          awaitingSkillRefFlag.current;
+
+        if (
+          methodologyProposals[0] &&
+          /^(confirmar(\s+importa[cç][aã]o)?|sim|ok)\b/i.test(text)
+        ) {
+          await onConfirmMethodologyImport(methodologyProposals[0].id);
+          return;
+        }
+        if (awaitingSkillRefFlag.current && /^cancelar$/i.test(text)) {
+          setAwaitingSkill(false);
+          speech.setTranscript("");
+          return;
+        }
+        if (
+          (pendingBuildRef.current || methodologyPrompt) &&
+          /^(cancelar(\s+pedido)?)$/i.test(text)
+        ) {
+          dismissPendingBuild();
+          speech.setTranscript("");
+          return;
+        }
+
+        // Gate aberto: resposta = metodologia. Nunca virar novo objetivo.
+        if (inMethodologyGate) {
+          const waitingSkill = awaitingSkillRefFlag.current;
+          const alreadySkill =
+            /\bskill\b/i.test(text) || /^https?:\/\/github\.com\//i.test(text);
+          let detectText = text;
+          if (waitingSkill || looksLikeSkillRef(text)) {
+            if (!alreadySkill) detectText = `Usar a skill ${text}`;
+          }
+          const detection = await detectBuildGoal(detectText).catch(() => null);
+          if (detection?.methodology) {
+            await submitMethodologyAsk(detection.methodology);
+            return;
+          }
+          if (waitingSkill || looksLikeSkillRef(text)) {
+            await onImportSkill(text);
+            return;
+          }
+          setError(
+            "Responda com o nome/link da skill, “criar minhas etapas” ou “continuar com o Auto”.",
+          );
+          return;
+        }
+
+        const detection = await detectBuildGoal(text).catch(() => null);
+        if (detection?.methodology) {
+          await submitMethodologyAsk(detection.methodology);
+          return;
+        }
+        if (detection?.copyPattern) {
+          await submitCopyPattern(text, source, detection.copyPattern);
+          return;
+        }
+        if (detection?.recipe) {
+          await submitRecipe(text, source, detection.recipe);
+          return;
+        }
+        if (buildOpen || detection?.isBuildGoal) {
+          // Gate: pergunta metodologia antes de criar o plano.
+          holdBuildForMethodology(text, source);
+          return;
+        }
+      }
       const scope = orderContextFromAsk(searchParams, session);
       const created = await createOrder({
         utterance: text || "Analise os arquivos anexados a este pedido.",
         source,
-        projectSlug: scope.projectSlug ?? null,
-        workSessionId: scope.workSessionId ?? null,
+        projectSlug:
+          scope.projectSlug ?? session?.activeProjectSlug ?? null,
+        workSessionId:
+          scope.workSessionId ?? session?.activeWorkSessionId ?? null,
         attachments: pendingAttachments.map((item) => ({
           name: item.name,
           mimeType: item.mimeType,
@@ -978,8 +1817,45 @@ function AskPageContent() {
       await refreshWorkSessions(slug);
       didInitialAutoFocusRef.current = true;
       setOrder(null);
+      setStageAsk(null);
+      skipUrlSyncRef.current = true;
+      router.replace(askContextHref(pathname, slug, created.id));
+      skipUrlSyncRef.current = false;
+      await refreshHistory({ projectSlug: slug, workSessionId: created.id });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao criar sessão");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Mantém o projeto; zera contexto LLM e abre work session limpa. */
+  async function onClearSessionContext() {
+    const slug = sessionsProjectSlug || session?.activeProjectSlug;
+    if (!slug || !session?.active) {
+      setError("Nenhum projeto ativo para limpar a sessão.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await resetWorkSessionContext();
+      await refreshSession();
+      await refreshWorkSessions(slug);
+      didInitialAutoFocusRef.current = true;
+      setOrder(null);
+      setStageAsk(null);
+      skipUrlSyncRef.current = true;
+      router.replace(askContextHref(pathname, slug, created.id));
+      skipUrlSyncRef.current = false;
+      await refreshHistory({
+        projectSlug: slug,
+        workSessionId: created.id,
+      });
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao limpar contexto da sessão",
+      );
     } finally {
       setBusy(false);
     }
@@ -1177,7 +2053,48 @@ function AskPageContent() {
   }) {
     const source = speech.status === "listening" ? "voice" : "text";
     if (speech.status === "listening") speech.stop();
+    if (
+      stageAsk &&
+      !methodologyComposerAsk &&
+      payload.attachments.length === 0
+    ) {
+      const handled = await answerStageAskStep(payload.text);
+      if (handled) return;
+    }
+    if (
+      planConfirmGoal &&
+      planConfirmGoal.status === "awaiting_plan_confirmation" &&
+      !methodologyComposerAsk &&
+      !stageAsk &&
+      payload.attachments.length === 0
+    ) {
+      const text = payload.text.trim();
+      const lower = text.toLowerCase();
+      if (
+        /^(confirmar(\s+plano)?|sim|ok)$/i.test(lower) ||
+        /^confirmar\b/i.test(lower)
+      ) {
+        speech.setTranscript("");
+        await onBuildConfirm(planConfirmGoal);
+        return;
+      }
+      if (/pedido\s+avulso/i.test(lower) || /^avulso$/i.test(lower)) {
+        speech.setTranscript("");
+        await onBuildSendAsOrder(planConfirmGoal);
+        return;
+      }
+      if (/^cancelar\b/i.test(lower)) {
+        speech.setTranscript("");
+        await onBuildCancel(planConfirmGoal);
+        return;
+      }
+    }
     await submitUtterance(payload.text, source, payload.attachments);
+  }
+
+  function openProjectFile(path: string) {
+    setSelectedDiffPath(null);
+    setSelectedProjectFile(path);
   }
 
 
@@ -1220,6 +2137,9 @@ function AskPageContent() {
       reason: current.reason ?? null,
       interpretedAction:
         current.interpretedAction ?? current.intent ?? null,
+      effectSummary: current.effectSummary ?? null,
+      limitsSummary: current.limitsSummary ?? null,
+      originalCommitMessage: current.commitMessage ?? null,
       alternatives: current.alternatives ?? [],
       gitBranch: current.gitBranch ?? session?.activeBranch ?? null,
       projectSlug: project.slug || null,
@@ -1443,6 +2363,9 @@ function AskPageContent() {
       setOrder(created);
       if (created.projectSlug) {
         void refreshWorkSessions(created.projectSlug);
+        void refreshBuildGoals(created.projectSlug);
+      } else {
+        void refreshBuildGoals(sessionsProjectSlug);
       }
       void refreshHistory();
       void refreshSession();
@@ -1966,7 +2889,7 @@ function AskPageContent() {
         className={`relative z-0 grid min-h-0 w-full flex-1 grid-cols-[minmax(0,1fr)] lg:grid-rows-1 ${
           !hasDeskProject
             ? "grid-rows-[minmax(0,1fr)]"
-            : order && !showProjectBootstrap
+            : order && !showProjectBootstrap && !buildOpen
               ? "grid-rows-[minmax(0,0.7fr)_minmax(0,1fr)_minmax(12rem,0.7fr)] lg:grid-cols-[var(--desk-history-w)_minmax(0,1fr)_minmax(220px,18rem)]"
               : "grid-rows-[minmax(0,0.95fr)_minmax(0,1.1fr)] lg:grid-cols-[var(--desk-history-w)_minmax(0,1fr)]"
         }`}
@@ -1990,16 +2913,12 @@ function AskPageContent() {
                 {session?.active && session.activeProjectSlug ? (
                   <button
                     type="button"
+                    disabled={busy}
                     onClick={() => {
-                      void clearSession()
-                        .then((next) => {
-                          setSession(next);
-                          router.replace(pathname, { scroll: false });
-                        })
-                        .catch(() => undefined);
+                      void onClearSessionContext();
                     }}
-                    title="Sai do projeto ativo e limpa o contexto da mesa"
-                    className="rounded-md px-1.5 py-0.5 text-xs font-medium text-fg-muted transition hover:bg-[var(--glass-hover)] hover:text-fg"
+                    title="Mantém o projeto e limpa o contexto do LLM (nova sessão de trabalho)"
+                    className="rounded-md px-1.5 py-0.5 text-xs font-medium text-fg-muted transition hover:bg-[var(--glass-hover)] hover:text-fg disabled:opacity-50"
                   >
                     Limpar sessão
                   </button>
@@ -2253,16 +3172,34 @@ function AskPageContent() {
             </div>
           </div>
 
-          <FloatingComposer
-            value={speech.transcript}
-            onChange={speech.setTranscript}
-            onSubmit={onComposerSubmit}
-            busy={deskLocked}
-            listening={listening}
-            canUseVoice={speech.canUseVoice}
-            onMicToggle={() => (listening ? speech.stop() : speech.start())}
-            showFallbackHint={showFallbackHint}
-          />
+          {buildOpen ? null : (
+            <FloatingComposer
+              value={speech.transcript}
+              onChange={speech.setTranscript}
+              onSubmit={onComposerSubmit}
+              busy={deskLocked}
+              listening={listening}
+              canUseVoice={speech.canUseVoice}
+              onMicToggle={() => (listening ? speech.stop() : speech.start())}
+              showFallbackHint={showFallbackHint}
+              ask={deskComposerAsk}
+              onAskHint={onDeskAskHint}
+              onOpenProjectFile={
+                sessionsProjectSlug || order?.projectSlug
+                  ? openProjectFile
+                  : undefined
+              }
+              placeholder={
+                deskComposerAsk
+                  ? stageAsk
+                    ? "Escreva a resposta e envie…"
+                    : planConfirmComposerAsk
+                      ? "Confirme, cancele ou peça avulso…"
+                      : "Sua resposta…"
+                  : undefined
+              }
+            />
+          )}
           <HistoryResizeHandle
             widthPx={historyWidthPx}
             onWidthChange={setHistoryWidthPx}
@@ -2274,7 +3211,84 @@ function AskPageContent() {
           aria-label="Mesa de trabalho"
           className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-transparent"
         >
-          {!hasDeskProject || !order || showProjectBootstrap ? (
+          {selectedProjectFile &&
+          (sessionsProjectSlug || order?.projectSlug) ? (
+            <ProjectFileView
+              projectSlug={sessionsProjectSlug || order!.projectSlug!}
+              path={selectedProjectFile}
+              onClose={() => setSelectedProjectFile(null)}
+            />
+          ) : hasDeskProject && buildOpen && !showProjectBootstrap ? (
+            <BuildView
+              goals={buildGoals}
+              focusGoalId={buildFocusId}
+              loading={buildLoading}
+              projectLabel={deskProjectLabel ?? "este projeto"}
+              busy={busy}
+              onCancel={(goal) => void onBuildCancel(goal)}
+              onOpenOrder={(orderId) => void onBuildOpenOrder(orderId)}
+              onPickExample={(text) => speech.setTranscript(text)}
+              onAcceptStageSuggestion={(goal) => {
+                if (!goal.stageSuggestion) return;
+                void (async () => {
+                  setBusy(true);
+                  setError(null);
+                  try {
+                    await setProjectStage(goal.projectSlug, {
+                      stageId: goal.stageSuggestion!.stageId,
+                      fromSuggestion: true,
+                    });
+                    void refreshBuildGoals(goal.projectSlug);
+                    void listProjects()
+                      .then(setProjects)
+                      .catch(() => undefined);
+                  } catch (err) {
+                    setError(
+                      err instanceof Error
+                        ? err.message
+                        : "Falha ao avançar a etapa",
+                    );
+                  } finally {
+                    setBusy(false);
+                  }
+                })();
+              }}
+              recipes={buildRecipes}
+              onApplyRecipe={(recipeId) => void onApplyRecipe(recipeId)}
+              pendingBuildUtterance={pendingBuild?.utterance ?? null}
+              composer={
+                <FloatingComposer
+                  variant="centered"
+                  value={speech.transcript}
+                  onChange={speech.setTranscript}
+                  onSubmit={onComposerSubmit}
+                  busy={deskLocked}
+                  listening={listening}
+                  canUseVoice={speech.canUseVoice}
+                  onMicToggle={() => (listening ? speech.stop() : speech.start())}
+                  showFallbackHint={showFallbackHint}
+                  ask={deskComposerAsk}
+                  onAskHint={onDeskAskHint}
+                  onOpenProjectFile={
+                    sessionsProjectSlug ? openProjectFile : undefined
+                  }
+                  placeholder={
+                    awaitingSkillRef
+                      ? "Nome da skill ou link do GitHub…"
+                      : deskComposerAsk
+                        ? stageAsk
+                          ? stageAsk.step >= stageAsk.ask.items.length - 1
+                            ? "Escreva a resposta e envie para continuar…"
+                            : "Escreva a resposta e envie para a próxima…"
+                          : planConfirmComposerAsk
+                            ? "Confirme, cancele ou peça avulso…"
+                            : "Sua resposta…"
+                        : "O que você quer construir?"
+                  }
+                />
+              }
+            />
+          ) : !hasDeskProject || !order || showProjectBootstrap ? (
             <WorkspaceEmptyState
               hasActiveProject={hasDeskProject}
               forceOpenProjects={showProjectBootstrap || !hasDeskProject}
@@ -2283,6 +3297,7 @@ function AskPageContent() {
               disabled={deskLocked}
               onReady={onBootstrapProjectReady}
               onSelectExisting={(slug) => onSelectProject(slug)}
+              onDeleted={(project) => void onProjectDeleted(project)}
             />
           ) : selectedDiffPath ? (
             <OrderDiffView
@@ -2387,7 +3402,15 @@ function AskPageContent() {
 
               <div className="history-scroll min-h-0 flex-1 overflow-y-auto">
                 <div className="flex w-full flex-col gap-4 px-4 py-4 sm:px-5">
-                  {order.message &&
+                  {order.limitViolation && order.message ? (
+                    <p
+                      role="alert"
+                      className="flex items-start gap-2 rounded-lg border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-sm leading-relaxed text-danger"
+                    >
+                      <InfoIcon />
+                      <span className="min-w-0">{order.message}</span>
+                    </p>
+                  ) : order.message &&
                   order.status !== "rejected" &&
                   order.status !== "running" &&
                   order.status !== "failed" &&
@@ -2400,7 +3423,34 @@ function AskPageContent() {
 
                   <OrderOutcomeHint order={order} />
 
-                  {order.status === "needs_confirmation" ? (
+                  {order.status === "accepted_stub" ||
+                  order.status === "running" ? (
+                    <EffectLine
+                      effect={order.effectSummary}
+                      limits={order.limitsSummary}
+                    />
+                  ) : null}
+
+                  {order.status === "needs_confirmation" && order.userAsk ? (
+                    <div className="rounded-xl border border-accent/30 bg-accent-soft/30 px-3.5 py-3">
+                      <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-accent">
+                        {order.userAsk.kind === "gate"
+                          ? "Portão"
+                          : order.userAsk.kind === "definitions"
+                            ? "Definições"
+                            : "Perguntas"}{" "}
+                        · responda no campo abaixo
+                      </p>
+                      <p className="mt-1 text-sm font-medium text-fg">
+                        {order.userAsk.title}
+                      </p>
+                      <p className="mt-1 text-[13px] leading-relaxed text-fg-muted">
+                        {stageAsk && stageAsk.orderId === order.id
+                          ? `Pergunta ${stageAsk.step + 1} de ${stageAsk.ask.items.length} — use o textarea da mesa.`
+                          : "As perguntas aparecem no campo de mensagem da mesa."}
+                      </p>
+                    </div>
+                  ) : order.status === "needs_confirmation" ? (
                     <div className="flex items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/8 px-3.5 py-3">
                       <div className="flex min-w-0 items-start gap-2.5">
                         <StatusOrb
@@ -2417,6 +3467,17 @@ function AskPageContent() {
                             {order.confirmationPrompt ??
                               "Confirma este pedido de alto impacto?"}
                           </p>
+                          {order.effectSummary ? (
+                            <p className="mt-1 text-xs leading-relaxed text-fg">
+                              {order.effectSummary}
+                              {order.limitsSummary ? (
+                                <span className="text-fg-muted">
+                                  {" "}
+                                  {order.limitsSummary}
+                                </span>
+                              ) : null}
+                            </p>
+                          ) : null}
                           <p className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-fg/55">
                             {order.interpretedAction || order.intent ? (
                               <span>
@@ -2507,7 +3568,14 @@ function AskPageContent() {
                             <AgentUsagePanel usage={order.agentUsage} />
                           </div>
                         ) : null}
-                        <AgentMarkdown content={order.agentSummary} />
+                        <AgentMarkdown
+                          content={order.agentSummary}
+                          onOpenProjectFile={
+                            order.projectSlug || sessionsProjectSlug
+                              ? openProjectFile
+                              : undefined
+                          }
+                        />
                       </div>
                     </article>
                   ) : order.status === "running" ? (
@@ -2526,7 +3594,9 @@ function AskPageContent() {
                             disabled={busy}
                             aria-busy={busy || undefined}
                             onClick={() =>
-                              void submitUtterance(step.utterance, "text")
+                              void submitUtterance(step.utterance, "text", [], {
+                                skipBuildDetection: true,
+                              })
                             }
                             title={step.utterance}
                             className={`group flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-left text-sm font-medium transition disabled:opacity-50 ${
@@ -2721,7 +3791,7 @@ function AskPageContent() {
             </>
           )}
         </section>
-        {hasDeskProject && order && !showProjectBootstrap ? (
+        {hasDeskProject && order && !showProjectBootstrap && !buildOpen ? (
           <OrderFilesPanel
             order={order}
             selectedPath={selectedDiffPath}
@@ -2729,6 +3799,34 @@ function AskPageContent() {
           />
         ) : null}
       </div>
+      {hasDeskProject ? (
+        <div className="desk-no-drag fixed bottom-5 right-5 z-40">
+          <LiquidMetalButton
+            viewMode="icon"
+            label={buildOpen ? "Fechar Construir" : "Construir"}
+            title={
+              buildOpen
+                ? "Voltar aos pedidos"
+                : "Construir: diga o que quer criar, a mesa monta um plano e só começa depois do seu sim"
+            }
+            icon={<DraftingCompass size={18} strokeWidth={1.75} aria-hidden />}
+            pressed={buildOpen}
+            badge={(buildGoals ?? []).some(
+              (g) => g.status === "awaiting_plan_confirmation",
+            )}
+            badgeLabel="Plano aguardando confirmação"
+            onClick={() => {
+              if (buildOpen) {
+                setBuildOpen(false);
+                return;
+              }
+              setSelectedDiffPath(null);
+              setBuildOpen(true);
+              void refreshBuildGoals();
+            }}
+          />
+        </div>
+      ) : null}
       <TelemetryConsentDialog
         open={appSettings?.telemetryConsent === "unset"}
         busy={telemetryBusy}
@@ -2737,7 +3835,9 @@ function AskPageContent() {
       />
       <DecisionDialog
         open={
-          Boolean(order?.status === "needs_confirmation") && decisionDialogOpen
+          Boolean(order?.status === "needs_confirmation") &&
+          !order?.userAsk &&
+          decisionDialogOpen
         }
         body={
           order?.confirmationPrompt?.trim() ||
@@ -2748,6 +3848,12 @@ function AskPageContent() {
         interpretedAction={
           order?.interpretedAction ?? order?.intent ?? null
         }
+        effectSummary={effectWithCommitMessage(
+          order?.effectSummary,
+          order?.commitMessage,
+          confirmCommitMessage,
+        )}
+        limitsSummary={order?.limitsSummary ?? null}
         alternatives={order?.alternatives ?? []}
         gitBranch={order?.gitBranch ?? session?.activeBranch ?? null}
         projectSlug={confirmProjectSlug}

@@ -237,7 +237,7 @@ export function ProjectPicker({
                   return (
                     <li key={project.id}>
                       <div
-                        className={`ui-menu-item transition duration-150 ${
+                        className={`ui-menu-item group relative transition duration-150 ${
                           selected ? "ring-1 ring-fg/15" : ""
                         }`}
                         data-selected={selected ? "true" : undefined}
@@ -248,7 +248,7 @@ export function ProjectPicker({
                           aria-selected={selected}
                           disabled={busyRow}
                           onClick={() => void pickProject(project.slug)}
-                          className="flex w-full items-start gap-3 px-3 pt-3 text-left disabled:opacity-45"
+                          className="flex w-full items-start gap-3 px-3 pt-3 pr-9 text-left disabled:opacity-45"
                         >
                           <span
                             aria-hidden
@@ -285,6 +285,23 @@ export function ProjectPicker({
                           </span>
                         </button>
 
+                        <button
+                          type="button"
+                          disabled={busyRow}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            void onRemoveProject(project);
+                          }}
+                          className="absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-md text-fg-muted opacity-70 transition hover:bg-danger/10 hover:text-danger group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-45"
+                          title={`Remover ${project.name} do cadastro`}
+                          aria-label={`Remover ${project.name} do cadastro`}
+                        >
+                          <span aria-hidden className="text-base leading-none">
+                            {removing ? "…" : "×"}
+                          </span>
+                        </button>
+
                         <div className="flex flex-wrap items-center gap-1 px-3 pb-2.5 pt-1">
                           {onOpenInNewTab ? (
                             <button
@@ -302,24 +319,6 @@ export function ProjectPicker({
                               Abrir aba
                             </button>
                           ) : null}
-                          <button
-                            type="button"
-                            disabled={busyRow}
-                            onClick={(event) => {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              void onRemoveProject(project);
-                            }}
-                            className="rounded-full px-2.5 py-1 text-[11px] font-medium text-danger transition hover:bg-danger/8 disabled:opacity-45"
-                            title={`Remover ${project.name}`}
-                          >
-                            <LoadingLabel
-                              loading={removing}
-                              loadingText="Removendo…"
-                            >
-                              Remover
-                            </LoadingLabel>
-                          </button>
                         </div>
                       </div>
                     </li>
