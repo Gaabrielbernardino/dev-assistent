@@ -30,6 +30,18 @@ export class ProjectsController {
     return this.projectsService.list();
   }
 
+  /** Árvore de arquivos do projeto (caminhos relativos). */
+  @Get(':id/tree')
+  listTree(@Param('id') id: string): Promise<{
+    files: string[];
+    dirs: string[];
+    ignored: string[];
+    total: number;
+    truncated: boolean;
+  }> {
+    return this.projectsService.listProjectTree(id);
+  }
+
   /** Conteúdo de arquivo do projeto (caminho relativo). */
   @Get(':id/files')
   readFile(

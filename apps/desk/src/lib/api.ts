@@ -72,6 +72,20 @@ export function getProjectFile(projectIdOrSlug: string, filePath: string) {
   );
 }
 
+export type ProjectTree = {
+  files: string[];
+  dirs: string[];
+  ignored: string[];
+  total: number;
+  truncated: boolean;
+};
+
+export function getProjectTree(projectIdOrSlug: string) {
+  return request<ProjectTree>(
+    `/projects/${encodeURIComponent(projectIdOrSlug)}/tree`,
+  );
+}
+
 export type ProjectFileWriteResult = {
   path: string;
   size: number;
@@ -730,6 +744,8 @@ export type OrderChanges = {
   available: boolean;
   reason: string | null;
   live: boolean;
+  /** Diff acumula pedido(s) anterior(es) (retry/failover). */
+  inherited?: boolean;
   files: ChangedFile[];
   total: number;
   additions: number;
@@ -751,6 +767,14 @@ export function getOrderChangeDiff(id: string, filePath: string) {
   const q = new URLSearchParams({ path: filePath });
   return request<FileDiff>(
     `/orders/${encodeURIComponent(id)}/changes/diff?${q}`,
+  );
+}
+
+/** Atualiza o snapshot de arquivos do pedido após edição manual na mesa. */
+export function refreshOrderChanges(id: string) {
+  return request<Order>(
+    `/orders/${encodeURIComponent(id)}/changes/refresh`,
+    { method: "POST" },
   );
 }
 

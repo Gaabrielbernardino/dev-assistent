@@ -835,6 +835,8 @@ export class OrdersService implements OnModuleInit {
       },
     );
 
+    await this.copyChangesSnapshotsToChild(id, created.id);
+
     if (buildStepRef) {
       await this.linkOrderToBuildStep(buildStepRef, created.id);
     }
@@ -1119,12 +1121,15 @@ export class OrdersService implements OnModuleInit {
 
   /** Arquivos que o agente alterou neste pedido (árvore para o painel da Ask). */
   async changes(id: string): Promise<OrderChanges> {
+    const order = this.normalize(await this.getById(id));
+    const inherited = Boolean(order.retriedFromOrderId);
     const resolved = await this.resolveChangeRange(id);
     if ('reason' in resolved) {
       return {
         available: false,
         reason: resolved.reason,
         live: false,
+        inherited,
         files: [],
         total: 0,
         additions: 0,
@@ -1141,6 +1146,7 @@ export class OrdersService implements OnModuleInit {
         available: true,
         reason: null,
         live: resolved.live,
+        inherited,
         files: all.slice(0, MAX_CHANGED_FILES),
         total: all.length,
         additions: all.reduce((sum, f) => sum + (f.additions ?? 0), 0),
@@ -1154,6 +1160,7 @@ export class OrdersService implements OnModuleInit {
             ? error.message
             : 'Não foi possível listar os arquivos alterados',
         live: resolved.live,
+        inherited,
         files: [],
         total: 0,
         additions: 0,
@@ -1186,6 +1193,63 @@ export class OrdersService implements OnModuleInit {
     );
   }
 
+  /**
+   * Base da cadeia retry/failover (raiz mais antiga).
+   * Assim o diff acumula o que o pedido que falhou já tinha escrito.
+   */
+  private async findChainChangesBase(order: Order): Promise<string | null> {
+    let base = order.changesBaseTree ?? null;
+    let id: string | null = order.retriedFromOrderId ?? null;
+    let guard = 0;
+    while (id && guard < MAX_QUOTA_FAILOVERS + 8) {
+      guard += 1;
+      const parent: Order | null = await this.getById(id).catch(() => null);
+      if (!parent) break;
+      const normalized = this.normalize(parent);
+      if (normalized.changesBaseTree) {
+        base = normalized.changesBaseTree;
+      }
+      id = normalized.retriedFromOrderId;
+    }
+    return base;
+  }
+
+  /**
+   * Snapshot final mais próximo: o próprio pedido, senão o pai (falha anterior).
+   */
+  private async findNearestChangesResult(order: Order): Promise<string | null> {
+    if (order.changesResultTree) return order.changesResultTree;
+    let id: string | null = order.retriedFromOrderId ?? null;
+    let guard = 0;
+    while (id && guard < MAX_QUOTA_FAILOVERS + 8) {
+      guard += 1;
+      const parent: Order | null = await this.getById(id).catch(() => null);
+      if (!parent) break;
+      const normalized = this.normalize(parent);
+      if (normalized.changesResultTree) {
+        return normalized.changesResultTree;
+      }
+      id = normalized.retriedFromOrderId;
+    }
+    return null;
+  }
+
+  /** Copia base+resultado do pai para o filho (UI já mostra o diff acumulado). */
+  private async copyChangesSnapshotsToChild(
+    parentId: string,
+    childId: string,
+  ): Promise<void> {
+    const parent = this.normalize(await this.getById(parentId));
+    const base =
+      (await this.findChainChangesBase(parent)) ?? parent.changesBaseTree;
+    const result = parent.changesResultTree ?? null;
+    if (!base && !result) return;
+    await this.patchOrder(childId, {
+      changesBaseTree: base,
+      changesResultTree: result,
+    });
+  }
+
   private async resolveChangeRange(
     id: string,
   ): Promise<
@@ -1198,7 +1262,9 @@ export class OrdersService implements OnModuleInit {
     if (!project?.localPath) {
       return { reason: 'Projeto sem caminho local.' };
     }
-    if (!order.changesBaseTree) {
+
+    const from = await this.findChainChangesBase(order);
+    if (!from) {
       const notRun =
         !order.executionStartedAt ||
         order.status === 'needs_confirmation' ||
@@ -1209,28 +1275,55 @@ export class OrdersService implements OnModuleInit {
           : 'Sem snapshot de arquivos para este pedido (executado antes do rastreio ou fora de um repositório git).',
       };
     }
-    // Preferir worktree ao vivo (edição na mesa após o agente atualiza o diff).
-    const now = await captureWorktreeTree(project.localPath).catch(() => null);
-    if (now) {
+
+    // Em execução: base da cadeia → worktree ao vivo (inclui o que falhou).
+    if (order.status === 'running') {
+      const now = await captureWorktreeTree(project.localPath).catch(() => null);
+      if (!now) {
+        return { reason: 'Não foi possível ler o working tree agora.' };
+      }
       return {
         cwd: project.localPath,
-        from: order.changesBaseTree,
+        from,
         to: now,
         live: true,
       };
     }
-    if (order.status === 'running') {
-      return { reason: 'Não foi possível ler o working tree agora.' };
-    }
-    if (!order.changesResultTree) {
+
+    // Concluído / falhou / filho ainda sem run: resultado próprio ou do pai.
+    const to = await this.findNearestChangesResult(order);
+    if (!to) {
       return { reason: 'Snapshot final da execução indisponível.' };
     }
     return {
       cwd: project.localPath,
-      from: order.changesBaseTree,
-      to: order.changesResultTree,
+      from,
+      to,
       live: false,
     };
+  }
+
+  /**
+   * Após edição manual na mesa: atualiza o snapshot final do pedido
+   * para o worktree atual (diff/lista passam a incluir o save).
+   */
+  async refreshChangesResultTree(id: string): Promise<Order> {
+    const order = await this.getById(id);
+    if (!order.projectSlug) {
+      throw new ConflictException('Pedido sem projeto.');
+    }
+    if (!order.changesBaseTree) {
+      throw new ConflictException('Pedido sem snapshot de alterações.');
+    }
+    const project = await this.projectsService.getBySlug(order.projectSlug);
+    if (!project?.localPath) {
+      throw new ConflictException('Projeto sem caminho local.');
+    }
+    const tree = await this.captureResultTree(project.localPath);
+    if (!tree) {
+      throw new ConflictException('Não foi possível ler o working tree.');
+    }
+    return this.patchOrder(id, { changesResultTree: tree });
   }
 
   private async captureResultTree(localPath: string): Promise<string | null> {
@@ -2623,6 +2716,8 @@ export class OrdersService implements OnModuleInit {
           },
         },
       );
+
+      await this.copyChangesSnapshotsToChild(failedOrderId, created.id);
 
       if (failed.buildStepRef) {
         await this.linkOrderToBuildStep(failed.buildStepRef, created.id);

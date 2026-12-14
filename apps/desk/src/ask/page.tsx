@@ -69,6 +69,7 @@ import {
   cancelAgentBackendLogin,
   undoOrder,
   getOrderChanges,
+  refreshOrderChanges,
   getSessionConflicts,
   type AgentBackendId,
   type AgentBackendStatus,
@@ -288,6 +289,10 @@ function AskPageContent() {
   const [selectedDiffPath, setSelectedDiffPath] = useState<string | null>(null);
   /** Invalida lista/diff após save manual na mesa. */
   const [filesRefreshKey, setFilesRefreshKey] = useState(0);
+  /** ProjectFileView: true só quando veio do botão Editar do diff. */
+  const [projectFileStartEditing, setProjectFileStartEditing] = useState(false);
+  /** Após salvar, voltar ao OrderDiffView (só se o arquivo está no pedido). */
+  const [projectFileReturnToDiff, setProjectFileReturnToDiff] = useState(false);
   const [conflictView, setConflictView] = useState<{
     open: boolean;
     path: string | null;
@@ -979,6 +984,11 @@ function AskPageContent() {
       if (!keep) {
         setBuildOpen(false);
       }
+      // Diff/lista de arquivos é por pedido — limpa seleção do pedido anterior.
+      setSelectedDiffPath(null);
+      setSelectedProjectFile(null);
+      setProjectFileStartEditing(false);
+      setProjectFileReturnToDiff(false);
     }
     lastFocusedOrderIdRef.current = focusedOrderId;
   }, [focusedOrderId, order?.buildStepRef]);
@@ -2386,8 +2396,14 @@ function AskPageContent() {
     await submitUtterance(payload.text, source, payload.attachments);
   }
 
-  function openProjectFile(path: string) {
+  function openProjectFile(
+    path: string,
+    startEditing = false,
+    returnToDiff = false,
+  ) {
     setSelectedDiffPath(null);
+    setProjectFileStartEditing(startEditing);
+    setProjectFileReturnToDiff(returnToDiff);
     setSelectedProjectFile(path);
   }
 
@@ -3534,13 +3550,32 @@ function AskPageContent() {
             <ProjectFileView
               projectSlug={sessionsProjectSlug || order!.projectSlug!}
               path={selectedProjectFile}
-              onClose={() => setSelectedProjectFile(null)}
-              onSaved={() => setFilesRefreshKey((n) => n + 1)}
+              startEditing={projectFileStartEditing}
+              onClose={() => {
+                setSelectedProjectFile(null);
+                setProjectFileStartEditing(false);
+                setProjectFileReturnToDiff(false);
+              }}
+              onSaved={() => {
+                setFilesRefreshKey((n) => n + 1);
+                if (order?.id) {
+                  void refreshOrderChanges(order.id)
+                    .then((updated) => {
+                      setOrder((prev) =>
+                        prev?.id === updated.id ? updated : prev,
+                      );
+                      setFilesRefreshKey((n) => n + 1);
+                    })
+                    .catch(() => undefined);
+                }
+              }}
               onShowDiff={
-                order
+                order && projectFileReturnToDiff
                   ? () => {
                       const filePath = selectedProjectFile;
                       setSelectedProjectFile(null);
+                      setProjectFileStartEditing(false);
+                      setProjectFileReturnToDiff(false);
                       setSelectedDiffPath(filePath);
                     }
                   : undefined
@@ -3646,9 +3681,7 @@ function AskPageContent() {
               onEdit={
                 sessionsProjectSlug || order.projectSlug
                   ? () => {
-                      const filePath = selectedDiffPath;
-                      setSelectedDiffPath(null);
-                      setSelectedProjectFile(filePath);
+                      openProjectFile(selectedDiffPath, true, true);
                     }
                   : undefined
               }
@@ -4171,17 +4204,34 @@ function AskPageContent() {
         {hasDeskProject && order && !showProjectBootstrap && !buildOpen ? (
           <OrderFilesPanel
             order={order}
+            projectSlug={sessionsProjectSlug || order.projectSlug}
             selectedPath={selectedProjectFile ?? selectedDiffPath}
             refreshKey={filesRefreshKey}
             onSelectPath={(path) => {
               if (!path) {
                 setSelectedDiffPath(null);
                 setSelectedProjectFile(null);
+                setProjectFileStartEditing(false);
+                setProjectFileReturnToDiff(false);
                 return;
               }
-              // Clique no painel: diff do pedido; editar via botão no header.
+              // Aba Pedido: diff; Editar no header abre o editor.
               setSelectedProjectFile(null);
+              setProjectFileStartEditing(false);
+              setProjectFileReturnToDiff(false);
               setSelectedDiffPath((prev) => (prev === path ? null : path));
+            }}
+            onOpenProjectFile={(path, changedInOrder) => {
+              if (changedInOrder) {
+                // Mesmo fluxo do pedido: diff com +/- → Editar → Salvar.
+                setSelectedProjectFile(null);
+                setProjectFileStartEditing(false);
+                setProjectFileReturnToDiff(false);
+                setSelectedDiffPath(path);
+                return;
+              }
+              // Arquivo fora do pedido: view completa → Editar → Salvar.
+              openProjectFile(path, false, false);
             }}
           />
         ) : null}

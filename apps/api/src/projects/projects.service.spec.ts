@@ -175,6 +175,37 @@ describe('ProjectsService', () => {
     ).rejects.toThrow(/inválido/i);
   });
 
+  it('lists project tree with shallow node_modules', async () => {
+    const service = new ProjectsService();
+    const created = await service.createBlank({
+      name: 'tree-app',
+      parentPath: workspaceRoot,
+    });
+    await writeFile(path.join(created.localPath!, 'README.md'), '# hi\n', 'utf8');
+    await mkdir(path.join(created.localPath!, 'src'), { recursive: true });
+    await writeFile(
+      path.join(created.localPath!, 'src', 'main.ts'),
+      'export {}\n',
+      'utf8',
+    );
+    await mkdir(path.join(created.localPath!, 'node_modules', 'x'), {
+      recursive: true,
+    });
+    await writeFile(
+      path.join(created.localPath!, 'node_modules', 'x', 'index.js'),
+      '1\n',
+      'utf8',
+    );
+
+    const tree = await service.listProjectTree(created.slug);
+    expect(tree.files).toContain('README.md');
+    expect(tree.files).toContain('src/main.ts');
+    expect(tree.dirs).toContain('node_modules');
+    expect(tree.dirs).toContain('node_modules/x');
+    // shallow: não desce o conteúdo do pacote
+    expect(tree.files).not.toContain('node_modules/x/index.js');
+  });
+
   it('rejects content above the size ceiling', async () => {
     const service = new ProjectsService();
     const created = await service.createBlank({

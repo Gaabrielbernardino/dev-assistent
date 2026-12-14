@@ -310,6 +310,11 @@ export type OrderChanges = {
   reason: string | null;
   /** true quando comparado ao working tree atual (pedido em execução). */
   live: boolean;
+  /**
+   * Diff acumula pedido(s) anterior(es) da cadeia retry/failover
+   * (`retriedFromOrderId`).
+   */
+  inherited: boolean;
   files: ChangedFile[];
   /** Total real (files pode vir cortado em MAX_CHANGED_FILES). */
   total: number;

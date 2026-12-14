@@ -5,7 +5,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   access,
@@ -39,6 +39,33 @@ const execFileAsync = promisify(execFile);
 
 /** Teto de leitura/escrita de arquivo de projeto na mesa. */
 export const PROJECT_FILE_MAX_BYTES = 512 * 1024;
+
+/** Máximo de arquivos+pastas na árvore do projeto (painel Mesa). */
+export const PROJECT_TREE_MAX_FILES = 4000;
+
+/** Nunca listar na árvore da mesa. */
+const TREE_HIDDEN_DIRS = new Set(['.git']);
+
+/**
+ * Pastas pesadas: entram na árvore, mas só 1 nível de filhos
+ * (ex.: `node_modules/lodash`, sem descer o pacote inteiro).
+ */
+const TREE_SHALLOW_DIRS = new Set([
+  'node_modules',
+  '.next',
+  'dist',
+  'build',
+  'coverage',
+  '.turbo',
+  '.cache',
+  '__pycache__',
+  '.venv',
+  'venv',
+  'target',
+  '.idea',
+  '.vs',
+  '.pytest_cache',
+]);
 
 /**
  * Resolve caminho relativo seguro dentro de `root`.
@@ -548,6 +575,117 @@ export class ProjectsService {
     );
     if (!project) throw new NotFoundException('Projeto não encontrado');
     return normalize(project);
+  }
+
+  /**
+   * Lista arquivos/pastas do projeto (caminhos relativos).
+   * Pastas pesadas (node_modules, .git, …) aparecem com profundidade 1.
+   * `ignored` = paths cobertos pelo .gitignore (via `git check-ignore`).
+   */
+  async listProjectTree(idOrSlug: string): Promise<{
+    files: string[];
+    dirs: string[];
+    ignored: string[];
+    total: number;
+    truncated: boolean;
+  }> {
+    const project = await this.findProjectOrThrow(idOrSlug);
+    const root = await this.resolveExecutionPath(project);
+    const files: string[] = [];
+    const dirs: string[] = [];
+    let truncated = false;
+    let entryCount = 0;
+
+    const bump = (): boolean => {
+      entryCount += 1;
+      if (entryCount >= PROJECT_TREE_MAX_FILES) {
+        truncated = true;
+        return true;
+      }
+      return false;
+    };
+
+    async function walk(
+      dir: string,
+      relPrefix: string,
+      shallow: boolean,
+    ): Promise<void> {
+      if (truncated) return;
+      let entries;
+      try {
+        entries = await readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      entries.sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        if (truncated) return;
+        if (entry.name === '.' || entry.name === '..') continue;
+        const nextRel = relPrefix
+          ? `${relPrefix}/${entry.name}`
+          : entry.name;
+        const rel = nextRel.replace(/\\/g, '/');
+
+        if (entry.isDirectory()) {
+          if (TREE_HIDDEN_DIRS.has(entry.name)) continue;
+          dirs.push(rel);
+          if (bump()) return;
+          if (shallow) continue;
+          const childShallow = TREE_SHALLOW_DIRS.has(entry.name);
+          await walk(path.join(dir, entry.name), nextRel, childShallow);
+          continue;
+        }
+        if (!entry.isFile()) continue;
+        if (shallow) continue;
+        files.push(rel);
+        if (bump()) return;
+      }
+    }
+
+    await walk(root, '', false);
+    const ignored = await this.collectGitIgnored(root, [...dirs, ...files]);
+    return {
+      files,
+      dirs,
+      ignored,
+      total: files.length + dirs.length,
+      truncated,
+    };
+  }
+
+  /** Paths ignorados pelo git (gitignore / exclude). */
+  private collectGitIgnored(
+    cwd: string,
+    paths: string[],
+  ): Promise<string[]> {
+    if (paths.length === 0) return Promise.resolve([]);
+    return new Promise((resolve) => {
+      const child = spawn('git', ['check-ignore', '-z', '--stdin'], {
+        cwd,
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'ignore'],
+      });
+      let stdout = '';
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => {
+        stdout += chunk;
+      });
+      child.on('error', () => resolve([]));
+      child.on('close', () => {
+        resolve(
+          stdout
+            .split('\0')
+            .map((p) => p.trim().replace(/\\/g, '/'))
+            .filter(Boolean),
+        );
+      });
+      try {
+        child.stdin.write(`${paths.join('\0')}\0`);
+        child.stdin.end();
+      } catch {
+        resolve([]);
+      }
+    });
   }
 
   /**

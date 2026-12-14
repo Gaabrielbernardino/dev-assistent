@@ -7,6 +7,7 @@ export function ProjectFileView({
   onClose,
   onShowDiff,
   onSaved,
+  startEditing = false,
 }: {
   projectSlug: string;
   path: string;
@@ -15,6 +16,8 @@ export function ProjectFileView({
   onShowDiff?: () => void;
   /** Após gravar no disco — pai invalida painel/diff. */
   onSaved?: () => void;
+  /** true = já entra editando (vindo do botão Editar do diff). */
+  startEditing?: boolean;
 }) {
   const [content, setContent] = useState<string>("");
   const [baseline, setBaseline] = useState<string>("");
@@ -24,11 +27,13 @@ export function ProjectFileView({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
+  const [editing, setEditing] = useState(startEditing);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const savedTimerRef = useRef<number | undefined>(undefined);
 
   const dirty = !truncated && content !== baseline;
-  const readOnly = truncated;
+  const forceReadOnly = truncated;
+  const showEditor = editing && !forceReadOnly;
 
   useEffect(() => {
     let cancelled = false;
@@ -39,6 +44,7 @@ export function ProjectFileView({
     setContent("");
     setBaseline("");
     setTruncated(false);
+    setEditing(startEditing);
     void getProjectFile(projectSlug, path)
       .then((file) => {
         if (cancelled) return;
@@ -58,7 +64,7 @@ export function ProjectFileView({
     return () => {
       cancelled = true;
     };
-  }, [projectSlug, path]);
+  }, [projectSlug, path, startEditing]);
 
   useEffect(() => {
     return () => {
@@ -67,22 +73,24 @@ export function ProjectFileView({
   }, []);
 
   useEffect(() => {
-    if (loading || error || readOnly) return;
+    if (loading || error || !showEditor) return;
     const el = textareaRef.current;
     if (!el) return;
     el.focus();
-  }, [loading, error, readOnly, path]);
+  }, [loading, error, showEditor, path]);
 
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const contentRef = useRef(content);
   contentRef.current = content;
-  const readOnlyRef = useRef(readOnly);
-  readOnlyRef.current = readOnly;
+  const forceReadOnlyRef = useRef(forceReadOnly);
+  forceReadOnlyRef.current = forceReadOnly;
   const savingRef = useRef(saving);
   savingRef.current = saving;
   const baselineRef = useRef(baseline);
   baselineRef.current = baseline;
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
 
   function requestClose() {
     if (dirtyRef.current) {
@@ -95,7 +103,9 @@ export function ProjectFileView({
   }
 
   async function save() {
-    if (readOnlyRef.current || savingRef.current) return;
+    if (forceReadOnlyRef.current || savingRef.current || !editingRef.current) {
+      return;
+    }
     const next = contentRef.current;
     if (next === baselineRef.current) return;
     setSaving(true);
@@ -109,6 +119,7 @@ export function ProjectFileView({
         onShowDiff();
         return;
       }
+      setEditing(false);
       setSavedFlash(true);
       if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
       savedTimerRef.current = window.setTimeout(() => {
@@ -127,6 +138,15 @@ export function ProjectFileView({
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") {
         event.preventDefault();
+        if (editingRef.current && dirtyRef.current) {
+          requestClose();
+          return;
+        }
+        if (editingRef.current && !onShowDiff) {
+          setEditing(false);
+          setContent(baselineRef.current);
+          return;
+        }
         requestClose();
         return;
       }
@@ -141,18 +161,22 @@ export function ProjectFileView({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- handlers via refs
-  }, [projectSlug, path, onClose]);
+  }, [projectSlug, path, onClose, onShowDiff]);
+
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line/70 bg-surface/70 px-4 py-3 backdrop-blur-xl sm:px-6">
         <div className="min-w-0">
           <p className="ui-eyebrow">
-            {readOnly
+            {forceReadOnly
               ? "Arquivo do projeto"
-              : dirty
-                ? "Editando · não salvo"
-                : "Editando"}
+              : showEditor
+                ? dirty
+                  ? "Editando · não salvo"
+                  : "Editando"
+                : "Arquivo completo"}
           </p>
           <p
             className="mt-0.5 truncate font-mono text-sm font-medium text-fg"
@@ -182,7 +206,17 @@ export function ProjectFileView({
               Diff
             </button>
           ) : null}
-          {!readOnly ? (
+          {!forceReadOnly && !showEditor ? (
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              disabled={loading || Boolean(error)}
+              className="ui-btn ui-btn-primary ui-btn-sm shrink-0"
+            >
+              Editar
+            </button>
+          ) : null}
+          {showEditor ? (
             <button
               type="button"
               onClick={() => void save()}
@@ -223,29 +257,26 @@ export function ProjectFileView({
             recorte parcial).
           </p>
         ) : null}
-        {!loading && !error && readOnly ? (
+        {!loading && !error && !showEditor ? (
           <div className="font-mono text-[12px] leading-5">
             {content.length === 0 ? (
               <p className="px-6 py-10 text-sm text-fg-muted">Arquivo vazio.</p>
             ) : (
-              content
-                .replace(/\r\n/g, "\n")
-                .split("\n")
-                .map((line, index) => (
-                  <div
-                    key={`${index}-${line.slice(0, 24)}`}
-                    className="grid grid-cols-[3.25rem_minmax(0,1fr)] whitespace-pre-wrap break-all text-fg/85"
-                  >
-                    <span className="select-none border-r border-line/60 px-2 py-0.5 text-right text-[10px] tabular-nums text-fg/35">
-                      {index + 1}
-                    </span>
-                    <span className="px-3 py-0.5">{line || " "}</span>
-                  </div>
-                ))
+              lines.map((line, index) => (
+                <div
+                  key={`${index}-${line.slice(0, 24)}`}
+                  className="grid grid-cols-[3.25rem_minmax(0,1fr)] whitespace-pre-wrap break-all text-fg/85"
+                >
+                  <span className="select-none border-r border-line/60 px-2 py-0.5 text-right text-[10px] tabular-nums text-fg/35">
+                    {index + 1}
+                  </span>
+                  <span className="px-3 py-0.5">{line || " "}</span>
+                </div>
+              ))
             )}
           </div>
         ) : null}
-        {!loading && !error && !readOnly ? (
+        {!loading && !error && showEditor ? (
           <textarea
             ref={textareaRef}
             value={content}
