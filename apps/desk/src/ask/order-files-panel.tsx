@@ -401,7 +401,6 @@ export function OrderFilesPanel({
                   dirs={tree.dirs ?? []}
                   ignoredPaths={tree.ignored ?? []}
                   selectedPath={selectedPath}
-                  changedPaths={changedSet}
                   filter={treeFilter}
                   expandedPaths={treeExpanded}
                   onExpandedChange={setTreeExpanded}

@@ -130,7 +130,9 @@ function SettingRow({
         </p>
         {dangerOff && !checked ? (
           <p className="mt-2 text-xs text-warning">
-            Atenção: ações destrutivas podem rodar sem perguntar.
+            Atenção: ações destrutivas podem rodar sem perguntar. Pedidos
+            ambíguos (ação não reconhecida) e portões de etapa ainda pedem
+            confirmação.
           </p>
         ) : null}
       </div>
@@ -447,7 +449,7 @@ export default function SettingsPage() {
               />
               <SettingRow
                 title="Popup nativo de confirmação"
-                description="No app desktop, mostra um popup always-on-top quando uma decisão é necessária — mesmo com outra janela em foco."
+                description="Abre automaticamente o popup de decisão (janela always-on-top no desktop ou modal). Desligado, a decisão fica apenas no card da mesa."
                 checked={settings.nativeDecisionPopup}
                 busy={busy}
                 onChange={(next) => void patch({ nativeDecisionPopup: next })}

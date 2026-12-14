@@ -127,9 +127,48 @@ _GIT_REMOTE_HINT = re.compile(
     re.I,
 )
 
+# Comandos diretos de git/pacote não devem cair em unknown_intent.
+_CHAINED_CMD_RE = re.compile(r"(&&|\|\||;|\n)")
+_DIRECT_GIT_READ_RE = re.compile(
+    r"^\s*git\s+(status|diff|log|show|rev-parse|stash\s+list)\b|"
+    r"^\s*git\s+branch(?:\s+(?!-[dD]\b|--delete\b).*)?$",
+    re.I,
+)
+_DIRECT_GIT_HIGH_IMPACT_RE = re.compile(
+    r"^\s*git\s+(reset|rebase|restore|checkout|pull|cherry-pick|remote|"
+    r"branch\s+(?:-[dD]|--delete)|stash\s+(?:drop|clear|pop))\b",
+    re.I,
+)
+_DIRECT_GIT_SAFE_WRITE_RE = re.compile(
+    r"^\s*git\s+(add|fetch|stash(?:\s+push)?)\b",
+    re.I,
+)
+_DIRECT_PKG_RE = re.compile(
+    r"^\s*(npm|yarn|pnpm|bun|pip|pip3|cargo|dotnet|go)\s+"
+    r"(install|i|add|ci|update|upgrade|remove|uninstall|rm)\b",
+    re.I,
+)
+
 
 def _detect_intent(utterance: str) -> tuple[Intent, float]:
     normalized = _normalize(utterance)
+
+    # Comandos diretos claros (sem encadeamento) não caem em unknown_intent.
+    if not _CHAINED_CMD_RE.search(normalized):
+        if _DIRECT_GIT_HIGH_IMPACT_RE.search(normalized):
+            if re.search(
+                r"\b(branch\s+(?:-[dD]|--delete)|stash\s+(?:drop|clear))\b",
+                normalized,
+                re.I,
+            ):
+                return "delete", 0.9
+            return "implement", 0.9
+        if _DIRECT_GIT_READ_RE.search(normalized):
+            return "review", 0.9
+        if _DIRECT_GIT_SAFE_WRITE_RE.search(normalized):
+            return "implement", 0.9
+        if _DIRECT_PKG_RE.search(normalized):
+            return "implement", 0.9
 
     # UX/UI ("apagar o texto ao enviar", "enviar com Enter") nunca é delete.
     if _UI_CHANGE.search(normalized) and re.search(
@@ -159,6 +198,8 @@ def _detect_intent(utterance: str) -> tuple[Intent, float]:
 
 def _is_high_impact(intent: Intent, utterance: str) -> bool:
     if intent in HIGH_IMPACT_INTENTS:
+        return True
+    if _DIRECT_GIT_HIGH_IMPACT_RE.search(_normalize(utterance)):
         return True
     return bool(
         re.search(

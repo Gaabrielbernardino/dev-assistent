@@ -310,6 +310,7 @@ function AskPageContent() {
   const [telemetryBusy, setTelemetryBusy] = useState(false);
   const decisionPromptOrderIdRef = useRef<string | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
+  const [appSettingsLoaded, setAppSettingsLoaded] = useState(false);
   const [namingSession, setNamingSession] = useState(false);
   const [sessionToRemove, setSessionToRemove] = useState<{
     id: string;
@@ -610,7 +611,10 @@ function AskPageContent() {
       .then((next) => {
         if (!cancelled) setAppSettings(next);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setAppSettingsLoaded(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -783,32 +787,41 @@ function AskPageContent() {
         "",
     );
     setConfirmCommitMessage(order.commitMessage ?? "");
-    const useNative =
-      canShowNativeDecisionPrompt() &&
-      (appSettings?.nativeDecisionPopup ?? true);
-    setDecisionDialogOpen(!useNative);
   }, [order, session?.activeProjectSlug, projects]);
 
   useEffect(() => {
     if (!order || order.status !== "needs_confirmation" || order.userAsk) return;
+    if (!appSettingsLoaded) return;
     if (decisionPromptOrderIdRef.current === order.id) return;
     const orderId = order.id;
     decisionPromptOrderIdRef.current = orderId;
 
+    const allowPopup = appSettings?.nativeDecisionPopup ?? true;
+    if (!allowPopup) {
+      // Popup automático desabilitado: mantém decisão apenas no card inline da mesa.
+      setDecisionDialogOpen(false);
+      return;
+    }
+
     void (async () => {
-      const useNative =
-        canShowNativeDecisionPrompt() &&
-        (appSettings?.nativeDecisionPopup ?? true);
+      const useNative = canShowNativeDecisionPrompt() && allowPopup;
       if (!useNative) {
         setDecisionDialogOpen(true);
         return;
       }
+      setDecisionDialogOpen(false);
       const result = await openNativeDecisionForOrder(order);
       if (decisionPromptOrderIdRef.current !== orderId) return;
       await applyNativeDecisionResult(result, order);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [order?.id, order?.status, order?.userAsk]);
+  }, [
+    order?.id,
+    order?.status,
+    order?.userAsk,
+    appSettingsLoaded,
+    appSettings?.nativeDecisionPopup,
+  ]);
 
   /** Só auto-foca o filho uma vez, após ver a falha no poll — não trava clique no pedido/sessão falhos. */
   const pendingFailoverFocusRef = useRef<string | null>(null);
@@ -3918,13 +3931,49 @@ function AskPageContent() {
                           ) : null}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void reopenDecisionPrompt()}
-                        className="ui-btn ui-btn-primary ui-btn-sm shrink-0"
-                      >
-                        Abrir
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {!orderNeedsCommitMessage(order) &&
+                        Boolean(
+                          confirmProjectSlug.trim() ||
+                            order.projectSlug ||
+                            session?.activeProjectSlug,
+                        ) ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void onReject()}
+                              className="ui-btn ui-btn-ghost ui-btn-sm"
+                            >
+                              Recusar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void onConfirm()}
+                              className="ui-btn ui-btn-primary ui-btn-sm"
+                            >
+                              Confirmar
+                            </button>
+                          </>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => void reopenDecisionPrompt()}
+                          className={`ui-btn ui-btn-sm ${
+                            !orderNeedsCommitMessage(order) &&
+                            Boolean(
+                              confirmProjectSlug.trim() ||
+                                order.projectSlug ||
+                                session?.activeProjectSlug,
+                            )
+                              ? "ui-btn-secondary"
+                              : "ui-btn-primary"
+                          }`}
+                        >
+                          Abrir
+                        </button>
+                      </div>
                     </div>
                   ) : null}
 

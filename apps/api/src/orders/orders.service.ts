@@ -441,6 +441,7 @@ export class OrdersService implements OnModuleInit {
     let executionState = this.executionStateForStatus(status);
 
     // A configuração dispensa só o gate de alto impacto; ambiguidade sempre confirma.
+    let dispensedHighImpact = false;
     if (
       status === 'needs_confirmation' &&
       !settings.requireHighImpactConfirmation &&
@@ -452,15 +453,19 @@ export class OrdersService implements OnModuleInit {
       message =
         'Confirmação dispensada nas configurações (alto impacto).';
       executionState = this.executionStateForStatus(status);
+      dispensedHighImpact = true;
     }
 
     // Soft-gate da metodologia: etapa atual não permite esta ação → confirma.
+    // Quando o gate de alto impacto foi dispensado nas configurações, não
+    // re-bloqueia a mesma ação (ex.: deploy) via soft-gate de etapa.
     let interpretationErrorCode = interpreted.interpretationErrorCode ?? null;
     if (
       status === 'accepted_stub' &&
       interpreted.projectSlug &&
       !options.buildStepRef &&
-      !options.skipStageGate
+      !options.skipStageGate &&
+      !dispensedHighImpact
     ) {
       const project = await this.projectsService.getBySlug(interpreted.projectSlug);
       const allow = allowForIntent(interpreted.intent);
