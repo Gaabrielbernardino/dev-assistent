@@ -1,5 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  TreeFolder,
+  TreeItem,
+  TreeList,
+  TreeView,
+} from "@/components/ui/animated-file-tree";
 import { ProjectEntryIcon } from "./project-entry-icon";
 
 export type FileTreeNode = {
@@ -150,122 +162,59 @@ function ancestorsOf(filePath: string): string[] {
   return dirs;
 }
 
-function TreeRow({
-  node,
-  depth,
-  expanded,
-  selectedPath,
-  onToggle,
-  onOpenFile,
-}: {
-  node: FileTreeNode;
-  depth: number;
-  expanded: Set<string>;
-  selectedPath: string | null;
-  onToggle: (path: string) => void;
-  onOpenFile: (path: string) => void;
-}) {
-  const isDir = node.kind === "dir";
-  const open = isDir && expanded.has(node.path);
-  const selected = !isDir && selectedPath === node.path;
-  const ignored = Boolean(node.ignored);
-  const pad = 6 + depth * 12;
-  const rowRef = useRef<HTMLButtonElement | null>(null);
-
-  useEffect(() => {
-    if (!selected || !rowRef.current) return;
-    // Espera pastas ancestrais expandirem no DOM.
-    // Duplo rAF: pastas ancestrais já expandiram no layout.
-    let cancelled = false;
-    const outer = window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        if (cancelled || !rowRef.current) return;
-        rowRef.current.scrollIntoView({
-          block: "center",
-          inline: "nearest",
-          behavior: "smooth",
-        });
-      });
-    });
-    return () => {
-      cancelled = true;
-      window.cancelAnimationFrame(outer);
-    };
-  }, [selected, selectedPath, expanded]);
-
-  return (
-    <li>
-      <button
-        ref={rowRef}
-        type="button"
-        onClick={() => {
-          if (isDir) onToggle(node.path);
-          else onOpenFile(node.path);
-        }}
-        className={`flex w-full items-center gap-1 rounded-md py-1 pr-2 text-left transition hover:bg-[var(--glass-hover)] ${
-          selected ? "bg-subtle ring-1 ring-fg/15" : ""
-        } ${ignored ? "opacity-55" : ""}`}
-        style={{ paddingLeft: pad }}
-        title={ignored ? `${node.path} (gitignore)` : node.path}
-        data-selected={selected ? "true" : undefined}
-        data-ignored={ignored ? "true" : undefined}
-      >
-        <span className="flex h-4 w-3 shrink-0 items-center justify-center text-fg/40">
-          {isDir ? (
-            open ? (
-              <ChevronDown size={12} strokeWidth={1.75} aria-hidden />
-            ) : (
-              <ChevronRight size={12} strokeWidth={1.75} aria-hidden />
-            )
-          ) : (
-            <span className="w-3" aria-hidden />
-          )}
-        </span>
-        <span
-          className={`flex h-4 w-4 shrink-0 items-center justify-center ${
-            ignored ? "opacity-70" : ""
-          }`}
-        >
+function renderNode(
+  node: FileTreeNode,
+  expanded: Set<string>,
+  onToggle: (path: string, open: boolean) => void,
+): ReactNode {
+  if (node.kind === "dir") {
+    const open = expanded.has(node.path);
+    return (
+      <TreeFolder
+        key={`d:${node.path}`}
+        id={`dir:${node.path}`}
+        label={node.label}
+        leading={
           <ProjectEntryIcon
             path={node.path}
             label={node.label}
-            kind={node.kind}
+            kind="dir"
             open={open}
           />
-        </span>
-        <span
-          className={`min-w-0 flex-1 truncate font-mono text-[11px] ${
-            ignored
-              ? "italic text-fg/45"
-              : isDir
-                ? "font-medium text-fg/90"
-                : "text-fg/80"
-          }`}
-        >
-          {node.label}
-        </span>
-        {ignored ? (
-          <span className="shrink-0 font-mono text-[9px] italic text-fg/35">
-            ignore
-          </span>
-        ) : null}
-      </button>
-      {isDir && open && node.children && node.children.length > 0 ? (
-        <ul className="m-0 list-none p-0">
-          {node.children.map((child) => (
-            <TreeRow
-              key={`${child.kind}:${child.path}`}
-              node={child}
-              depth={depth + 1}
-              expanded={expanded}
-              selectedPath={selectedPath}
-              onToggle={onToggle}
-              onOpenFile={onOpenFile}
-            />
-          ))}
-        </ul>
-      ) : null}
-    </li>
+        }
+        expanded={open}
+        onExpandedChange={(next) => onToggle(node.path, next)}
+        className={node.ignored ? "opacity-55" : undefined}
+        title={node.ignored ? `${node.path} (gitignore)` : node.path}
+      >
+        {(node.children ?? []).map((child) =>
+          renderNode(child, expanded, onToggle),
+        )}
+      </TreeFolder>
+    );
+  }
+
+  return (
+    <TreeItem
+      key={`f:${node.path}`}
+      id={node.path}
+      label={node.label}
+      leading={
+        <ProjectEntryIcon
+          path={node.path}
+          label={node.label}
+          kind="file"
+        />
+      }
+      badge={node.ignored ? "ignore" : undefined}
+      badgeClassName={
+        node.ignored
+          ? "bg-transparent px-0 font-mono text-[9px] italic normal-case tracking-normal text-fg/35"
+          : undefined
+      }
+      className={node.ignored ? "opacity-55" : undefined}
+      title={node.ignored ? `${node.path} (gitignore)` : node.path}
+    />
   );
 }
 
@@ -312,11 +261,17 @@ export function ProjectFileTree({
     () => new Set(),
   );
   const expanded = expandedPaths ?? localExpanded;
+  const treeRootRef = useRef<HTMLDivElement | null>(null);
+  const onExpandedChangeRef = useRef(onExpandedChange);
+  onExpandedChangeRef.current = onExpandedChange;
 
-  function commitExpanded(next: Set<string>) {
-    if (onExpandedChange) onExpandedChange(next);
-    else setLocalExpanded(next);
-  }
+  const commitExpanded = useCallback(
+    (next: Set<string>) => {
+      if (onExpandedChangeRef.current) onExpandedChangeRef.current(next);
+      else setLocalExpanded(next);
+    },
+    [],
+  );
 
   // Só auto-abre: ancestrais do arquivo aberto no diff/editor.
   useEffect(() => {
@@ -355,16 +310,59 @@ export function ProjectFileTree({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- só ao digitar filtro
   }, [filter, roots]);
 
-  function toggle(path: string) {
-    const next = new Set(expanded);
-    if (next.has(path)) next.delete(path);
-    else next.add(path);
-    commitExpanded(next);
-  }
+  useEffect(() => {
+    if (!selectedPath || !treeRootRef.current) return;
+    const escape =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape
+        : (value: string) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    let cancelled = false;
+    const outer = window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        if (cancelled || !treeRootRef.current) return;
+        const el = treeRootRef.current.querySelector(
+          `[data-tree-item="true"][data-tree-id="${escape(selectedPath)}"]`,
+        );
+        el?.scrollIntoView({
+          block: "nearest",
+          inline: "nearest",
+          behavior: "auto",
+        });
+      });
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(outer);
+    };
+  }, [selectedPath, expanded]);
 
-  function collapseAll() {
+  const setFolderOpen = useCallback(
+    (path: string, open: boolean) => {
+      const prev = expandedPaths ?? localExpanded;
+      const next = new Set(prev);
+      if (open) next.add(path);
+      else next.delete(path);
+      commitExpanded(next);
+    },
+    [commitExpanded, expandedPaths, localExpanded],
+  );
+
+  const collapseAll = useCallback(() => {
     commitExpanded(new Set());
-  }
+  }, [commitExpanded]);
+
+  const onOpenFileRef = useRef(onOpenFile);
+  onOpenFileRef.current = onOpenFile;
+
+  const handleSelect = useCallback((id: string) => {
+    if (id.startsWith("dir:")) return;
+    onOpenFileRef.current(id);
+  }, []);
+
+  const treeNodes = useMemo(
+    () => roots.map((node) => renderNode(node, expanded, setFolderOpen)),
+    [roots, expanded, setFolderOpen],
+  );
 
   if (roots.length === 0) {
     return (
@@ -380,7 +378,7 @@ export function ProjectFileTree({
   }
 
   return (
-    <div className="flex min-h-0 flex-col">
+    <div ref={treeRootRef} className="flex min-h-0 flex-col">
       <div className="mb-1 flex justify-end px-1">
         <button
           type="button"
@@ -391,19 +389,14 @@ export function ProjectFileTree({
           Recolher
         </button>
       </div>
-      <ul className="m-0 list-none p-0">
-        {roots.map((node) => (
-          <TreeRow
-            key={`${node.kind}:${node.path}`}
-            node={node}
-            depth={0}
-            expanded={expanded}
-            selectedPath={selectedPath}
-            onToggle={toggle}
-            onOpenFile={onOpenFile}
-          />
-        ))}
-      </ul>
+      <TreeView
+        variant="line"
+        activeColor="text-accent"
+        selectedId={selectedPath}
+        onSelect={handleSelect}
+      >
+        <TreeList>{treeNodes}</TreeList>
+      </TreeView>
     </div>
   );
 }
