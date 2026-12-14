@@ -59,3 +59,9 @@ export type SetProjectStageDto = {
   /** Confirma sugestão inferida (senão conta como escolha explícita). */
   fromSuggestion?: boolean;
 };
+
+/** Grava arquivo de texto no localPath do projeto (caminho relativo). */
+export type WriteProjectFileDto = {
+  path: string;
+  content: string;
+};

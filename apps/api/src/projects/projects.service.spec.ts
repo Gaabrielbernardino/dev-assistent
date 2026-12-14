@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFile } from 'node:child_process';
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { ProjectsService } from './projects.service.js';
+import {
+  PROJECT_FILE_MAX_BYTES,
+  ProjectsService,
+} from './projects.service.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -106,5 +109,85 @@ describe('ProjectsService', () => {
     expect(created.slug).toBe('cloned-app');
     expect(created.localPath).toBe(path.join(parent, 'cloned-app'));
     await access(path.join(created.localPath!, 'README.md'));
+  });
+
+  it('writes and rereads .env on the project disk', async () => {
+    const service = new ProjectsService();
+    const created = await service.createBlank({
+      name: 'env-app',
+      parentPath: workspaceRoot,
+    });
+    await writeFile(
+      path.join(created.localPath!, '.env'),
+      'FOO=1\n',
+      'utf8',
+    );
+
+    const written = await service.writeProjectFile(created.slug, {
+      path: '.env',
+      content: 'API_KEY=secret\nFOO=2\n',
+    });
+    expect(written.path).toBe('.env');
+    expect(written.size).toBeGreaterThan(0);
+
+    const disk = await readFile(path.join(created.localPath!, '.env'), 'utf8');
+    expect(disk).toBe('API_KEY=secret\nFOO=2\n');
+
+    const read = await service.readProjectFile(created.slug, '.env');
+    expect(read.content).toBe('API_KEY=secret\nFOO=2\n');
+    expect(read.truncated).toBe(false);
+  });
+
+  it('creates a missing file and parent dirs', async () => {
+    const service = new ProjectsService();
+    const created = await service.createBlank({
+      name: 'new-file-app',
+      parentPath: workspaceRoot,
+    });
+
+    const written = await service.writeProjectFile(created.slug, {
+      path: 'config/local.env',
+      content: 'KEY=value\n',
+    });
+    expect(written.path).toBe('config/local.env');
+    await access(path.join(created.localPath!, 'config', 'local.env'));
+  });
+
+  it('blocks path traversal and absolute paths on write', async () => {
+    const service = new ProjectsService();
+    const created = await service.createBlank({
+      name: 'safe-app',
+      parentPath: workspaceRoot,
+    });
+
+    await expect(
+      service.writeProjectFile(created.slug, {
+        path: '../outside.env',
+        content: 'x',
+      }),
+    ).rejects.toThrow(/inválido|fora/i);
+
+    await expect(
+      service.writeProjectFile(created.slug, {
+        path: path.resolve(workspaceRoot, 'abs.env'),
+        content: 'x',
+      }),
+    ).rejects.toThrow(/inválido/i);
+  });
+
+  it('rejects content above the size ceiling', async () => {
+    const service = new ProjectsService();
+    const created = await service.createBlank({
+      name: 'big-app',
+      parentPath: workspaceRoot,
+    });
+    const tooBig = 'a'.repeat(PROJECT_FILE_MAX_BYTES + 1);
+
+    await expect(
+      service.writeProjectFile(created.slug, {
+        path: 'huge.txt',
+        content: tooBig,
+      }),
+    ).rejects.toThrow(/limite/i);
   });
 });

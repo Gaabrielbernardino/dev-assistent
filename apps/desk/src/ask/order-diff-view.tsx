@@ -179,10 +179,16 @@ export function OrderDiffView({
   orderId,
   path,
   onClose,
+  onEdit,
+  refreshKey = 0,
 }: {
   orderId: string;
   path: string;
   onClose: () => void;
+  /** Abre o editor de texto no worktree (mesma path). */
+  onEdit?: () => void;
+  /** Incrementa após save na mesa para refetch do patch. */
+  refreshKey?: number;
 }) {
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [loading, setLoading] = useState(true);
@@ -215,7 +221,7 @@ export function OrderDiffView({
     return () => {
       cancelled = true;
     };
-  }, [orderId, path]);
+  }, [orderId, path, refreshKey]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -278,13 +284,24 @@ export function OrderDiffView({
             {path}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="ui-btn ui-btn-sm shrink-0 border border-line bg-subtle text-fg hover:bg-[var(--glass-hover)]"
-        >
-          Fechar
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          {onEdit ? (
+            <button
+              type="button"
+              onClick={onEdit}
+              className="ui-btn ui-btn-primary ui-btn-sm shrink-0"
+            >
+              Editar
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={onClose}
+            className="ui-btn ui-btn-sm shrink-0 border border-line bg-subtle text-fg hover:bg-[var(--glass-hover)]"
+          >
+            Fechar
+          </button>
+        </div>
       </div>
 
       <div className="relative min-h-0 flex-1">

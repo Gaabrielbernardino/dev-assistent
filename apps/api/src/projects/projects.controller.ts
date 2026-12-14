@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import type {
@@ -16,6 +17,7 @@ import type {
   Project,
   SetProjectStageDto,
   UpdateProjectDto,
+  WriteProjectFileDto,
 } from './project.types.js';
 import { ProjectsService } from './projects.service.js';
 
@@ -40,6 +42,15 @@ export class ProjectsController {
     size: number;
   }> {
     return this.projectsService.readProjectFile(id, filePath ?? '');
+  }
+
+  /** Grava arquivo de texto no disco do projeto (cria se não existir). */
+  @Put(':id/files')
+  writeFile(
+    @Param('id') id: string,
+    @Body() body: WriteProjectFileDto,
+  ): Promise<{ path: string; size: number }> {
+    return this.projectsService.writeProjectFile(id, body ?? { path: '', content: '' });
   }
 
   @Post()

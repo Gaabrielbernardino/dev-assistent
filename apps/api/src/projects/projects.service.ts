@@ -7,7 +7,15 @@ import {
 } from '@nestjs/common';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
+import {
+  access,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { isAgentBackendId } from '../agent/backend.js';
@@ -23,10 +31,41 @@ import type {
   Project,
   SetProjectStageDto,
   UpdateProjectDto,
+  WriteProjectFileDto,
 } from './project.types.js';
 import { ProjectsStore } from './projects.store.js';
 
 const execFileAsync = promisify(execFile);
+
+/** Teto de leitura/escrita de arquivo de projeto na mesa. */
+export const PROJECT_FILE_MAX_BYTES = 512 * 1024;
+
+/**
+ * Resolve caminho relativo seguro dentro de `root`.
+ * Bloqueia absoluto, NUL, `..` e path traversal.
+ */
+export function resolveSafeProjectFilePath(
+  root: string,
+  relativePath: string,
+): { absolute: string; cleaned: string } {
+  const raw = relativePath?.trim().replace(/\\/g, '/') ?? '';
+  if (!raw || raw.includes('\0') || path.isAbsolute(raw)) {
+    throw new BadRequestException('Caminho de arquivo inválido');
+  }
+  const cleaned = raw.replace(/^\.\//, '');
+  if (
+    cleaned.split('/').some((part) => part === '..' || part === '') ||
+    cleaned.includes('..')
+  ) {
+    throw new BadRequestException('Caminho de arquivo inválido');
+  }
+  const absolute = path.resolve(root, cleaned);
+  const rel = path.relative(root, absolute);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new BadRequestException('Arquivo fora do projeto');
+  }
+  return { absolute, cleaned: cleaned.replace(/\\/g, '/') };
+}
 
 function slugify(value: string): string {
   return value
@@ -502,6 +541,15 @@ export class ProjectsService {
     return updated;
   }
 
+  private async findProjectOrThrow(idOrSlug: string): Promise<Project> {
+    const projects = await this.store.readAll();
+    const project = projects.find(
+      (item) => item.id === idOrSlug || item.slug === idOrSlug,
+    );
+    if (!project) throw new NotFoundException('Projeto não encontrado');
+    return normalize(project);
+  }
+
   /**
    * Lê arquivo de texto do disco do projeto (caminho relativo).
    * Bloqueia path traversal e binários grandes.
@@ -515,44 +563,29 @@ export class ProjectsService {
     truncated: boolean;
     size: number;
   }> {
-    const projects = await this.store.readAll();
-    const project = projects.find(
-      (item) => item.id === idOrSlug || item.slug === idOrSlug,
+    const project = await this.findProjectOrThrow(idOrSlug);
+    const root = await this.resolveExecutionPath(project);
+    const { absolute, cleaned } = resolveSafeProjectFilePath(
+      root,
+      relativePath,
     );
-    if (!project) throw new NotFoundException('Projeto não encontrado');
-    const root = await this.resolveExecutionPath(normalize(project));
-    const raw = relativePath?.trim().replace(/\\/g, '/') ?? '';
-    if (!raw || raw.includes('\0') || path.isAbsolute(raw)) {
-      throw new BadRequestException('Caminho de arquivo inválido');
-    }
-    const cleaned = raw.replace(/^\.\//, '');
-    if (
-      cleaned.split('/').some((part) => part === '..' || part === '') ||
-      cleaned.includes('..')
-    ) {
-      throw new BadRequestException('Caminho de arquivo inválido');
-    }
-    const absolute = path.resolve(root, cleaned);
-    const rel = path.relative(root, absolute);
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-      throw new BadRequestException('Arquivo fora do projeto');
-    }
     try {
       const info = await stat(absolute);
       if (!info.isFile()) {
         throw new BadRequestException('Caminho não é um arquivo');
       }
-      const maxBytes = 512 * 1024;
       const buf = await readFile(absolute);
-      const truncated = buf.byteLength > maxBytes;
-      const slice = truncated ? buf.subarray(0, maxBytes) : buf;
+      const truncated = buf.byteLength > PROJECT_FILE_MAX_BYTES;
+      const slice = truncated
+        ? buf.subarray(0, PROJECT_FILE_MAX_BYTES)
+        : buf;
       // Heurística simples de binário
       const sample = slice.subarray(0, Math.min(800, slice.byteLength));
       if (sample.includes(0)) {
         throw new BadRequestException('Arquivo binário — não dá para abrir aqui');
       }
       return {
-        path: cleaned.replace(/\\/g, '/'),
+        path: cleaned,
         content: slice.toString('utf8'),
         truncated,
         size: info.size,
@@ -565,6 +598,59 @@ export class ProjectsService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Grava arquivo de texto no disco do projeto (cria se não existir).
+   * Não loga o conteúdo (pode ser secret / .env).
+   */
+  async writeProjectFile(
+    idOrSlug: string,
+    dto: WriteProjectFileDto,
+  ): Promise<{ path: string; size: number }> {
+    const project = await this.findProjectOrThrow(idOrSlug);
+    const root = await this.resolveExecutionPath(project);
+    const { absolute, cleaned } = resolveSafeProjectFilePath(
+      root,
+      dto?.path ?? '',
+    );
+    if (typeof dto?.content !== 'string') {
+      throw new BadRequestException('content deve ser string');
+    }
+    const payload = Buffer.from(dto.content, 'utf8');
+    if (payload.byteLength > PROJECT_FILE_MAX_BYTES) {
+      throw new BadRequestException(
+        `Arquivo acima do limite (${PROJECT_FILE_MAX_BYTES} bytes)`,
+      );
+    }
+
+    try {
+      const info = await stat(absolute);
+      if (info.isDirectory()) {
+        throw new BadRequestException('Caminho é uma pasta');
+      }
+      if (info.isFile()) {
+        const existing = await readFile(absolute);
+        const sample = existing.subarray(
+          0,
+          Math.min(800, existing.byteLength),
+        );
+        if (sample.includes(0)) {
+          throw new BadRequestException(
+            'Arquivo binário — não dá para editar aqui',
+          );
+        }
+      }
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      const err = error as NodeJS.ErrnoException;
+      if (err.code !== 'ENOENT') throw error;
+      // arquivo novo — ok
+    }
+
+    await mkdir(path.dirname(absolute), { recursive: true });
+    await writeFile(absolute, payload);
+    return { path: cleaned, size: payload.byteLength };
   }
 
   async remove(id: string): Promise<void> {

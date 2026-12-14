@@ -72,6 +72,25 @@ export function getProjectFile(projectIdOrSlug: string, filePath: string) {
   );
 }
 
+export type ProjectFileWriteResult = {
+  path: string;
+  size: number;
+};
+
+export function putProjectFile(
+  projectIdOrSlug: string,
+  filePath: string,
+  content: string,
+) {
+  return request<ProjectFileWriteResult>(
+    `/projects/${encodeURIComponent(projectIdOrSlug)}/files`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ path: filePath, content }),
+    },
+  );
+}
+
 export function createProject(input: {
   name: string;
   speakableAlias: string;

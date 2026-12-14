@@ -17,6 +17,14 @@ export type DirectPkgPlan = {
 const INSTALL_INTENT_RE =
   /\b(install|instala(?:r)?|instale|adiciona(?:r)?|adicione|add|i\b|require|pegar|baixa(?:r)?)\b/i;
 
+/** Pedido claro de instalar deps do projeto (sem nome de pacote). */
+const INSTALL_ALL_RE =
+  /\b(install|instala(?:r)?|instale|baixa(?:r)?)\b/i;
+
+/** Edição de .env / variável / arquivo — não é install de pacote. */
+const FILE_OR_ENV_EDIT_RE =
+  /\b(\.env(?:\.\w+)?|env\.example|\.env\.example|vari[aá]ve(?:l|is)|arquivo|ficheiro|worktree)\b/i;
+
 /** Tokens perigosos — nunca passam para o spawn. */
 const UNSAFE_TOKEN_RE =
   /[;&|`$<>]|^\s*$|\n|\r|\$\(|`|\|\||&&/;
@@ -312,6 +320,21 @@ function isAllowedArgv(spec: ManagerSpec, args: string[]): boolean {
   return false;
 }
 
+function looksLikeFileOrEnvEdit(text: string): boolean {
+  return FILE_OR_ENV_EDIT_RE.test(text);
+}
+
+/** "adicione lodash" precisa de pacote; install-all só com verbo de instalar. */
+function allowsBareInstallAll(text: string): boolean {
+  return INSTALL_ALL_RE.test(text);
+}
+
+function looksLikeEnvVarOrAssignment(token: string): boolean {
+  if (/=/.test(token)) return true;
+  // EXAMPLE_TEST, API_KEY — nome de env, não pacote npm
+  return /^[A-Z][A-Z0-9_]*$/.test(token) && token.includes('_');
+}
+
 function resolvePkgFromPhrase(
   text: string,
   intent: string | null | undefined,
@@ -321,6 +344,9 @@ function resolvePkgFromPhrase(
   if (!INSTALL_INTENT_RE.test(text) && intent !== 'install') {
     return null;
   }
+
+  // "adicione variável no .env" / "arquivo env.example" — não é pacote
+  if (looksLikeFileOrEnvEdit(text)) return null;
 
   // Evita capturar "implementa instalação de feature X"
   if (
@@ -337,7 +363,10 @@ function resolvePkgFromPhrase(
   const pkg = extractPackageName(text);
   const manager = detectManagerInText(lower);
   if (manager && pkg) return planForManagerAdd(manager, pkg);
-  if (manager && !pkg) return planForManagerInstallAll(manager);
+  // "instala as deps com npm" — ok; "adicione X" sem pacote — não
+  if (manager && !pkg && allowsBareInstallAll(text)) {
+    return planForManagerInstallAll(manager);
+  }
   return null;
 }
 
@@ -357,6 +386,7 @@ export async function resolveDirectPkgPlanAsync(
   if (!text) return null;
   if (/[;&|`$<>]|\|\||&&|\$\(/.test(text)) return null;
   if (!INSTALL_INTENT_RE.test(text) && intent !== 'install') return null;
+  if (looksLikeFileOrEnvEdit(text)) return null;
   if (
     /\b(feature|tela|página|pagina|componente|endpoint|função|funcao|botão|botao)\b/i.test(
       text,
@@ -372,6 +402,8 @@ export async function resolveDirectPkgPlanAsync(
   if (!manager) return null;
 
   if (pkg) return planForManagerAdd(manager, pkg);
+  // Sem pacote: só install-all se o verbo for instalar (não "adicione…")
+  if (!allowsBareInstallAll(text)) return null;
   return planForManagerInstallAll(manager);
 }
 
@@ -497,12 +529,13 @@ function extractPackageName(text: string): string | null {
     const raw = m?.[1]?.trim();
     if (!raw) continue;
     if (
-      /^(a|o|um|uma|lib|biblioteca|pacote|package|dependência|dependencia|no|na|do|da|projeto)$/i.test(
+      /^(a|o|as|os|um|uma|lib|biblioteca|pacote|package|dependência|dependencia|dependências|dependencias|deps|dependencies|no|na|do|da|de|em|com|para|por|projeto|variavel|variável|example|exemplo|algo|isso|aquilo)$/i.test(
         raw,
       )
     ) {
       continue;
     }
+    if (looksLikeEnvVarOrAssignment(raw)) continue;
     if (UNSAFE_TOKEN_RE.test(raw)) continue;
     return raw;
   }

@@ -286,6 +286,8 @@ function AskPageContent() {
   );
   const [showProjectBootstrap, setShowProjectBootstrap] = useState(false);
   const [selectedDiffPath, setSelectedDiffPath] = useState<string | null>(null);
+  /** Invalida lista/diff após save manual na mesa. */
+  const [filesRefreshKey, setFilesRefreshKey] = useState(0);
   const [conflictView, setConflictView] = useState<{
     open: boolean;
     path: string | null;
@@ -3533,6 +3535,16 @@ function AskPageContent() {
               projectSlug={sessionsProjectSlug || order!.projectSlug!}
               path={selectedProjectFile}
               onClose={() => setSelectedProjectFile(null)}
+              onSaved={() => setFilesRefreshKey((n) => n + 1)}
+              onShowDiff={
+                order
+                  ? () => {
+                      const filePath = selectedProjectFile;
+                      setSelectedProjectFile(null);
+                      setSelectedDiffPath(filePath);
+                    }
+                  : undefined
+              }
             />
           ) : hasDeskProject && buildOpen && !showProjectBootstrap ? (
             <BuildView
@@ -3629,7 +3641,17 @@ function AskPageContent() {
             <OrderDiffView
               orderId={order.id}
               path={selectedDiffPath}
+              refreshKey={filesRefreshKey}
               onClose={() => setSelectedDiffPath(null)}
+              onEdit={
+                sessionsProjectSlug || order.projectSlug
+                  ? () => {
+                      const filePath = selectedDiffPath;
+                      setSelectedDiffPath(null);
+                      setSelectedProjectFile(filePath);
+                    }
+                  : undefined
+              }
             />
           ) : (
             <>
@@ -4149,8 +4171,18 @@ function AskPageContent() {
         {hasDeskProject && order && !showProjectBootstrap && !buildOpen ? (
           <OrderFilesPanel
             order={order}
-            selectedPath={selectedDiffPath}
-            onSelectPath={setSelectedDiffPath}
+            selectedPath={selectedProjectFile ?? selectedDiffPath}
+            refreshKey={filesRefreshKey}
+            onSelectPath={(path) => {
+              if (!path) {
+                setSelectedDiffPath(null);
+                setSelectedProjectFile(null);
+                return;
+              }
+              // Clique no painel: diff do pedido; editar via botão no header.
+              setSelectedProjectFile(null);
+              setSelectedDiffPath((prev) => (prev === path ? null : path));
+            }}
           />
         ) : null}
       </div>

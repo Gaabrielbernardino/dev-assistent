@@ -1209,17 +1209,18 @@ export class OrdersService implements OnModuleInit {
           : 'Sem snapshot de arquivos para este pedido (executado antes do rastreio ou fora de um repositório git).',
       };
     }
-    if (order.status === 'running') {
-      const now = await captureWorktreeTree(project.localPath).catch(
-        () => null,
-      );
-      if (!now) return { reason: 'Não foi possível ler o working tree agora.' };
+    // Preferir worktree ao vivo (edição na mesa após o agente atualiza o diff).
+    const now = await captureWorktreeTree(project.localPath).catch(() => null);
+    if (now) {
       return {
         cwd: project.localPath,
         from: order.changesBaseTree,
         to: now,
         live: true,
       };
+    }
+    if (order.status === 'running') {
+      return { reason: 'Não foi possível ler o working tree agora.' };
     }
     if (!order.changesResultTree) {
       return { reason: 'Snapshot final da execução indisponível.' };

@@ -37,10 +37,13 @@ export function OrderFilesPanel({
   order,
   selectedPath = null,
   onSelectPath,
+  refreshKey = 0,
 }: {
   order: Order;
   selectedPath?: string | null;
   onSelectPath?: (path: string | null) => void;
+  /** Incrementa após save na mesa para refetch da lista. */
+  refreshKey?: number;
 }) {
   const [changes, setChanges] = useState<OrderChanges | null>(null);
   const [loading, setLoading] = useState(false);
@@ -89,7 +92,7 @@ export function OrderFilesPanel({
       cancelled = true;
       if (timer) window.clearInterval(timer);
     };
-  }, [order.id, order.status, order.updatedAt]);
+  }, [order.id, order.status, order.updatedAt, refreshKey]);
 
   const touched = touchedFilesFromActivity(activity, 12);
   const files = changes?.available ? changes.files : [];

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { resolveDirectPkgPlan } from './direct-pkg.js';
+import {
+  resolveDirectPkgPlan,
+  resolveDirectPkgPlanAsync,
+} from './direct-pkg.js';
 
 describe('resolveDirectPkgPlan', () => {
   it('parseia npm / yarn / pnpm / bun install|add', () => {
@@ -70,6 +73,37 @@ describe('resolveDirectPkgPlan', () => {
     expect(resolveDirectPkgPlan(null, 'npx create-next-app')).toBeNull();
   });
 
+  it('não trata edição de .env / variável como install', () => {
+    expect(
+      resolveDirectPkgPlan(
+        null,
+        'Adicione uma variavel EXAMPLE_TEST="" no env.example',
+      ),
+    ).toBeNull();
+    expect(
+      resolveDirectPkgPlan(
+        null,
+        'Adicione um example em um .env para que eu teste uma funcionalidade no worktree',
+      ),
+    ).toBeNull();
+    expect(
+      resolveDirectPkgPlan(null, 'adicione API_KEY no arquivo .env'),
+    ).toBeNull();
+  });
+
+  it('adicione sem pacote + gestor não vira install-all', () => {
+    expect(resolveDirectPkgPlan(null, 'adicione com npm')).toBeNull();
+    expect(resolveDirectPkgPlan(null, 'adicione algo com npm')).toBeNull();
+  });
+
+  it('instala deps com gestor explícito ainda funciona', () => {
+    expect(resolveDirectPkgPlan(null, 'instala as dependências com npm')).toEqual({
+      bin: 'npm',
+      args: ['install'],
+      label: 'npm install',
+    });
+  });
+
   it('rejeita shell injection nos args', () => {
     expect(
       resolveDirectPkgPlan(null, 'npm install lodash; rm -rf /'),
@@ -97,5 +131,26 @@ describe('resolveDirectPkgPlan', () => {
       args: ['--version'],
       label: 'python --version',
     });
+  });
+});
+
+describe('resolveDirectPkgPlanAsync', () => {
+  it('não cai em npm install por "adicione … .env" só porque há package.json', async () => {
+    const plan = await resolveDirectPkgPlanAsync(
+      null,
+      'Adicione uma variavel EXAMPLE_TEST="" no env.example',
+      process.cwd(),
+    );
+    expect(plan).toBeNull();
+  });
+
+  it('ainda instala deps quando o pedido é explícito', async () => {
+    const plan = await resolveDirectPkgPlanAsync(
+      null,
+      'instala as dependências',
+      process.cwd(),
+    );
+    expect(plan?.bin).toBeTruthy();
+    expect(plan?.args[0]).toMatch(/install|sync|restore|get|download/);
   });
 });
