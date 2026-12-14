@@ -22,6 +22,12 @@ describe('resolveCliLoginFromUtterance', () => {
     expect(req?.args).toEqual([]);
   });
 
+  it('detecta cursor login', () => {
+    const req = resolveCliLoginFromUtterance('login no Cursor');
+    expect(req?.target).toBe('cursor');
+    expect(req?.args).toEqual(['login']);
+  });
+
   it('ignora solicitações sem login', () => {
     expect(resolveCliLoginFromUtterance('revise o layout')).toBeNull();
     expect(resolveCliLoginFromUtterance('rode os testes do codex')).toBeNull();

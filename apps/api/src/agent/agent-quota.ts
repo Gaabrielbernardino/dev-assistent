@@ -21,7 +21,11 @@ export function isAgentAuthError(
     /\bunauthorized\b/.test(text) ||
     /\bauthentication\s+failed\b/.test(text) ||
     /\bapi[_\s-]?key\s+(inválid|invalid|missing|ausente)\b/.test(text) ||
-    /\bcursor_api_key\s+não configurada\b/.test(text)
+    /\bcursor_api_key\s+não configurada\b/.test(text) ||
+    /\bagent\b.*\b(not found|não encontrado|sem login|not logged)\b/.test(
+      text,
+    ) ||
+    /\bcli\s+[“"]?agent[”"]?\s+não encontrado\b/.test(text)
   );
 }
 

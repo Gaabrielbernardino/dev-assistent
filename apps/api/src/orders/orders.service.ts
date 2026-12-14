@@ -1628,8 +1628,7 @@ export class OrdersService implements OnModuleInit {
           .then((ws) => ws.contextSummary)
           .catch(() => null);
 
-    // CLIs nativos (Claude/Codex/agy) já leem AGENTS.md/CLAUDE.md/skills/MCP.
-    // Cursor SDK mantém inject explícito.
+    // CLIs nativos (Claude/Codex/agy/Cursor agent) já leem AGENTS.md/skills/MCP.
     const nativeCli = trustsNativeProjectContext(input.backendId);
     const [projectPolicy, onDemand, freshUndo, freshTree, failoverPriors] =
       await Promise.all([

@@ -105,7 +105,7 @@ export type OrderAgentProgress = {
   runUsage?: OrderAgentUsage | null;
 };
 
-/** Uso reportado pelo Cursor SDK na conclusão do run. */
+/** Uso reportado pelo agente na conclusão do run. */
 export type OrderAgentUsage = {
   modelId: string | null;
   usage: {

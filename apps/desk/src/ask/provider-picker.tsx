@@ -8,6 +8,7 @@ export function ProviderPicker({
   backends,
   selectedId,
   disabled,
+  refreshing,
   onChange,
   onRefresh,
   onLogin,
@@ -15,8 +16,10 @@ export function ProviderPicker({
   backends: AgentBackendStatus[];
   selectedId: AgentBackendId | null;
   disabled?: boolean;
+  /** true enquanto GET /agent/backends?fresh=1 está em voo */
+  refreshing?: boolean;
   onChange: (next: AgentBackendId) => void;
-  onRefresh?: () => void;
+  onRefresh?: () => void | Promise<void>;
   /** Dispara login CLI direto. `popup` preserva gesto do clique (anti-bloqueio). */
   onLogin?: (
     backend: AgentBackendStatus,
@@ -32,8 +35,10 @@ export function ProviderPicker({
   const [saving, setSaving] = useState(false);
   const [loggingInId, setLoggingInId] = useState<AgentBackendId | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
+  const [localRefreshing, setLocalRefreshing] = useState(false);
   const rootRef = useRef<HTMLSpanElement | null>(null);
   const listId = useId();
+  const busyRefreshing = Boolean(refreshing) || localRefreshing;
 
   const selected =
     backends.find((item) => item.id === selectedId) ??
@@ -65,6 +70,21 @@ export function ProviderPicker({
       document.removeEventListener("keydown", onKey);
     };
   }, [open]);
+
+  const onRefreshRef = useRef(onRefresh);
+  onRefreshRef.current = onRefresh;
+  const needsAuthWatch = backends.some((item) => !item.ready);
+
+  // Enquanto o seletor está aberto e falta login/bin, re-sonda periodicamente
+  // (login no terminal / OAuth em outra janela / pós-config).
+  useEffect(() => {
+    if (!open || !needsAuthWatch || !onRefreshRef.current) return;
+    onRefreshRef.current();
+    const timer = window.setInterval(() => {
+      onRefreshRef.current?.();
+    }, 4_000);
+    return () => window.clearInterval(timer);
+  }, [open, needsAuthWatch]);
 
   useEffect(() => {
     if (!configuring) return;
@@ -210,10 +230,23 @@ export function ProviderPicker({
             {onRefresh ? (
               <button
                 type="button"
-                className="rounded-md px-1.5 py-0.5 text-[11px] text-fg-muted transition hover:bg-[var(--glass-hover)] hover:text-fg"
-                onClick={() => onRefresh()}
+                disabled={busyRefreshing}
+                className="rounded-md px-1.5 py-0.5 text-[11px] text-fg-muted transition hover:bg-[var(--glass-hover)] hover:text-fg disabled:opacity-55"
+                onMouseDown={(event) => {
+                  // Evita o handler de “click fora” fechar o popover no meio do refresh.
+                  event.stopPropagation();
+                }}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (busyRefreshing) return;
+                  setLocalRefreshing(true);
+                  void Promise.resolve(onRefresh()).finally(() => {
+                    setLocalRefreshing(false);
+                  });
+                }}
               >
-                Atualizar
+                {busyRefreshing ? "Atualizando…" : "Atualizar"}
               </button>
             ) : null}
           </div>

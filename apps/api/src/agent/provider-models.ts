@@ -427,10 +427,7 @@ export async function listProviderModels(
   provider: AgentBackendId,
 ): Promise<ProviderModelsResult> {
   if (provider === 'cursor') {
-    const apiKey =
-      process.env.CURSOR_API_KEY?.trim() ||
-      null;
-    const { models, source } = await listCursorModels(apiKey);
+    const { models, source } = await listCursorModels(null);
     return { provider, models, source };
   }
   if (provider === 'antigravity') return listAntigravityModels();

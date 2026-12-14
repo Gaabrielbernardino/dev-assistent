@@ -3,6 +3,7 @@ import {
   parseAgyUsageAuthProbe,
   parseClaudeAuthStatus,
   parseCodexAuthProbe,
+  parseCursorAgentAuthProbe,
 } from './cli-auth.js';
 
 describe('cli-auth', () => {
@@ -75,5 +76,38 @@ describe('cli-auth', () => {
       }),
     );
     expect(probe.authenticated).toBe(true);
+  });
+
+  it('detecta Cursor Agent logado', () => {
+    const probe = parseCursorAgentAuthProbe(
+      JSON.stringify({ loggedIn: true, email: 'dev@example.com' }),
+    );
+    expect(probe.authenticated).toBe(true);
+    expect(probe.detail).toContain('dev@example.com');
+  });
+
+  it('detecta login textual do agent (Grok/Cursor)', () => {
+    const probe = parseCursorAgentAuthProbe(
+      '√ Logged in as gabriel@example.com',
+    );
+    expect(probe.authenticated).toBe(true);
+    expect(probe.detail).toContain('gabriel@example.com');
+  });
+
+  it('detecta Cursor Agent sem login', () => {
+    expect(parseCursorAgentAuthProbe('Not logged in').authenticated).toBe(
+      false,
+    );
+    expect(
+      parseCursorAgentAuthProbe('Error: Please log in first').authenticated,
+    ).toBe(false);
+  });
+
+  it('não confunde “Logged in as” com “Not logged in”', () => {
+    expect(
+      parseCursorAgentAuthProbe(
+        '√ Logged in as gabrielbernardino1998@gmail.com',
+      ).authenticated,
+    ).toBe(true);
   });
 });

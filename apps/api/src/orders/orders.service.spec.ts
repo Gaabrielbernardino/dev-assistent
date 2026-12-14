@@ -11,14 +11,25 @@ const dataDir = path.resolve(
 );
 const ordersFile = path.join(dataDir, 'orders.json');
 
-vi.mock('../agent/cursor-agent.runner.js', () => ({
-  runCursorAgent: vi.fn(async () => ({
-    ok: true,
-    summary: 'Execução simulada nos testes.',
-    runId: 'test-run',
-  })),
-  cancelCursorAgent: vi.fn(async () => false),
-}));
+vi.mock('../agent/backends/registry.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../agent/backends/registry.js')>();
+  const stub = {
+    id: 'cursor' as const,
+    label: 'Cursor',
+    supportsModels: true,
+    run: vi.fn(async () => ({
+      ok: true,
+      summary: 'Execução simulada nos testes.',
+      runId: 'test-run',
+    })),
+    cancel: vi.fn(async () => false),
+  };
+  return {
+    ...actual,
+    getAgentBackend: vi.fn(() => stub),
+  };
+});
 
 vi.mock('../agent/git-undo.js', () => ({
   captureUndoBaseline: vi.fn(async () => 'deadbeef'),

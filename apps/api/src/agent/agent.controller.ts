@@ -19,7 +19,6 @@ import {
 import {
   invalidateCliAuthCache,
   listAgentBackendStatuses,
-  resolveProviderApiKey,
 } from './backends/cli-status.js';
 import { listReadyBackendIds } from './ready-backends.js';
 import type { Capability } from '../build/build.types.js';
@@ -49,8 +48,12 @@ export class AgentController {
   ) {}
 
   @Get('backends')
-  async listBackends() {
-    return listAgentBackendStatuses();
+  async listBackends(@Query('fresh') fresh?: string) {
+    const forceFresh =
+      fresh === '1' ||
+      fresh === 'true' ||
+      fresh === 'yes';
+    return listAgentBackendStatuses({ fresh: forceFresh });
   }
 
   @Post('backends/:id/login')
@@ -179,13 +182,6 @@ export class AgentController {
     });
     invalidateCliAuthCache(providerId);
 
-    // Cursor também lê env; se salvou key na mesa, espelha no process.env desta API.
-    if (providerId === 'cursor') {
-      const key = await resolveProviderApiKey('cursor');
-      if (key) process.env.CURSOR_API_KEY = key;
-      else if (body.clearApiKey) delete process.env.CURSOR_API_KEY;
-    }
-
     const statuses = await listAgentBackendStatuses();
     const backend = statuses.backends.find((item) => item.id === providerId);
     return { ok: true, backend, default: statuses.default };
@@ -194,10 +190,6 @@ export class AgentController {
   @Get('models')
   async listModels(@Query('provider') provider?: string) {
     const backend = getAgentBackend(provider ?? resolveAgentBackendId(null));
-    if (backend.id === 'cursor') {
-      const key = await resolveProviderApiKey('cursor');
-      if (key) process.env.CURSOR_API_KEY = key;
-    }
     return listProviderModels(backend.id);
   }
 }

@@ -1182,9 +1182,10 @@ export type AgentBackendStatus = AgentBackendInfo & {
   loginAction: AgentLoginAction | null;
 };
 
-export function listAgentBackends() {
+export function listAgentBackends(opts?: { fresh?: boolean }) {
+  const query = opts?.fresh ? "?fresh=1" : "";
   return request<{ backends: AgentBackendStatus[]; default: AgentBackendId }>(
-    "/agent/backends",
+    `/agent/backends${query}`,
   );
 }
 

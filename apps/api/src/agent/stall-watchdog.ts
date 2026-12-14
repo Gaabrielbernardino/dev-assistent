@@ -66,8 +66,7 @@ export function stallAbortMessage(abortAfterMs: number): string {
   const seconds = Math.round(abortAfterMs / 1000);
   return (
     `Agente sem sinais por ${seconds}s — execução interrompida automaticamente. ` +
-    `Isso costuma ser um travamento do Cursor SDK na ferramenta edit. ` +
-    `Reenvie a solicitação; se repetir, evite pasta no OneDrive.`
+    `Reenvie a solicitação; se repetir, confira o login do CLI e AGENT_CLI_SKIP_PERMISSIONS.`
   );
 }
 

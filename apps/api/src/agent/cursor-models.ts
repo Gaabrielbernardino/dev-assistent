@@ -214,52 +214,146 @@ function withRequiredParams(
   return params.length > 0 ? { id: selection.id, params } : { id: selection.id };
 }
 
-export async function listCursorModels(
-  apiKey?: string | null,
-): Promise<{ models: CursorModelInfo[]; source: 'live' | 'fallback' }> {
-  const key = apiKey?.trim();
-  if (!key) {
-    return { models: FALLBACK_MODELS, source: 'fallback' };
+/**
+ * Catálogo Cursor via CLI (`agent --list-models`). Fallback curado se o CLI
+ * falhar. `CURSOR_LIVE_MODELS=0` força só o fallback.
+ */
+export async function listCursorModels(_apiKey?: string | null): Promise<{
+  models: CursorModelInfo[];
+  source: 'live' | 'fallback';
+}> {
+  const liveOff =
+    process.env.CURSOR_LIVE_MODELS === '0' ||
+    process.env.CURSOR_LIVE_MODELS?.toLowerCase() === 'off';
+  if (!liveOff) {
+    try {
+      const { resolveBackendExecutable } = await import(
+        './backends/cli-status.js'
+      );
+      const { resolveBin } = await import('./backends/cli-process.js');
+      const { toSpawnableCli } = await import('./backends/spawnable-cli.js');
+      const { silentExecSpawnable } = await import('./backends/silent-exec.js');
+      const { envWithoutCursorApiKey } = await import(
+        './backends/cli-auth.js'
+      );
+      const bin =
+        (await resolveBackendExecutable('cursor')) ||
+        resolveBin(['CURSOR_AGENT_BIN', 'AGENT_BIN'], 'agent');
+      // Prefer --list-models (Cursor/Grok Agent CLI); cai em `models` se preciso.
+      for (const args of [['--list-models'], ['models']] as string[][]) {
+        const spawnable = toSpawnableCli(bin, args);
+        const result = await silentExecSpawnable(spawnable, {
+          timeoutMs: 15_000,
+          maxBuffer: 2_000_000,
+          env: envWithoutCursorApiKey(),
+        });
+        const text = `${result.stdout}\n${result.stderr}`;
+        const live = parseCursorModelsOutput(text);
+        if (live.length > 0) {
+          return {
+            models: withAutoSmartFirst(live),
+            source: 'live',
+          };
+        }
+      }
+    } catch {
+      // CLI ausente ou sem subcomando models
+    }
   }
+  return { models: FALLBACK_MODELS, source: 'fallback' };
+}
+
+function displayNameFromModelId(id: string): string {
+  if (id === 'default' || id === 'auto' || id === 'auto-smart') return 'Auto';
+  // claude-opus-5-5 → claude-opus-5.5 (versão com ponto)
+  const normalized = id.replace(/(\d+)-(\d+)(?=-|$)/g, '$1.$2');
+  return normalized
+    .split('-')
+    .map((part) => {
+      if (/^\d+(\.\d+)*$/.test(part)) return part;
+      if (/^(gpt|glm)$/i.test(part)) return part.toUpperCase();
+      return part.charAt(0).toUpperCase() + part.slice(1);
+    })
+    .join(' ');
+}
+
+function withAutoSmartFirst(models: CursorModelInfo[]): CursorModelInfo[] {
+  const auto = FALLBACK_MODELS.find((item) => item.id === 'auto-smart');
+  const rest = models.filter(
+    (item) =>
+      item.id !== 'auto-smart' &&
+      item.id !== 'auto' &&
+      item.id !== 'default',
+  );
+  return auto ? [auto, ...rest] : rest;
+}
+
+/** Exportado para testes — parse de `agent --list-models`. */
+export function parseCursorModelsOutput(text: string): CursorModelInfo[] {
+  const models: CursorModelInfo[] = [];
+  const seen = new Set<string>();
+
+  const push = (id: string, displayName?: string) => {
+    const trimmed = id.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    if (/^(available|models|default|model|id|name)$/i.test(trimmed)) return;
+    seen.add(trimmed);
+    models.push({
+      id: trimmed,
+      displayName: displayName?.trim() || displayNameFromModelId(trimmed),
+    });
+  };
+
+  const tryRows = (raw: unknown) => {
+    if (!Array.isArray(raw)) return;
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const row = item as {
+        id?: string;
+        model?: string;
+        displayName?: string;
+        name?: string;
+      };
+      const id = String(row.id || row.model || '').trim();
+      if (!id) continue;
+      push(id, String(row.displayName || row.name || id));
+    }
+  };
 
   try {
-    const { Cursor } = await import('@cursor/sdk');
-    const listed = await Cursor.models.list({ apiKey: key });
-    const models: CursorModelInfo[] = (listed ?? []).map((item) => {
-      const rawParams = Array.isArray(item.parameters)
-        ? item.parameters.map((parameter) => ({
-            id: String(parameter.id),
-            displayName:
-              typeof parameter.displayName === 'string'
-                ? parameter.displayName
-                : undefined,
-            values: Array.isArray(parameter.values)
-              ? parameter.values.map((value) => ({
-                  value: String(value.value),
-                  displayName:
-                    typeof value.displayName === 'string'
-                      ? value.displayName
-                      : undefined,
-                }))
-              : [],
-          }))
-        : undefined;
-      return {
-        id: String(item.id),
-        displayName: String(item.displayName || item.id),
-        description:
-          typeof item.description === 'string' ? item.description : undefined,
-        parameters: sanitizeModelParameters(rawParams),
-      };
-    });
-
-    if (models.length === 0) {
-      return { models: FALLBACK_MODELS, source: 'fallback' };
+    const start = text.indexOf('[');
+    const end = text.lastIndexOf(']');
+    if (start >= 0 && end > start) {
+      tryRows(JSON.parse(text.slice(start, end + 1)));
     }
-    return { models, source: 'live' };
   } catch {
-    return { models: FALLBACK_MODELS, source: 'fallback' };
+    // ignore
   }
+
+  if (models.length === 0) {
+    for (const line of text.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      // `* grok-4.7 (default)` ou `- claude-opus-5-5`
+      const bullet = trimmed.match(
+        /^[-*]\s+(\S+?)(?:\s+\((?:default|current)\))?$/i,
+      );
+      if (bullet?.[1]) {
+        push(bullet[1]);
+        continue;
+      }
+      // `Default model: grok-4.7`
+      const def = trimmed.match(/^Default model:\s+(\S+)/i);
+      if (def?.[1]) {
+        push(def[1]);
+      }
+    }
+  }
+
+  return models.map((model) => ({
+    ...model,
+    parameters: sanitizeModelParameters(model.parameters),
+  }));
 }
 
 /**

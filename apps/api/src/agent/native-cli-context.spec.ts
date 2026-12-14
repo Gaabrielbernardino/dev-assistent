@@ -6,10 +6,7 @@ describe('trustsNativeProjectContext', () => {
     expect(trustsNativeProjectContext('claude-code')).toBe(true);
     expect(trustsNativeProjectContext('codex')).toBe(true);
     expect(trustsNativeProjectContext('antigravity')).toBe(true);
-  });
-
-  it('Cursor SDK continua com inject explícito da mesa', () => {
-    expect(trustsNativeProjectContext('cursor')).toBe(false);
+    expect(trustsNativeProjectContext('cursor')).toBe(true);
   });
 
   it('trata vazio/desconhecido como false', () => {

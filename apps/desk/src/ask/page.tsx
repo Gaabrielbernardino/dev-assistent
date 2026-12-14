@@ -367,6 +367,8 @@ function AskPageContent() {
     null,
   );
   const [agentBackends, setAgentBackends] = useState<AgentBackendStatus[]>([]);
+  const [agentBackendsRefreshing, setAgentBackendsRefreshing] = useState(false);
+  const agentBackendsRefreshRef = useRef<Promise<void> | null>(null);
   const [agentProvider, setAgentProvider] = useState<AgentBackendId | null>(
     null,
   );
@@ -591,14 +593,27 @@ function AskPageContent() {
     }
   }
 
-  async function refreshAgentBackends() {
-    try {
-      const payload = await listAgentBackends();
-      setAgentBackends(payload.backends);
-      setDefaultAgentProvider(payload.default);
-    } catch {
-      setAgentBackends([]);
+  async function refreshAgentBackends(opts?: { fresh?: boolean }) {
+    if (agentBackendsRefreshRef.current) {
+      return agentBackendsRefreshRef.current;
     }
+    const run = (async () => {
+      setAgentBackendsRefreshing(true);
+      try {
+        const payload = await listAgentBackends({
+          fresh: opts?.fresh ?? true,
+        });
+        setAgentBackends(payload.backends);
+        setDefaultAgentProvider(payload.default);
+      } catch {
+        // Mantém a lista anterior se a re-sonda falhar (não apaga o seletor).
+      } finally {
+        setAgentBackendsRefreshing(false);
+        agentBackendsRefreshRef.current = null;
+      }
+    })();
+    agentBackendsRefreshRef.current = run;
+    return run;
   }
 
   useEffect(() => {
@@ -1945,7 +1960,7 @@ function AskPageContent() {
       const deadline = Date.now() + 15 * 60_000;
       while (Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 2500));
-        const fresh = await listAgentBackends();
+        const fresh = await listAgentBackends({ fresh: true });
         setAgentBackends(fresh.backends);
         if (fresh.backends.find((item) => item.id === backend.id)?.ready) {
           try {
@@ -1962,7 +1977,7 @@ function AskPageContent() {
       );
     }
 
-    // Claude / Codex: acompanha OAuth até o CLI terminar.
+    // Claude / Codex / Cursor: acompanha OAuth até o CLI terminar.
     const deadline = Date.now() + 15 * 60_000;
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 1500));
@@ -1977,7 +1992,7 @@ function AskPageContent() {
       if (login.phase === "succeeded") {
         setLoginAuthPrompt(null);
         setAuthCode("");
-        await refreshAgentBackends();
+        await refreshAgentBackends({ fresh: true });
         try {
           popup?.close();
         } catch {
@@ -1995,7 +2010,7 @@ function AskPageContent() {
         }
         throw new Error(login.detail || "Login não concluído");
       }
-      const fresh = await listAgentBackends();
+      const fresh = await listAgentBackends({ fresh: true });
       setAgentBackends(fresh.backends);
       if (fresh.backends.find((item) => item.id === backend.id)?.ready) {
         setLoginAuthPrompt(null);
@@ -3282,8 +3297,9 @@ function AskPageContent() {
                   backends={agentBackends}
                   selectedId={effectiveProvider}
                   disabled={deskLocked}
+                  refreshing={agentBackendsRefreshing}
                   onChange={(next) => void onProviderChange(next)}
-                  onRefresh={() => void refreshAgentBackends()}
+                  onRefresh={() => refreshAgentBackends({ fresh: true })}
                   onLogin={(backend, opts) => onAgentLogin(backend, opts)}
                 />
               ) : null}

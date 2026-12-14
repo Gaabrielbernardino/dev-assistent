@@ -16,7 +16,7 @@ import { toSpawnableCli } from './spawnable-cli.js';
 
 export type CliLoginTarget = Extract<
   AgentBackendId,
-  'codex' | 'claude-code' | 'antigravity'
+  'codex' | 'claude-code' | 'antigravity' | 'cursor'
 >;
 
 export type CliLoginRequest = {
@@ -53,6 +53,13 @@ export const LOGIN_BY_TARGET: Record<CliLoginTarget, CliLoginRequest> = {
     binEnvKeys: ['ANTIGRAVITY_BIN', 'AGY_BIN'],
     defaultBin: 'agy',
   },
+  cursor: {
+    target: 'cursor',
+    label: 'Cursor',
+    args: ['login'],
+    binEnvKeys: ['CURSOR_AGENT_BIN', 'AGENT_BIN'],
+    defaultBin: 'agent',
+  },
 };
 
 /**
@@ -84,10 +91,15 @@ export function resolveCliLoginFromUtterance(
     return LOGIN_BY_TARGET.antigravity;
   }
 
+  if (/\bcursor\b/.test(lower) || /\bagent\s+login\b/.test(lower)) {
+    return LOGIN_BY_TARGET.cursor;
+  }
+
   if (
     activeProvider === 'codex' ||
     activeProvider === 'claude-code' ||
-    activeProvider === 'antigravity'
+    activeProvider === 'antigravity' ||
+    activeProvider === 'cursor'
   ) {
     return LOGIN_BY_TARGET[activeProvider];
   }

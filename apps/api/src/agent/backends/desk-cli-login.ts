@@ -5,7 +5,10 @@ import {
   type CliLoginTarget,
   type CliLoginRequest,
 } from './cli-login.js';
-import { resolveBackendExecutable } from './cli-status.js';
+import {
+  invalidateCliAuthCache,
+  resolveBackendExecutable,
+} from './cli-status.js';
 import { resolveBin } from './cli-process.js';
 import { createUserActionOpener } from './open-user-action.js';
 import { toSpawnableCli } from './spawnable-cli.js';
@@ -83,7 +86,12 @@ function markNeedsAuthCode(
 }
 
 export function isCliLoginTarget(id: string): id is CliLoginTarget {
-  return id === 'codex' || id === 'claude-code' || id === 'antigravity';
+  return (
+    id === 'codex' ||
+    id === 'claude-code' ||
+    id === 'antigravity' ||
+    id === 'cursor'
+  );
 }
 
 export function getDeskLoginStatus(target: CliLoginTarget): DeskLoginStatus {
@@ -176,6 +184,8 @@ function finishSession(
   session.status = done;
   lastResults.set(target, done);
   sessions.delete(target);
+  // Próximo GET /agent/backends deve re-probe (não usar cache “sem login”).
+  invalidateCliAuthCache(target);
 }
 
 /**

@@ -126,11 +126,7 @@ export class SessionController {
     const { models } = await listProviderModels(provider);
 
     if (provider === 'cursor') {
-      const apiKey = process.env.CURSOR_API_KEY?.trim() || null;
-      const resolved = await resolveModelSelection({
-        preferred,
-        apiKey,
-      });
+      const resolved = await resolveModelSelection({ preferred });
       const exists = models.some((model) => model.id === resolved.id);
       return this.sessionService.setModelSelection(
         exists ? resolved : preferred,

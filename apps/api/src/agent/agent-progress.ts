@@ -54,7 +54,8 @@ type StreamLike = {
 };
 
 /**
- * Traduz um evento do stream do Cursor SDK em progresso legível para a UI.
+ * Traduz um evento de stream (formato legado SDK) em progresso legível.
+ * CLIs usam mapProgressLine em cli-process; esta função fica para testes/legado.
  * Retorna null para eventos que não devem atualizar o painel.
  */
 export function progressFromStreamEvent(

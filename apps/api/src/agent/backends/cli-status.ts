@@ -1,5 +1,9 @@
 import { access } from 'node:fs/promises';
-import { constants as fsConstants, existsSync } from 'node:fs';
+import {
+  constants as fsConstants,
+  existsSync,
+  readdirSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentBackendId } from '../backend.js';
@@ -20,13 +24,15 @@ import { listAgentBackends, resolveAgentBackendId } from './registry.js';
 import { preferWindowsExecutable } from './spawnable-cli.js';
 import { silentExecFile } from './silent-exec.js';
 
-const AUTH_PROBE_TTL_MS = 5 * 60_000;
+/** Positivo: evita re-probe a cada poll. Negativo: curto — login no terminal deve aparecer ao atualizar. */
+const AUTH_PROBE_OK_TTL_MS = 5 * 60_000;
+const AUTH_PROBE_FAIL_TTL_MS = 12_000;
 const authProbeCache = new Map<
   string,
   { at: number; value: CliAuthProbe }
 >();
 
-/** Invalida cache após login / mudança de bin. */
+/** Invalida cache após login / mudança de bin / Atualizar. */
 export function invalidateCliAuthCache(id?: AgentBackendId): void {
   if (!id) {
     authProbeCache.clear();
@@ -43,8 +49,13 @@ async function cachedCliAuth(
 ): Promise<CliAuthProbe> {
   const key = `${id}:${resolvedBin}`;
   const hit = authProbeCache.get(key);
-  if (hit && Date.now() - hit.at < AUTH_PROBE_TTL_MS) {
-    return hit.value;
+  if (hit) {
+    const ttl = hit.value.authenticated
+      ? AUTH_PROBE_OK_TTL_MS
+      : AUTH_PROBE_FAIL_TTL_MS;
+    if (Date.now() - hit.at < ttl) {
+      return hit.value;
+    }
   }
   const value = await probeCliAuthentication(id, resolvedBin);
   authProbeCache.set(key, { at: Date.now(), value });
@@ -122,13 +133,13 @@ function loginActionFor(
         utterance: 'login no Antigravity',
       };
     }
-  }
-  if (info.authMode === 'apiKey' && id === 'cursor' && !info.ready) {
-    return {
-      kind: 'external',
-      label: 'Obter API key',
-      url: 'https://cursor.com/dashboard',
-    };
+    if (id === 'cursor') {
+      return {
+        kind: 'cli-login',
+        label: 'Fazer login',
+        utterance: 'login no Cursor',
+      };
+    }
   }
   return null;
 }
@@ -187,6 +198,65 @@ function candidatePathsFor(id: AgentBackendId): string[] {
       path.join(local, 'Programs', 'codex', 'codex.exe'),
       path.join(home, '.local', 'bin', 'codex.exe'),
       path.join(home, '.local', 'bin', 'codex'),
+    ];
+  }
+
+  if (id === 'cursor') {
+    const cursorAgentVersions = path.join(
+      roaming,
+      'Cursor',
+      'User',
+      'globalStorage',
+      'anysphere.cursor-agent-worker',
+      'agent-cli',
+      '.local',
+      'share',
+      'cursor-agent',
+      'versions',
+    );
+    const versionBins: string[] = [];
+    try {
+      if (existsSync(cursorAgentVersions)) {
+        const versions = readdirSync(cursorAgentVersions)
+          .map((name) => path.join(cursorAgentVersions, name))
+          .filter((dir) => {
+            try {
+              return existsSync(dir);
+            } catch {
+              return false;
+            }
+          })
+          .sort()
+          .reverse();
+        for (const dir of versions.slice(0, 3)) {
+          versionBins.push(
+            path.join(dir, 'cursor-agent.cmd'),
+            path.join(dir, 'cursor-agent.exe'),
+            path.join(dir, 'agent.exe'),
+            path.join(dir, 'agent.cmd'),
+          );
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return [
+      path.join(home, '.grok', 'bin', 'agent.exe'),
+      path.join(home, '.grok', 'bin', 'agent.cmd'),
+      path.join(home, '.grok', 'bin', 'agent'),
+      path.join(npm, 'agent.cmd'),
+      path.join(npm, 'agent.exe'),
+      path.join(npm, 'agent'),
+      path.join(npm, 'cursor-agent.cmd'),
+      path.join(npm, 'cursor-agent.exe'),
+      ...versionBins,
+      path.join(local, 'cursor-agent', 'agent.exe'),
+      path.join(local, 'cursor-agent', 'agent.cmd'),
+      path.join(local, 'Programs', 'cursor-agent', 'agent.exe'),
+      path.join(home, '.local', 'bin', 'agent.exe'),
+      path.join(home, '.local', 'bin', 'agent'),
+      path.join(home, '.cursor', 'bin', 'agent.exe'),
+      path.join(home, '.cursor', 'bin', 'agent'),
     ];
   }
 
@@ -249,6 +319,7 @@ async function augmentedPathEnv(): Promise<NodeJS.ProcessEnv> {
   for (const dir of await readWindowsUserPathDirs()) parts.add(dir);
   for (const extra of [
     path.join(homeDir(), '.local', 'bin'),
+    path.join(homeDir(), '.grok', 'bin'),
     path.join(localAppData(), 'agy', 'bin'),
     path.join(roamingAppData(), 'npm'),
   ]) {
@@ -445,10 +516,16 @@ async function probeBackend(
   };
 }
 
-export async function listAgentBackendStatuses(): Promise<{
+export async function listAgentBackendStatuses(opts?: {
+  /** Ignora cache de auth (botão Atualizar / pós-login / config). */
+  fresh?: boolean;
+}): Promise<{
   backends: AgentBackendStatus[];
   default: AgentBackendId;
 }> {
+  if (opts?.fresh) {
+    invalidateCliAuthCache();
+  }
   const listed = listAgentBackends();
   const backends = await Promise.all(
     listed.map((item) => probeBackend(item.id, item.supportsModels)),
@@ -463,8 +540,8 @@ export async function listAgentBackendStatuses(): Promise<{
 export async function resolveBackendExecutable(
   id: AgentBackendId,
 ): Promise<string | null> {
-  if (id === 'cursor') return null;
   const info = AGENT_INSTALL_INFO[id];
+  if (info.authMode !== 'cli') return null;
   const stored = await providerConfigStore.get(id);
   const preferred = [
     stored.binPath,

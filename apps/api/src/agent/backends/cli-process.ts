@@ -142,6 +142,11 @@ function headlessCliEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     VISUAL: process.env.VISUAL || gitEditor,
     ...extra,
   };
+  if (extra) {
+    for (const [key, value] of Object.entries(extra)) {
+      if (value === undefined) delete env[key];
+    }
+  }
   if (process.env.AGENT_CLI_FORCE_CI === '1') {
     env.CI = '1';
   }

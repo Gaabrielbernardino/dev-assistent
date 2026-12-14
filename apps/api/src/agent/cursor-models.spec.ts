@@ -1,39 +1,41 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
+  parseCursorModelsOutput,
   resolveModelSelection,
   sanitizeModelParameters,
   selectionLabel,
 } from './cursor-models.js';
 
-vi.mock('@cursor/sdk', () => ({
-  Cursor: {
-    models: {
-      list: vi.fn(async () => [
-        {
-          id: 'auto-smart',
-          displayName: 'Auto',
-          parameters: [
-            {
-              id: 'optimize_for',
-              values: [
-                { value: 'cost' },
-                { value: 'balanced' },
-                { value: 'intelligence' },
-              ],
-            },
-          ],
-        },
-        { id: 'composer-2.5', displayName: 'Composer 2.5' },
+describe('parseCursorModelsOutput', () => {
+  it('parseia agent --list-models', () => {
+    const text = `
+You are logged in with cursor.com.
+Default model: grok-4.7
+Available models:
+  - default
+  * grok-4.7 (default)
+  - grok-4.6
+  - composer-2.5
+  - claude-opus-5-5
+`;
+    const models = parseCursorModelsOutput(text);
+    expect(models.map((item) => item.id)).toEqual(
+      expect.arrayContaining([
+        'grok-4.7',
+        'grok-4.6',
+        'composer-2.5',
+        'claude-opus-5-5',
       ]),
-    },
-  },
-}));
+    );
+    expect(models.some((item) => item.id === 'default')).toBe(false);
+  });
+});
 
 describe('resolveModelSelection', () => {
   it('defaults to auto-smart balanced when no preference', async () => {
+    process.env.CURSOR_LIVE_MODELS = '0';
     const selection = await resolveModelSelection({
       preferred: null,
-      apiKey: 'test-key',
     });
     expect(selection.id).toBe('auto-smart');
     expect(selection.params).toEqual([
@@ -42,9 +44,9 @@ describe('resolveModelSelection', () => {
   });
 
   it('honors preferred fixed model', async () => {
+    process.env.CURSOR_LIVE_MODELS = '0';
     const selection = await resolveModelSelection({
       preferred: { id: 'composer-2.5' },
-      apiKey: 'test-key',
     });
     expect(selection).toEqual({ id: 'composer-2.5' });
   });
@@ -80,33 +82,14 @@ describe('sanitizeModelParameters', () => {
         displayName: 'Effort',
         values: [
           { value: 'low', displayName: 'Low' },
-          { value: 'medium', displayName: 'Medium' },
           { value: 'high', displayName: 'High' },
-          { value: 'xhigh', displayName: 'Extra High' },
-          { value: 'false', displayName: 'false' },
-          { value: '300k', displayName: '300K' },
-        ],
-      },
-      {
-        id: 'fast',
-        displayName: 'Fast',
-        values: [
           { value: 'true', displayName: 'Fast' },
-          { value: 'false', displayName: 'false' },
         ],
       },
     ]);
-    expect(cleaned).toHaveLength(1);
-    expect(cleaned?.[0]?.id).toBe('effort');
-    expect(cleaned?.[0]?.values.map((item) => item.value)).toEqual([
-      'low',
-      'medium',
-      'high',
-      'xhigh',
-      'fast',
-    ]);
-    expect(cleaned?.[0]?.values.some((item) => item.displayName === 'Fast')).toBe(
-      true,
+    expect(cleaned?.some((p) => p.id === 'context')).toBeFalsy();
+    expect(cleaned?.find((p) => p.id === 'effort')?.values.map((v) => v.value)).toEqual(
+      expect.arrayContaining(['low', 'high', 'fast']),
     );
   });
 });

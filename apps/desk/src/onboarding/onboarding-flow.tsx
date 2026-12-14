@@ -312,7 +312,7 @@ function AgentsStep({
     let cancelled = false;
     void (async () => {
       try {
-        const payload = await listAgentBackends();
+        const payload = await listAgentBackends({ fresh: true });
         if (!cancelled) setBackends(payload.backends);
       } catch {
         if (!cancelled) setError("Não foi possível listar os agentes.");
@@ -374,7 +374,7 @@ function AgentsStep({
       }
       await updateAgentBackendConfig(configuring.id, body);
       setConfiguringId(null);
-      const payload = await listAgentBackends();
+      const payload = await listAgentBackends({ fresh: true });
       setBackends(payload.backends);
       setRevealed(payload.backends.length);
       setChecking(false);

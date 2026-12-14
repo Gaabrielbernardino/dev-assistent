@@ -19,12 +19,18 @@ function isElectronBinary(command: string): boolean {
 
 /**
  * Env para spawn: se o comando for o Electron (API packaged), força Node.
+ * Overlay com `undefined` remove a chave (não reinsere do process.env).
  */
 export function envForSpawnable(
   spawnable: SpawnableCli,
   base?: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, ...base };
+  if (base) {
+    for (const [key, value] of Object.entries(base)) {
+      if (value === undefined) delete env[key];
+    }
+  }
   if (isElectronBinary(spawnable.command)) {
     env.ELECTRON_RUN_AS_NODE = '1';
   }

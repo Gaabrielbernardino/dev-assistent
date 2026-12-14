@@ -35,7 +35,7 @@ describe('stall-watchdog', () => {
   it('explica o abort em português', () => {
     const msg = stallAbortMessage(90_000);
     expect(msg).toContain('90s');
-    expect(msg).toContain('edit');
+    expect(msg).toMatch(/interrompida|reenvie/i);
   });
 
   it('CLI stall: 180s por padrão, off com 0', () => {

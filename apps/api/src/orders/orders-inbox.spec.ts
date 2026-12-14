@@ -4,14 +4,25 @@ import os from 'node:os';
 import path from 'node:path';
 import { OrdersService } from './orders.service.js';
 
-vi.mock('../agent/cursor-agent.runner.js', () => ({
-  runCursorAgent: vi.fn(async () => ({
-    ok: true,
-    summary: 'ok',
-    runId: 'test-run',
-  })),
-  cancelCursorAgent: vi.fn(async () => false),
-}));
+vi.mock('../agent/backends/registry.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../agent/backends/registry.js')>();
+  const stub = {
+    id: 'cursor' as const,
+    label: 'Cursor',
+    supportsModels: true,
+    run: vi.fn(async () => ({
+      ok: true,
+      summary: 'ok',
+      runId: 'test-run',
+    })),
+    cancel: vi.fn(async () => false),
+  };
+  return {
+    ...actual,
+    getAgentBackend: vi.fn(() => stub),
+  };
+});
 
 vi.mock('../agent/git-undo.js', () => ({
   captureUndoBaseline: vi.fn(async () => 'deadbeef'),
