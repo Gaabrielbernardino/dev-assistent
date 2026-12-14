@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { buildAgentPrompt, resolveBin } from './cli-process.js';
+import {
+  buildAgentPrompt,
+  buildCliPromptBundle,
+  resolveBin,
+} from './cli-process.js';
 
 describe('cli-process helpers', () => {
-  it('monta prompt em camadas e não inclui skills/MCP sem pedido', () => {
+  it('prompt fino CLI: não reinjeta política/skills/MCP mesmo se vierem no input', () => {
     const prompt = buildAgentPrompt({
       utterance: 'melhorar auth',
       intent: 'implement',
@@ -10,17 +14,22 @@ describe('cli-process helpers', () => {
       localPath: '/tmp/demo',
       sessionContextSummary: '- Pedido: x\n  fez y',
       projectPolicy: '### AGENTS.md\nSem push forçado.',
+      skillsBlock: '### skill:demo\nFaça X.',
+      mcpsBlock: '- mage (url)',
       priorSummaries: ['Failover: contexto parcial'],
     });
     expect(prompt).toContain('## System');
-    expect(prompt).toContain('## Política do projeto');
+    expect(prompt).not.toContain('## Política do projeto');
+    expect(prompt).not.toContain('Sem push forçado');
+    expect(prompt).not.toContain('## Skills (sob demanda)');
+    expect(prompt).not.toContain('## MCPs (sob demanda)');
+    expect(prompt).not.toContain('skill:demo');
     expect(prompt).toContain('## Contexto da sessão');
     expect(prompt).toContain('## Pedido do usuário');
     expect(prompt).toContain('demo');
     expect(prompt).toContain('implement');
     expect(prompt).toContain('melhorar auth');
     expect(prompt).toContain('fez y');
-    expect(prompt).toContain('Sem push forçado');
     expect(prompt).toContain('## Contexto adicional (failover)');
     expect(prompt).toContain('Failover: contexto parcial');
     expect(prompt).toContain('verdade do trabalho está no repositório');
@@ -28,23 +37,30 @@ describe('cli-process helpers', () => {
     expect(prompt).toContain('```followups');
     expect(prompt).toContain('Não faça git commit, git push');
     expect(prompt).toMatch(/loops longos de espera|localhost/i);
-    expect(prompt).not.toContain('## Skills (sob demanda)');
-    expect(prompt).not.toContain('## MCPs (sob demanda)');
+    expect(prompt).toMatch(/descoberta nativa do CLI/i);
   });
 
-  it('inclui skills/MCP só quando os blocos sob demanda vêm preenchidos', () => {
-    const prompt = buildAgentPrompt({
-      utterance: 'usa a skill demo',
-      intent: 'implement',
-      projectName: 'demo',
-      localPath: '/tmp/demo',
-      skillsBlock: '### skill:demo\nFaça X.',
-      mcpsBlock: '- mage (url)',
-    });
-    expect(prompt).toContain('## Skills (sob demanda)');
-    expect(prompt).toContain('skill:demo');
-    expect(prompt).toContain('## MCPs (sob demanda)');
-    expect(prompt).toContain('mage');
+  it('com append: harness sai do -p e vai em appendSystemPrompt', () => {
+    const bundle = buildCliPromptBundle(
+      {
+        utterance: 'melhorar auth',
+        intent: 'implement',
+        projectName: 'demo',
+        localPath: '/tmp/demo',
+        sessionContextSummary: '- Pedido: x\n  fez y',
+        projectPolicy: '### AGENTS.md\nnão deve aparecer',
+      },
+      { supportsAppendSystemPrompt: true },
+    );
+    expect(bundle.prompt).not.toContain('## System');
+    expect(bundle.prompt).not.toContain('não deve aparecer');
+    expect(bundle.prompt).toContain('## Pedido do usuário');
+    expect(bundle.prompt).toContain('melhorar auth');
+    expect(bundle.prompt).toContain('## Contexto da sessão');
+    expect(bundle.appendSystemPrompt).toBeTruthy();
+    expect(bundle.appendSystemPrompt).toContain('Você é o agente');
+    expect(bundle.appendSystemPrompt).toContain('git commit use sempre -m');
+    expect(bundle.appendSystemPrompt).toContain('```followups');
   });
 
   it('inclui anexos no prompt', () => {
@@ -66,6 +82,24 @@ describe('cli-process helpers', () => {
     expect(prompt).toContain('Anexos do usuário');
     expect(prompt).toContain('tela.png');
     expect(prompt).toContain('C:\\data\\tela.png');
+  });
+
+  it('question: harness light sem follow-ups nem anti wait-loop', () => {
+    const bundle = buildCliPromptBundle(
+      {
+        utterance: 'qual o name no package.json?',
+        intent: 'question',
+        projectName: 'demo',
+        localPath: '/tmp/demo',
+      },
+      { supportsAppendSystemPrompt: true },
+    );
+    const harness = bundle.appendSystemPrompt ?? '';
+    expect(harness).toMatch(/responda direto/i);
+    expect(harness).not.toContain('```followups');
+    expect(harness).not.toMatch(/loops longos de espera/i);
+    expect(harness).not.toMatch(/git commit use sempre -m/i);
+    expect(harness).toContain('Não faça git commit, git push');
   });
 
   it('resolveBin usa env e fallback', () => {

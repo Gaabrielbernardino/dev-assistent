@@ -7,7 +7,11 @@ import type { Readable } from 'node:stream';
 import type { AgentProgress } from '../agent-progress.js';
 import type { AgentRunInput, AgentRunResult } from '../backend.js';
 import { extractFollowUps } from '../follow-ups.js';
-import { buildLayeredAgentPrompt } from '../prompt-layers.js';
+import { buildCliSystemExtras } from '../harness-profile.js';
+import {
+  buildAgentHarnessText,
+  buildLayeredAgentPrompt,
+} from '../prompt-layers.js';
 import type { RunTokenUsage } from '../run-usage.js';
 import {
   CLI_HEARTBEAT_EVERY_MS,
@@ -40,10 +44,22 @@ export type CliCommand = {
   env?: NodeJS.ProcessEnv;
 };
 
+/** Prompt do `-p`/`exec` + harness opcional para `--append-system-prompt`. */
+export type CliPromptBundle = {
+  prompt: string;
+  /** Quando o CLI aceita append (Claude); senão o harness já veio embutido em `prompt`. */
+  appendSystemPrompt?: string | null;
+};
+
 export type CliBackendConfig = {
   id: string;
   label: string;
-  buildCommand: (prompt: string, input: AgentRunInput) => CliCommand;
+  /**
+   * Se true, harness vai em `appendSystemPrompt` e o `-p` fica fino
+   * (sem System/política/skills — o CLI carrega rules nativas).
+   */
+  supportsAppendSystemPrompt?: boolean;
+  buildCommand: (bundle: CliPromptBundle, input: AgentRunInput) => CliCommand;
   /** Interpreta uma linha de stdout/stderr para progresso (opcional). */
   mapProgressLine?: (
     stream: 'stdout' | 'stderr',
@@ -132,34 +148,54 @@ function headlessCliEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return env;
 }
 
-export function buildAgentPrompt(input: AgentRunInput): string {
-  const gitFast =
-    input.intent === 'commit' ||
-    input.intent === 'push' ||
-    /\b(commit|commitar|commita|push|sobe|subir)\b/i.test(input.utterance);
+function cliSystemExtras(input: AgentRunInput): string[] {
+  return buildCliSystemExtras({
+    intent: input.intent,
+    utterance: input.utterance,
+  });
+}
 
-  return buildLayeredAgentPrompt({
-    systemVariant: 'cli',
+/**
+ * Prompt fino para CLIs: sem reinject de política/skills/MCP.
+ * Com `supportsAppendSystemPrompt`, o harness sai do `-p` e vai no append.
+ */
+export function buildCliPromptBundle(
+  input: AgentRunInput,
+  opts?: { supportsAppendSystemPrompt?: boolean },
+): CliPromptBundle {
+  const append = Boolean(opts?.supportsAppendSystemPrompt);
+  const layers = {
+    systemVariant: 'cli' as const,
     projectName: input.projectName,
     utterance: input.utterance,
     intent: input.intent,
-    projectPolicy: input.projectPolicy,
+    // Defesa em profundidade: CLI nativo não leva estes blocos no `-p`.
+    projectPolicy: null as string | null,
     sessionContextSummary: input.sessionContextSummary,
-    skillsBlock: input.skillsBlock,
-    mcpsBlock: input.mcpsBlock,
+    skillsBlock: null as string | null,
+    mcpsBlock: null as string | null,
     priorSummaries: input.priorSummaries,
     attachments: input.attachments,
-    systemExtras: [
-      'Ambiente headless: não abra editor interativo; em git commit use sempre -m "mensagem".',
-      'Seja direto: não explore o repo inteiro, não rode test suite (vitest/npm test/pytest) nem lint/build a menos que o usuário peça explicitamente.',
-      'Não faça loops longos de espera (sleep/curl em loop até localhost subir). Cheque no máximo 2–3 vezes com timeout curto (≤5s cada); se não responder, reporte o erro e siga — não trave a mesa.',
-      gitFast
-        ? 'Pedido de commit/push: faça só git status → git add -A → git commit -m "…" → git push (se pedido). Não rode testes nem leia dezenas de arquivos antes.'
-        : 'Prefira a menor sequência de ferramentas que cumpra o pedido.',
-      'Se o pedido for login/OAuth (codex login, claude auth, etc.): execute o comando, imprima a URL de autorização assim que existir (texto puro, sem esperar o usuário terminar), e deixe o processo em background até o login concluir. A mesa abre o navegador automaticamente.',
-      'Nunca apague, limpe nem altere a pasta apps/data/ (projetos, sessão, pedidos).',
-    ],
-  });
+    systemExtras: cliSystemExtras(input),
+    thinNativeCli: append,
+  };
+
+  if (append) {
+    return {
+      prompt: buildLayeredAgentPrompt(layers),
+      appendSystemPrompt: buildAgentHarnessText(layers),
+    };
+  }
+
+  return {
+    prompt: buildLayeredAgentPrompt({ ...layers, thinNativeCli: false }),
+    appendSystemPrompt: null,
+  };
+}
+
+/** @deprecated Prefer `buildCliPromptBundle`; mantido para specs legadas. */
+export function buildAgentPrompt(input: AgentRunInput): string {
+  return buildCliPromptBundle(input).prompt;
 }
 
 export async function runCliBackend(
@@ -167,8 +203,10 @@ export async function runCliBackend(
   input: AgentRunInput,
   config: CliBackendConfig,
 ): Promise<AgentRunResult> {
-  const prompt = buildAgentPrompt(input);
-  const cmd = config.buildCommand(prompt, input);
+  const bundle = buildCliPromptBundle(input, {
+    supportsAppendSystemPrompt: config.supportsAppendSystemPrompt,
+  });
+  const cmd = config.buildCommand(bundle, input);
 
   await input.onProgress?.({
     phase: `Iniciando ${config.label}…`,

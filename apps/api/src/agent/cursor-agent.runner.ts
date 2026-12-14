@@ -14,6 +14,7 @@ import {
   FOLLOWUPS_PROMPT_HINT,
   type AgentFollowUp,
 } from './follow-ups.js';
+import { shouldIncludeFollowUpsHint } from './harness-profile.js';
 import { RunUsageTracker, type RunUsageSnapshot } from './run-usage.js';
 import {
   resolveStallAbortMs,
@@ -81,7 +82,9 @@ function buildPrompt(
       intentHint,
       'Execute o pedido do usuário. Não peça confirmação de novo salvo risco grave não previsto.',
       'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',
-      FOLLOWUPS_PROMPT_HINT,
+      ...(shouldIncludeFollowUpsHint(input.intent)
+        ? [FOLLOWUPS_PROMPT_HINT]
+        : []),
       '',
       '## Pedido do usuário',
       input.utterance,

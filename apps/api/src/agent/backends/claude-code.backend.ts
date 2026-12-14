@@ -41,20 +41,26 @@ async function config(): Promise<CliBackendConfig> {
   return {
     id: 'claude-code',
     label: 'Claude Code',
+    supportsAppendSystemPrompt: true,
     mapProgressLine: mapClaudeProgressLine,
     extractSummary: extractClaudeSummary,
     extractUsage: extractClaudeUsage,
     stallAbortMs,
-    buildCommand(prompt, input: AgentRunInput) {
+    buildCommand(bundle, input: AgentRunInput) {
       const { model, effort } = cliModelFlags(input.modelSelection);
       const args = [
         '-p',
-        prompt,
+        bundle.prompt,
         '--permission-mode',
         permissionMode,
         '--output-format',
         outputFormat,
       ];
+      // Append = harness da mesa; não usa --system-prompt (substitui o nativo).
+      const append = bundle.appendSystemPrompt?.trim();
+      if (append) {
+        args.push('--append-system-prompt', append);
+      }
       if (outputFormat === 'stream-json') {
         args.push('--verbose');
       }

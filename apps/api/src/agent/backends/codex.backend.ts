@@ -25,7 +25,7 @@ async function config(): Promise<CliBackendConfig> {
   return {
     id: 'codex',
     label: 'Codex',
-    buildCommand(prompt, input: AgentRunInput) {
+    buildCommand(bundle, input: AgentRunInput) {
       const { model, effort } = cliModelFlags(input.modelSelection);
       const args = [
         'exec',
@@ -43,7 +43,8 @@ async function config(): Promise<CliBackendConfig> {
       if (effort) {
         args.push('-c', `model_reasoning_effort=${effort}`);
       }
-      args.push(prompt);
+      // Codex não tem --append-system-prompt; harness já vem em bundle.prompt.
+      args.push(bundle.prompt);
       return {
         command: resolved,
         args,

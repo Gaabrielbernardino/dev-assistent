@@ -2,15 +2,16 @@ import type { AgentRunAttachment } from './backend.js';
 import { formatAttachmentsPromptBlock } from '../orders/order-attachments.js';
 import { agentLimitsInstruction } from '../orders/effect-summary.js';
 import { FOLLOWUPS_PROMPT_HINT } from './follow-ups.js';
+import { shouldIncludeFollowUpsHint } from './harness-profile.js';
 
 /**
  * Camadas do prompt do harness — sempre nesta ordem, cada uma opcional
- * exceto system + pedido:
+ * exceto system + pedido (system pode ir para --append-system-prompt):
  * 1. system
- * 2. projectPolicy (AGENTS.md / PROJETO — regras estáveis)
+ * 2. projectPolicy (AGENTS.md / PROJETO — regras estáveis; skip em CLI nativo)
  * 3. sessionContext (resumo acumulado)
- * 4. skills (só sob demanda)
- * 5. mcps (só sob demanda)
+ * 4. skills (só sob demanda; skip em CLI nativo)
+ * 5. mcps (só sob demanda; skip em CLI nativo)
  * 6. failover/priors
  * 7. anexos
  * 8. utterance
@@ -29,6 +30,11 @@ export type AgentPromptLayers = {
   attachments?: AgentRunAttachment[];
   /** Extra lines já resolvidas (ex.: gitFast / limits) injetadas no system. */
   systemExtras?: string[];
+  /**
+   * Prompt fino CLI: omite System do `-p` (vai em append) e nunca inclui
+   * política/skills/MCP mesmo se vierem preenchidos.
+   */
+  thinNativeCli?: boolean;
 };
 
 function section(title: string, body: string | null | undefined): string[] {
@@ -62,39 +68,59 @@ function baseSystem(
   lines.push(
     'A verdade do trabalho está no repositório local: use ferramentas para ler/editar o código; não invente estado que não conferiu no disco.',
     'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',
-    'Skills e MCPs só entram neste prompt quando o pedido/contexto pedir — não assuma catálogo completo.',
-    FOLLOWUPS_PROMPT_HINT,
-    ...extras,
   );
+  if (variant === 'cursor') {
+    lines.push(
+      'Skills e MCPs só entram neste prompt quando o pedido/contexto pedir — não assuma catálogo completo.',
+    );
+  }
+  if (shouldIncludeFollowUpsHint(intent)) {
+    lines.push(FOLLOWUPS_PROMPT_HINT);
+  }
+  lines.push(...extras);
   return lines.join('\n');
 }
 
-export function buildLayeredAgentPrompt(input: AgentPromptLayers): string {
+/** Harness curto da mesa (headless / limits / follow-ups) — para append ou System. */
+export function buildAgentHarnessText(input: AgentPromptLayers): string {
   const variant = input.systemVariant ?? 'cli';
   const extras = input.systemExtras ?? [];
   const limits = agentLimitsInstruction(input.intent);
-  const systemExtras = [
-    ...extras,
-    ...(limits ? [limits] : []),
-  ];
+  const systemExtras = [...extras, ...(limits ? [limits] : [])];
+  return baseSystem(input.projectName, input.intent, variant, systemExtras);
+}
 
-  return [
-    '## System',
-    baseSystem(input.projectName, input.intent, variant, systemExtras),
-    ...section(
-      'Política do projeto',
-      input.projectPolicy
-        ? `Regras e memória estável (AGENTS.md / docs). Não confundir com skills/MCP.\n${input.projectPolicy.trim()}`
-        : null,
-    ),
+export function buildLayeredAgentPrompt(input: AgentPromptLayers): string {
+  const thin = Boolean(input.thinNativeCli);
+  const parts: string[] = [];
+
+  if (!thin) {
+    parts.push('## System', buildAgentHarnessText(input));
+    parts.push(
+      ...section(
+        'Política do projeto',
+        input.projectPolicy
+          ? `Regras e memória estável (AGENTS.md / docs). Não confundir com skills/MCP.\n${input.projectPolicy.trim()}`
+          : null,
+      ),
+    );
+  }
+
+  parts.push(
     ...section(
       'Contexto da sessão',
       input.sessionContextSummary
         ? `Resumo acumulado (decisões e estado — não é transcript completo).\n${input.sessionContextSummary.trim()}`
         : null,
     ),
-    ...section('Skills (sob demanda)', input.skillsBlock),
-    ...section('MCPs (sob demanda)', input.mcpsBlock),
+  );
+
+  if (!thin) {
+    parts.push(...section('Skills (sob demanda)', input.skillsBlock));
+    parts.push(...section('MCPs (sob demanda)', input.mcpsBlock));
+  }
+
+  parts.push(
     ...section(
       'Contexto adicional (failover)',
       input.priorSummaries && input.priorSummaries.length > 0
@@ -107,5 +133,7 @@ export function buildLayeredAgentPrompt(input: AgentPromptLayers): string {
     '',
     '## Pedido do usuário',
     input.utterance,
-  ].join('\n');
+  );
+
+  return parts.join('\n');
 }

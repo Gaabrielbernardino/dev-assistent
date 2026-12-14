@@ -37,6 +37,7 @@ import {
 import { cancelCliBackend } from '../agent/backends/cli-process.js';
 import { listAgentBackendStatuses } from '../agent/backends/cli-status.js';
 import { getAgentBackend } from '../agent/backends/registry.js';
+import { trustsNativeProjectContext } from '../agent/native-cli-context.js';
 import { resolveOnDemandTooling } from '../agent/on-demand-tooling.js';
 import { loadProjectPolicy } from '../agent/project-policy.js';
 import { listReadyBackendIds } from '../agent/ready-backends.js';
@@ -1627,14 +1628,21 @@ export class OrdersService implements OnModuleInit {
           .then((ws) => ws.contextSummary)
           .catch(() => null);
 
+    // CLIs nativos (Claude/Codex/agy) já leem AGENTS.md/CLAUDE.md/skills/MCP.
+    // Cursor SDK mantém inject explícito.
+    const nativeCli = trustsNativeProjectContext(input.backendId);
     const [projectPolicy, onDemand, freshUndo, freshTree, failoverPriors] =
       await Promise.all([
-        loadProjectPolicy(input.localPath),
-        resolveOnDemandTooling(
-          input.localPath,
-          input.utterance,
-          sessionContextSummary,
-        ),
+        nativeCli
+          ? Promise.resolve(null)
+          : loadProjectPolicy(input.localPath),
+        nativeCli
+          ? Promise.resolve({ skillsBlock: null, mcpsBlock: null })
+          : resolveOnDemandTooling(
+              input.localPath,
+              input.utterance,
+              sessionContextSummary,
+            ),
         inherited?.undoBaseline
           ? Promise.resolve(inherited.undoBaseline)
           : captureUndoBaseline(input.localPath),

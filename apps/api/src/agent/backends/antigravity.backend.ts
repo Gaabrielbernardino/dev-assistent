@@ -59,7 +59,7 @@ async function config(): Promise<CliBackendConfig> {
     extractSummary: extractAgySummary,
     extractUsage: extractAgyUsage,
     mapProgressLine: mapAgyProgressLine,
-    buildCommand(prompt, input: AgentRunInput) {
+    buildCommand(bundle, input: AgentRunInput) {
       // Só manda --effort se o catálogo do agy declarar o param no modelo.
       const { model, effort } = cliModelFlagsForCatalog(
         input.modelSelection,
@@ -67,7 +67,7 @@ async function config(): Promise<CliBackendConfig> {
       );
       const args = [
         '-p',
-        prompt,
+        bundle.prompt,
         '--mode',
         mode,
         '--output-format',
