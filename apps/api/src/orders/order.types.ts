@@ -53,7 +53,7 @@ export type OrderDecisionAudit = {
   utteranceSummary: string | null;
 };
 
-/** Status em que dá para reenviar o mesmo pedido. */
+/** Status em que dá para reenviar o mesma solicitação. */
 export const RETRYABLE_ORDER_STATUSES: OrderStatus[] = [
   'failed',
   'error',
@@ -70,7 +70,7 @@ export type OrderAgentProvider =
   | 'codex'
   /** Git/commit/push direto na mesa, sem CLI de coding agent. */
   | 'local'
-  /** @deprecated removido do seletor; pedidos antigos podem ainda trazer. */
+  /** @deprecated removido do seletor; solicitações antigos podem ainda trazer. */
   | 'stub';
 
 export type OrderFollowUp = {
@@ -79,7 +79,7 @@ export type OrderFollowUp = {
   recommended?: boolean;
 };
 
-/** Arquivo anexado ao pedido (salvo em apps/data/order-attachments/). */
+/** Arquivo anexado à solicitação (salvo em apps/data/order-attachments/). */
 export type OrderAttachment = {
   id: string;
   name: string;
@@ -146,21 +146,21 @@ export type Order = {
   errorNextStep: string | null;
   /** Código de interpretação (orquestrador) — distinto de falha de execução. */
   interpretationErrorCode: string | null;
-  /** Pedido original quando este veio de retry idempotente. */
+  /** Solicitação original quando este veio de retry idempotente. */
   retriedFromOrderId: string | null;
   /**
-   * true = este pedido foi criado pelo failover automático de cota/auth
+   * true = esta solicitação foi criado pelo failover automático de cota/auth
    * (não conta “Tentar de novo” manual na profundidade da cadeia).
    */
   quotaFailover?: boolean;
-  /** Branch git no momento do pedido (contexto de decisão). */
+  /** Branch git no momento da solicitação (contexto de decisão). */
   gitBranch: string | null;
   /** Se adiado: volta à fila ativa quando deferredUntil <= agora. */
   deferredUntil: string | null;
   deferReason: string | null;
   confirmationPrompt: string | null;
   /**
-   * Pedido de input estruturado do agente (perguntas/definições/portão).
+   * Solicitação de input estruturado do agente (perguntas/definições/portão).
    * Quando presente com status=needs_confirmation, a mesa mostra o card de respostas.
    */
   userAsk?: MesaAsk | null;
@@ -168,7 +168,7 @@ export type Order = {
   effectSummary?: string | null;
   /** Tradutor de efeito: “Não vou …” — só limites garantidos ou instruídos ao agente. */
   limitsSummary?: string | null;
-  /** O agente mudou o HEAD num pedido cujo limite proibia escrita em git. */
+  /** O agente mudou o HEAD numa solicitação cujo limite proibia escrita em git. */
   limitViolation?: boolean;
   /** Mensagem de commit proposta/confirmada (git local). */
   commitMessage: string | null;
@@ -182,20 +182,20 @@ export type Order = {
   agentUsage: OrderAgentUsage | null;
   /** Início real da execução do agente (timer estável). */
   executionStartedAt: string | null;
-  /** Snapshot do modelo usado neste pedido (chips/Detalhes após failover). */
+  /** Snapshot do modelo usado nesta solicitação (chips/Detalhes após failover). */
   modelSelection?: ModelSelection | null;
-  /** Provider que executou (ou está executando) este pedido. */
+  /** Provider que executou (ou está executando) esta solicitação. */
   agentProvider: OrderAgentProvider | null;
   /** Decisão do roteador de capability (null = git direto / sem roteamento). */
   routing?: RoutingDecision | null;
   /** Capability pedida (passo de plano); Ask deriva do intent se ausente. */
   routeCapability?: Capability | null;
-  /** Pin de agente neste pedido (“usa o Codex”); vence sessão/projeto. */
+  /** Pin de agente nesta solicitação (“usa o Codex”); vence sessão/projeto. */
   providerPin?: AgentBackendId | null;
   agentRunId: string | null;
-  /** Sessão nativa do provider usada neste pedido. */
+  /** Sessão nativa do provider usada nesta solicitação. */
   agentId: string | null;
-  /** Aba de trabalho (sessão paralela) deste pedido. */
+  /** Aba de trabalho (sessão paralela) desta solicitação. */
   workSessionId: string | null;
   /** Commit-ish git do working tree antes da execução (para Desfazer). */
   undoBaseline: string | null;
@@ -203,11 +203,11 @@ export type Order = {
   changesBaseTree?: string | null;
   /** Árvore git do working tree ao fim da execução (null enquanto roda). */
   changesResultTree?: string | null;
-  /** Arquivos/imagens enviados com o pedido. */
+  /** Arquivos/imagens enviados com a solicitação. */
   attachments: OrderAttachment[];
   /** Última decisão de confirmação/rejeição (se houver). */
   decisionAudit: OrderDecisionAudit | null;
-  /** Passo do Modo Construir que gerou este pedido. */
+  /** Passo do Modo Construir que gerou esta solicitação. */
   buildStepRef?: { goalId: string; stepId: string } | null;
   createdAt: string;
   updatedAt: string;
@@ -221,7 +221,7 @@ export type CreateOrderDto = {
   workSessionId?: string | null;
   /**
    * Próximo passo / continuação: herda projeto, work session, provider e
-   * modelSelection do pedido pai (evita chip stale tipo modelo inválido).
+   * modelSelection da solicitação pai (evita chip stale tipo modelo inválido).
    */
   inheritFromOrderId?: string | null;
   /** Anexos (base64) — imagens, docs, etc. */
@@ -308,10 +308,10 @@ export type OrderChanges = {
   available: boolean;
   /** Motivo quando `available=false`. */
   reason: string | null;
-  /** true quando comparado ao working tree atual (pedido em execução). */
+  /** true quando comparado ao working tree atual (solicitação em execução). */
   live: boolean;
   /**
-   * Diff acumula pedido(s) anterior(es) da cadeia retry/failover
+   * Diff acumula solicitação(ões) anterior(es) da cadeia retry/failover
    * (`retriedFromOrderId`).
    */
   inherited: boolean;

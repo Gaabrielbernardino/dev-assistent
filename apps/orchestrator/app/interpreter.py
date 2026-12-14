@@ -96,7 +96,7 @@ INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
     ),
 ]
 
-# "verifica e corrige", "revise e conserte": o pedido altera arquivos, então é implementação.
+# "verifica e corrige", "revise e conserte": a solicitação altera arquivos, então é implementação.
 _FIX_VERBS = re.compile(
     r"\b(corrige|corrija|corrigir|conserta|conserte|consertar|"
     r"arruma|arrume|arrumar|ajusta|ajuste|ajustar|"
@@ -105,7 +105,7 @@ _FIX_VERBS = re.compile(
 )
 
 _UI_CHANGE = re.compile(
-    r"\b(chat|campo|composer|textarea|input|pedido|ui|ux|tela|header|"
+    r"\b(chat|campo|composer|textarea|input|pedido|solicitação|ui|ux|tela|header|"
     r"botao|layout|enter|enviar|texto|escrito|mensagem|formulario)\b",
     re.I,
 )
@@ -245,11 +245,11 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
     if not utterance:
         return InterpretResponse(
             status="error",
-            message="Pedido vazio",
+            message="Solicitação vazia",
             confidence=0.0,
             interpretedAction="unknown",
             risk="low",
-            reason="Pedido sem conteúdo",
+            reason="Solicitação sem conteúdo",
             source=source,
             interpretationErrorCode="empty_utterance",
         )
@@ -257,7 +257,7 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
     intent, intent_confidence = _detect_intent(utterance)
     high_impact = _is_high_impact(intent, utterance)
 
-    # Projeto NUNCA vem do texto/voz do pedido (evita “loja.md” trocar de aba).
+    # Projeto NUNCA vem do texto/voz da solicitação (evita “loja.md” trocar de aba).
     # Só: projeto ativo da mesa, único cadastrado, ou confirmação na UI.
     project: ProjectRef | None = None
     project_confidence = 0.2
@@ -338,7 +338,7 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
             highImpact=high_impact,
             status="needs_confirmation",
             confirmationPrompt=prompt,
-            message="Pedido ambíguo: projeto não identificado",
+            message="Solicitação ambígua: projeto não identificado",
             source=source,
             interpretationErrorCode="missing_project",
         )
@@ -351,7 +351,7 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
             interpretedAction="unknown",
             confidence=min(confidence, 0.4),
             risk="medium",
-            reason="Ação do pedido não foi compreendida",
+            reason="Ação da solicitação não foi compreendida",
             highImpact=False,
             status="needs_confirmation",
             alternatives=action_alts + ["commit", "push"],
@@ -426,7 +426,7 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
         reason="Intenção e projeto identificados com confiança suficiente",
         highImpact=False,
         status="accepted_stub",
-        message="Pedido aceito (stub)",
+        message="Solicitação aceita (stub)",
         source=source,
         interpretationErrorCode=None,
     )

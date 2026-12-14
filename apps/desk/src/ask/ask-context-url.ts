@@ -44,7 +44,7 @@ export function askContextHref(
   return `${pathname}?${q}`;
 }
 
-/** Par projeto/sessão para APIs de pedido — URL da aba tem prioridade sobre a sessão global. */
+/** Par projeto/sessão para APIs de solicitação — URL da aba tem prioridade sobre a sessão global. */
 export function orderContextFromAsk(
   searchParams: URLSearchParams,
   session?: {

@@ -17,7 +17,7 @@ export type DirectPkgPlan = {
 const INSTALL_INTENT_RE =
   /\b(install|instala(?:r)?|instale|adiciona(?:r)?|adicione|add|i\b|require|pegar|baixa(?:r)?)\b/i;
 
-/** Pedido claro de instalar deps do projeto (sem nome de pacote). */
+/** Solicitação claro de instalar deps do projeto (sem nome de pacote). */
 const INSTALL_ALL_RE =
   /\b(install|instala(?:r)?|instale|baixa(?:r)?)\b/i;
 
@@ -210,7 +210,7 @@ const INFO_ARGS = new Set([
 ]);
 
 /**
- * Pedidos claros de instalação/remoção de libs (e --version) — mesa sem LLM.
+ * Solicitações claros de instalação/remoção de libs (e --version) — mesa sem LLM.
  */
 export function resolveDirectPkgPlan(
   intent: string | null | undefined,

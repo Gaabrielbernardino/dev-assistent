@@ -40,7 +40,7 @@ export type CursorRunInput = {
   /** Modelo escolhido na mesa (Auto ou ID fixo). */
   modelSelection?: ModelSelection | null;
   attachments?: AgentRunAttachment[];
-  /** Atualiza o pedido com o progresso live do stream. */
+  /** Atualiza a solicitação com o progresso live do stream. */
   onProgress?: (progress: AgentProgress) => void | Promise<void>;
 };
 
@@ -74,19 +74,19 @@ function buildPrompt(
   if (opts.resumed) {
     const intentHint = input.intent
       ? `Intenção detectada pelo controlador: ${input.intent}.`
-      : 'Intenção não classificada; interprete o pedido.';
+      : 'Intenção não classificada; interprete a solicitação.';
     return [
       '## System',
       'Continuação da conversa no Dev Assistant (mesmo projeto).',
       'Mantenha o contexto das mensagens anteriores nesta sessão.',
       intentHint,
-      'Execute o pedido do usuário. Não peça confirmação de novo salvo risco grave não previsto.',
+      'Execute a solicitação do usuário. Não peça confirmação de novo salvo risco grave não previsto.',
       'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',
       ...(shouldIncludeFollowUpsHint(input.intent)
         ? [FOLLOWUPS_PROMPT_HINT]
         : []),
       '',
-      '## Pedido do usuário',
+      '## Solicitação do usuário',
       input.utterance,
     ].join('\n');
   }

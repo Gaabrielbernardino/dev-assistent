@@ -71,7 +71,7 @@ export function PendingInbox({
               {group.items.map((item) => {
                 const selected = selectedId === item.id;
                 const action =
-                  item.interpretedAction || item.intent || "pedido";
+                  item.interpretedAction || item.intent || "solicitação";
                 return (
                   <li
                     key={item.id}

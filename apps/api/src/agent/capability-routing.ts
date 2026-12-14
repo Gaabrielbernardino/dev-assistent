@@ -25,7 +25,7 @@ export type RoutingDecision = {
 };
 
 export type RoutingPins = {
-  /** “Usa o Codex” no pedido. */
+  /** “Usa o Codex” na solicitação. */
   order?: AgentBackendId | null;
   session?: AgentBackendId | null;
   project?: AgentBackendId | null;
@@ -89,7 +89,7 @@ function asSet(
 
 /**
  * Escolhe o agente. Determinístico: mesma entrada ⇒ mesma saída.
- * Precedência: pedido > sessão > projeto > tabela.
+ * Precedência: solicitação > sessão > projeto > tabela.
  * Nunca pede aceite.
  */
 export function routeCapability(input: RoutingInput): RoutingDecision {
@@ -195,7 +195,7 @@ const PIN_ORDER_RES: Array<{ re: RegExp; id: AgentBackendId }> = [
   { re: /\b(?:usa|use|usar|com|pelo|pela)\s+(?:o\s+|a\s+)?antigravity\b/, id: 'antigravity' },
 ];
 
-/** “usa o Codex neste pedido” → pin de pedido. */
+/** “usa o Codex nesta solicitação” → pin de solicitação. */
 export function parseOrderProviderPin(utterance: string): AgentBackendId | null {
   const text = utterance
     .normalize('NFD')

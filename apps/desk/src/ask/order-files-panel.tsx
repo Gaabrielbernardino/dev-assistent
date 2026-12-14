@@ -50,11 +50,11 @@ export function OrderFilesPanel({
   order: Order;
   projectSlug?: string | null;
   selectedPath?: string | null;
-  /** Pedido: abre diff do order. */
+  /** Solicitação: abre diff do order. */
   onSelectPath?: (path: string | null) => void;
   /**
    * Projeto: abre arquivo (view → Editar → Salvar).
-   * `changedInOrder` indica se o path está no diff do pedido atual.
+   * `changedInOrder` indica se o path está no diff da solicitação atual.
    */
   onOpenProjectFile?: (path: string, changedInOrder: boolean) => void;
   refreshKey?: number;
@@ -86,7 +86,7 @@ export function OrderFilesPanel({
   useEffect(() => {
     let cancelled = false;
     const orderId = order.id;
-    // Troca de pedido: limpa lista antiga imediatamente.
+    // Troca de solicitação: limpa lista antiga imediatamente.
     setChanges(null);
     setError(null);
     setLoading(true);
@@ -177,12 +177,12 @@ export function OrderFilesPanel({
             <p className="mt-0.5 truncate text-[11px] text-fg-muted">
               {tab === "order"
                 ? changes?.inherited
-                  ? "Herdado do pedido anterior"
+                  ? "Herdado da solicitação anterior"
                   : changes?.live
                     ? "Ao vivo no worktree"
                     : order.status === "running"
                       ? "Acompanhando o agente"
-                      : "Alterados neste pedido"
+                      : "Alterados nesta solicitação"
                 : "Todos os arquivos do projeto"}
             </p>
           </div>
@@ -216,7 +216,7 @@ export function OrderFilesPanel({
             onClick={() => setTab("order")}
             title={
               changes?.inherited
-                ? "Arquivos herdados do pedido que falhou / retomada"
+                ? "Arquivos herdados da solicitação que falhou / retomada"
                 : undefined
             }
             className={`flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
@@ -225,7 +225,7 @@ export function OrderFilesPanel({
                 : "text-fg-muted hover:text-fg"
             }`}
           >
-            Pedido
+            Solicitação
             {changes?.inherited ? (
               <CornerDownRight
                 size={12}
@@ -287,7 +287,7 @@ export function OrderFilesPanel({
                   aria-hidden
                 />
                 <span>
-                  Diff acumulado com o pedido anterior (retry / failover).
+                  Diff acumulado com a solicitação anterior (retry / failover).
                 </span>
               </p>
             ) : null}
@@ -375,7 +375,7 @@ export function OrderFilesPanel({
                   {changes?.reason ||
                     (order.status === "running"
                       ? "Quando o agente tocar o worktree, a lista aparece aqui."
-                      : "Este pedido ainda não deixou alterações rastreadas.")}
+                      : "Esta solicitação ainda não deixou alterações rastreadas.")}
                 </p>
               </div>
             ) : null}

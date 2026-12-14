@@ -179,7 +179,7 @@ function finishSession(
 }
 
 /**
- * Login CLI direto da mesa (sem pedido/order).
+ * Login CLI direto da mesa (sem solicitação/order).
  * Abre o browser assim que a URL aparece e mantém o processo vivo
  * até o OAuth concluir. A 1ª resposta HTTP espera a URL (~12s).
  */

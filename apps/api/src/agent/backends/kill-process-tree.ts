@@ -15,7 +15,7 @@ function windowsTaskkillPath(): string {
 /**
  * Mata o processo e descendentes.
  * No Windows, `ChildProcess.kill` não derruba Bash/curl filhos do CLI —
- * a árvore continua e o `close` do parent pode nunca disparar (pedido preso).
+ * a árvore continua e o `close` do parent pode nunca disparar (solicitação preso).
  */
 export function killProcessTree(
   pid: number | undefined,

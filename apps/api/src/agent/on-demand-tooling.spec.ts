@@ -37,7 +37,7 @@ const mcp = (id: string): ProjectMcpInfo => ({
 });
 
 describe('detectToolingIntent', () => {
-  it('não pede skills/MCP no pedido comum', () => {
+  it('não pede skills/MCP na solicitação comum', () => {
     const intent = detectToolingIntent(
       'melhorar o login',
       'fez auth ontem',
@@ -65,7 +65,7 @@ describe('detectToolingIntent', () => {
   it('detecta pelo contextSummary mesmo sem a palavra no utterance', () => {
     const intent = detectToolingIntent(
       'continua',
-      'Pedido: seguir skill impeccable\n  ok',
+      'Solicitação: seguir skill impeccable\n  ok',
       [skill('impeccable')],
       [],
     );
@@ -106,7 +106,7 @@ describe('resolveOnDemandTooling', () => {
 
     const blocks = await resolveOnDemandTooling(
       root,
-      'usa a skill demo neste pedido',
+      'usa a skill demo nesta solicitação',
       null,
     );
     expect(blocks.skillsBlock).toContain('skill:demo');

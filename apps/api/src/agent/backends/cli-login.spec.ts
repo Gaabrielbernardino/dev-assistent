@@ -22,12 +22,12 @@ describe('resolveCliLoginFromUtterance', () => {
     expect(req?.args).toEqual([]);
   });
 
-  it('ignora pedidos sem login', () => {
+  it('ignora solicitações sem login', () => {
     expect(resolveCliLoginFromUtterance('revise o layout')).toBeNull();
     expect(resolveCliLoginFromUtterance('rode os testes do codex')).toBeNull();
   });
 
-  it('usa o agente ativo quando o pedido é só login', () => {
+  it('usa o agente ativo quando a solicitação é só login', () => {
     const req = resolveCliLoginFromUtterance('fazer login', 'claude-code');
     expect(req?.target).toBe('claude-code');
     expect(req?.args).toEqual(['auth', 'login']);

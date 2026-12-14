@@ -365,7 +365,7 @@ describe('OrdersService', () => {
     );
   });
 
-  it('retry reenvia pedido rejeitado como novo order', async () => {
+  it('retry reenvia solicitação rejeitado como novo order', async () => {
     const { projectsService, sessionService, workSessionsService, settingsService } =
       makeDeps();
     const service = new OrdersService(

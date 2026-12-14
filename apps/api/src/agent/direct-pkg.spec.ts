@@ -144,7 +144,7 @@ describe('resolveDirectPkgPlanAsync', () => {
     expect(plan).toBeNull();
   });
 
-  it('ainda instala deps quando o pedido é explícito', async () => {
+  it('ainda instala deps quando a solicitação é explícita', async () => {
     const plan = await resolveDirectPkgPlanAsync(
       null,
       'instala as dependências',

@@ -434,7 +434,7 @@ export function BuildStageWorkflow({
             className="ui-btn ui-btn-ghost ui-btn-sm mt-2"
             onClick={() => onOpenOrder(focusStep.orderIds.at(-1)!)}
           >
-            Ver pedido
+            Ver solicitação
           </button>
         </div>
       ) : null}

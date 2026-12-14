@@ -84,7 +84,7 @@ function assessRunHealth(input: {
     return {
       tone: "slow",
       title: "Demorando mais que o usual",
-      body: "Pedidos com várias edições ou testes podem passar de 5 min. Acompanhe a atividade abaixo.",
+      body: "Solicitações com várias edições ou testes podem passar de 5 min. Acompanhe a atividade abaixo.",
     };
   }
 
@@ -99,7 +99,7 @@ function assessRunHealth(input: {
   return {
     tone: "ok",
     title: "Em andamento",
-    body: `${name} está processando este pedido.`,
+    body: `${name} está processando esta solicitação.`,
   };
 }
 
@@ -145,7 +145,7 @@ export function OrderOutcomeHint({ order }: { order: Order }) {
           <span className="font-medium text-fg/82">Recusado</span>
           {" — "}
           {order.message?.trim() ||
-            "nenhuma execução foi iniciada neste pedido."}
+            "nenhuma execução foi iniciada nesta solicitação."}
         </p>
       </div>
     );
@@ -192,7 +192,7 @@ export function AgentRunningPanel({ order }: { order: Order }) {
     return () => window.clearInterval(tick);
   }, []);
 
-  // Novo pedido → log novo.
+  // Nova solicitação → log novo.
   useEffect(() => {
     setActivity(appendActivity([], order.agentProgress ?? null));
     setShowAll(false);
@@ -259,7 +259,7 @@ export function AgentRunningPanel({ order }: { order: Order }) {
   const continuing = Boolean(order.agentId);
   const continuity = continuing
     ? `Continuação da mesma sessão ${agentName}`
-    : `Nova sessão ${agentName} neste pedido`;
+    : `Nova sessão ${agentName} nesta solicitação`;
 
   const alertClass =
     health.tone === "critical"

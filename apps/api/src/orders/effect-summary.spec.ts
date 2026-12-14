@@ -20,7 +20,7 @@ describe('describeOrderEffect', () => {
     delete process.env.AGENT_DIRECT_GIT;
   });
 
-  it('implementação: efeito com o pedido e limite de git', () => {
+  it('implementação: efeito com a solicitação e limite de git', () => {
     const effect = describeOrderEffect({
       ...base,
       utterance: 'refatora o login',
@@ -129,7 +129,7 @@ describe('describeOrderEffect', () => {
     expect(effect).toEqual({ effectSummary: null, limitsSummary: null });
   });
 
-  it('pedido longo é encurtado', () => {
+  it('solicitação longo é encurtado', () => {
     const effect = describeOrderEffect({
       ...base,
       utterance: 'a'.repeat(200),
@@ -140,7 +140,7 @@ describe('describeOrderEffect', () => {
 });
 
 describe('detectGitLimitViolation', () => {
-  it('HEAD mudou em pedido sem permissão de git', () => {
+  it('HEAD mudou em solicitação sem permissão de git', () => {
     expect(
       detectGitLimitViolation({
         intent: 'implement',

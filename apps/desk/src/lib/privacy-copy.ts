@@ -1,12 +1,12 @@
 /** Texto compartilhado do painel e do diálogo de consentimento. */
 export const TELEMETRY_COLLECTS = [
   "Eventos técnicos: falhas, retries, tempo até confirmação",
-  "Tipo de pedido (ex.: review/commit) sem o texto completo",
+  "Tipo de solicitação (ex.: review/commit) sem o texto completo",
 ] as const;
 
 export const TELEMETRY_NEVER = [
   "Código-fonte, secrets, caminhos locais ou mensagens de commit",
-  "Conteúdo do texto do pedido",
+  "Conteúdo do texto da solicitação",
 ] as const;
 
 export function telemetryStatusLabel(input: {

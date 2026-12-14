@@ -31,13 +31,13 @@ export function classifyOrderFailure(input: {
     case 'empty':
       return {
         errorClass: 'fatal',
-        errorNextStep: 'Envie um pedido com texto ou anexo e tente de novo.',
+        errorNextStep: 'Envie uma solicitação com texto ou anexo e tente de novo.',
       };
     case 'orphan':
       return {
         errorClass: 'transient',
         errorNextStep:
-          'A API reiniciou no meio da execução. Use “Tentar de novo” neste pedido.',
+          'A API reiniciou no meio da execução. Use “Tentar de novo” nesta solicitação.',
       };
     case 'no_project':
       return {
@@ -79,7 +79,7 @@ export function classifyOrderFailure(input: {
       return {
         errorClass: 'ambiguity',
         errorNextStep:
-          'Abra a confirmação, escolha a alternativa correta ou reformule o pedido.',
+          'Abra a confirmação, escolha a alternativa correta ou reformule a solicitação.',
       };
     case 'agent':
       return {
@@ -91,7 +91,7 @@ export function classifyOrderFailure(input: {
       return {
         errorClass: 'fatal',
         errorNextStep:
-          'Revise a mensagem de erro. Se persistir, tente de novo ou reformule o pedido.',
+          'Revise a mensagem de erro. Se persistir, tente de novo ou reformule a solicitação.',
       };
   }
 }

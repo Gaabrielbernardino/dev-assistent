@@ -78,7 +78,7 @@ describe('isAgentTimeoutError', () => {
 });
 
 describe('isAntigravityThirdPartyQuota', () => {
-  it('detecta third-party quota e pedido de Gemini', () => {
+  it('detecta third-party quota e solicitação de Gemini', () => {
     expect(
       isAntigravityThirdPartyQuota(
         null,
@@ -107,7 +107,7 @@ describe('estimateQuotaResetAtMs', () => {
 });
 
 describe('formatQuotaFailoverContext', () => {
-  it('inclui pedido, resumo, worktree e instrução de continuar', () => {
+  it('inclui solicitação, resumo, worktree e instrução de continuar', () => {
     const text = formatQuotaFailoverContext({
       orderId: 'abcdef12-xxxx',
       provider: 'claude-code',

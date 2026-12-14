@@ -124,7 +124,7 @@ export function progressFromStreamEvent(
       };
     }
     case 'thinking':
-      return { ...base, phase: 'Raciocinando sobre o pedido…' };
+      return { ...base, phase: 'Raciocinando sobre a solicitação…' };
     case 'assistant': {
       const hasText = Boolean(
         event.message?.content?.some(

@@ -537,7 +537,7 @@ export function BuildPlanTree({
                                             onOpenOrder(subtask.orderId!)
                                           }
                                         >
-                                          Abrir pedido
+                                          Abrir solicitação
                                         </button>
                                       ) : null}
                                     </motion.div>
@@ -580,7 +580,7 @@ export function BuildPlanTree({
                             className="mt-1.5 text-[11px] font-medium text-accent hover:underline"
                             onClick={() => onOpenOrder(task.orderId!)}
                           >
-                            Abrir pedido
+                            Abrir solicitação
                           </button>
                         ) : null}
                       </motion.div>

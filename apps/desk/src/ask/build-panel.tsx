@@ -174,7 +174,7 @@ function StepCards({
       s.status === "failed" ||
       s.status === "running",
   );
-  // C24: passos que compartilham o mesmo pedido (alto impacto agrupado) viram um card.
+  // C24: passos que compartilham o mesma solicitação (alto impacto agrupado) viram um card.
   const cards: BuildStep[][] = [];
   const seenOrders = new Set<string>();
   for (const s of actionable) {
@@ -288,7 +288,7 @@ export function BuildView({
   onOpenOrder: (orderId: string) => void;
   onPickExample: (text: string) => void;
   onAcceptStageSuggestion?: (goal: BuildGoal) => void;
-  /** Pedido digitado; plano só depois da escolha de metodologia no composer. */
+  /** Solicitação digitado; plano só depois da escolha de metodologia no composer. */
   pendingBuildUtterance?: string | null;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -332,7 +332,7 @@ export function BuildView({
               {pendingBuildUtterance ? (
                 <>
                   <p className="text-xs text-fg-muted">
-                    Pedido em {projectLabel} — resposta no campo abaixo
+                    Solicitação em {projectLabel} — resposta no campo abaixo
                   </p>
                   <h1 className="mt-2 text-[2rem] font-light leading-[1.1] tracking-[-0.03em] text-fg text-balance sm:text-[2.35rem]">
                     {pendingBuildUtterance}

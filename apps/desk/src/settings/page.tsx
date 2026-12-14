@@ -130,8 +130,8 @@ function SettingRow({
         </p>
         {dangerOff && !checked ? (
           <p className="mt-2 text-xs text-warning">
-            Atenção: ações destrutivas podem rodar sem perguntar. Pedidos
-            ambíguos (ação não reconhecida) e portões de etapa ainda pedem
+            Atenção: ações destrutivas podem rodar sem perguntar. Solicitações
+            ambíguas (ação não reconhecida) e portões de etapa ainda pedem
             confirmação.
           </p>
         ) : null}
@@ -456,7 +456,7 @@ export default function SettingsPage() {
               />
               <SettingRow
                 title="Registrar auditoria de decisões"
-                description="Guarda quem confirmou ou recusou, quando, o risco e o contexto do pedido para revisão depois."
+                description="Guarda quem confirmou ou recusou, quando, o risco e o contexto da solicitação para revisão depois."
                 checked={settings.recordDecisionAudit}
                 busy={busy}
                 onChange={(next) => void patch({ recordDecisionAudit: next })}

@@ -28,7 +28,7 @@ export function resolveAgentBackendId(
   preferred?: string | null,
 ): AgentBackendId {
   const fromArg = preferred?.trim().toLowerCase();
-  // Stub demo removido — pedidos/sessões antigas caem no Cursor.
+  // Stub demo removido — solicitações/sessões antigas caem no Cursor.
   if (fromArg === 'stub') return 'cursor';
   if (fromArg && isAgentBackendId(fromArg)) return fromArg;
 

@@ -116,7 +116,7 @@ afterEach(async () => {
 
 describe('git-undo safety', () => {
   it(
-    'desfaz só a mudança do pedido e preserva arquivo anterior',
+    'desfaz só a mudança da solicitação e preserva arquivo anterior',
     async () => {
       const root = await initRepo();
 

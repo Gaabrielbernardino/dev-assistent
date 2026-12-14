@@ -295,7 +295,7 @@ export type Order = {
   errorNextStep?: string | null;
   interpretationErrorCode?: string | null;
   retriedFromOrderId?: string | null;
-  /** Pedido criado pelo failover automático de cota/auth. */
+  /** Solicitação criado pelo failover automático de cota/auth. */
   quotaFailover?: boolean;
   gitBranch?: string | null;
   deferredUntil?: string | null;
@@ -303,13 +303,13 @@ export type Order = {
   confirmationPrompt: string | null;
   /** Perguntas/definições/portão do agente — responder via answerOrderAsk. */
   userAsk?: MesaAsk | null;
-  /** Passo do Modo Construir que gerou este pedido. */
+  /** Passo do Modo Construir que gerou esta solicitação. */
   buildStepRef?: { goalId: string; stepId: string } | null;
   /** Tradutor de efeito: “Vou …”. */
   effectSummary?: string | null;
   /** Tradutor de efeito: “Não vou …”. */
   limitsSummary?: string | null;
-  /** O agente mudou o histórico git num pedido que não autorizava. */
+  /** O agente mudou o histórico git numa solicitação que não autorizava. */
   limitViolation?: boolean;
   commitMessage?: string | null;
   message: string | null;
@@ -318,7 +318,7 @@ export type Order = {
   agentProgress?: OrderAgentProgress | null;
   agentUsage?: OrderAgentUsage | null;
   executionStartedAt?: string | null;
-  /** Snapshot do modelo deste pedido (Detalhes após failover). */
+  /** Snapshot do modelo desta solicitação (Detalhes após failover). */
   modelSelection?: ModelSelection | null;
   agentProvider?: AgentBackendId | "local" | null;
   routing?: RoutingDecision | null;
@@ -744,7 +744,7 @@ export type OrderChanges = {
   available: boolean;
   reason: string | null;
   live: boolean;
-  /** Diff acumula pedido(s) anterior(es) (retry/failover). */
+  /** Diff acumula solicitação(ões) anterior(es) (retry/failover). */
   inherited?: boolean;
   files: ChangedFile[];
   total: number;
@@ -770,7 +770,7 @@ export function getOrderChangeDiff(id: string, filePath: string) {
   );
 }
 
-/** Atualiza o snapshot de arquivos do pedido após edição manual na mesa. */
+/** Atualiza o snapshot de arquivos da solicitação após edição manual na mesa. */
 export function refreshOrderChanges(id: string) {
   return request<Order>(
     `/orders/${encodeURIComponent(id)}/changes/refresh`,
@@ -1208,7 +1208,7 @@ export type DeskLoginStatus = {
   finishedAt: string | null;
 };
 
-/** Login CLI direto (sem criar pedido na mesa). */
+/** Login CLI direto (sem criar solicitação na mesa). */
 export function startAgentBackendLogin(id: AgentBackendId) {
   return request<{ ok: boolean; login: DeskLoginStatus }>(
     `/agent/backends/${encodeURIComponent(id)}/login`,

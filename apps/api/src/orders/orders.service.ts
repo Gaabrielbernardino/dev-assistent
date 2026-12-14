@@ -168,7 +168,7 @@ export class OrdersService implements OnModuleInit {
   }
 
   /**
-   * Pedidos `running` no disco após restart da API não têm processo CLI
+   * Solicitações `running` no disco após restart da API não têm processo CLI
    * vivo — marca como failed para a mesa não ficar “Em execução” eternamente.
    */
   async reclaimOrphanedRuns(): Promise<number> {
@@ -197,7 +197,7 @@ export class OrdersService implements OnModuleInit {
     });
     if (reclaimed > 0) {
       this.logger.warn(
-        `Reclamados ${reclaimed} pedido(s) órfão(s) em running após restart da API`,
+        `Reclamados ${reclaimed} solicitação(ões) órfão(s) em running após restart da API`,
       );
     }
     return reclaimed;
@@ -229,14 +229,14 @@ export class OrdersService implements OnModuleInit {
     const orders = await this.store.readAll();
     const order = orders.find((item) => item.id === id);
     if (!order) {
-      throw new NotFoundException('Pedido não encontrado');
+      throw new NotFoundException('Solicitação não encontrada');
     }
     return this.normalize(order);
   }
 
   /**
    * `options` é só para chamadas internas (ex.: passo de plano): a interpretação
-   * vem pronta e o pedido fica ligado ao passo. Não exposto via HTTP.
+   * vem pronta e a solicitação fica ligada ao passo. Não exposto via HTTP.
    */
   async create(
     dto: CreateOrderDto,
@@ -245,11 +245,11 @@ export class OrdersService implements OnModuleInit {
       buildStepRef?: Order['buildStepRef'];
       /** Capability do passo (Modo Construir); Ask deriva do intent. */
       capability?: Capability;
-      /** Pin explícito do passo/pedido (já resolvido). */
+      /** Pin explícito do passo/solicitação (já resolvido). */
       providerPin?: AgentBackendId | null;
       /** Failover automático: não aplica soft-gate de metodologia. */
       skipStageGate?: boolean;
-      /** Ligação com o pedido anterior (retry/failover) — antes do beginExecution. */
+      /** Ligação com a solicitação anterior (retry/failover) — antes do beginExecution. */
       retriedFromOrderId?: string | null;
       quotaFailover?: boolean;
     } = {},
@@ -273,7 +273,7 @@ export class OrdersService implements OnModuleInit {
         interpretedAction: null,
         confidence: 0,
         risk: 'low',
-        reason: 'Pedido sem conteúdo',
+        reason: 'Solicitação sem conteúdo',
         alternatives: [],
         highImpact: false,
         status: 'error',
@@ -287,7 +287,7 @@ export class OrdersService implements OnModuleInit {
         deferReason: null,
         confirmationPrompt: null,
         commitMessage: null,
-        message: 'Pedido vazio',
+        message: 'Solicitação vazia',
         agentSummary: null,
         followUps: [],
         agentProgress: null,
@@ -312,7 +312,7 @@ export class OrdersService implements OnModuleInit {
     }
 
     if (!utterance && attachmentInputs.length > 0) {
-      utterance = 'Analise os arquivos anexados a este pedido.';
+      utterance = 'Analise os arquivos anexados a esta solicitação.';
     }
 
     const attachments = await saveOrderAttachments(orderId, attachmentInputs);
@@ -324,7 +324,7 @@ export class OrdersService implements OnModuleInit {
       inheritedParent = this.normalize(
         await this.getById(inheritFromId).catch(() => {
           throw new BadRequestException(
-            'Pedido pai (inheritFromOrderId) não encontrado',
+            'Solicitação pai (inheritFromOrderId) não encontrada',
           );
         }),
       );
@@ -394,7 +394,7 @@ export class OrdersService implements OnModuleInit {
         })),
       }));
 
-    // Texto do pedido nunca troca de projeto: contexto da mesa vence.
+    // Texto da solicitação nunca troca de projeto: contexto da mesa vence.
     if (
       contextProjectSlug &&
       projects.some((project) => project.slug === contextProjectSlug)
@@ -729,12 +729,12 @@ export class OrdersService implements OnModuleInit {
     const updatedList = await this.store.update((orders) => {
       const index = orders.findIndex((item) => item.id === id);
       if (index < 0) {
-        throw new NotFoundException('Pedido não encontrado');
+        throw new NotFoundException('Solicitação não encontrada');
       }
       const current = this.normalize(orders[index]);
       if (current.status !== 'needs_confirmation') {
         throw new ConflictException(
-          'Só é possível adiar pedidos em needs_confirmation',
+          'Só é possível adiar solicitações em needs_confirmation',
         );
       }
       orders[index] = {
@@ -751,7 +751,7 @@ export class OrdersService implements OnModuleInit {
   }
 
   /**
-   * Reenvia o mesmo pedido (texto + anexos + contexto) como um novo Order.
+   * Reenvia a mesma solicitação (texto + anexos + contexto) como um novo Order.
    * Idempotente: se já existe filho ativo deste retry, devolve o existente.
    * Se o original era passo do plano (`buildStepRef`), o filho herda o vínculo
    * e entra em `orderIds` do passo — assim o plano avança quando concluir.
@@ -760,12 +760,12 @@ export class OrdersService implements OnModuleInit {
     const current = await this.getById(id);
     if (!RETRYABLE_ORDER_STATUSES.includes(current.status)) {
       throw new BadRequestException(
-        'Só é possível tentar de novo pedidos que falharam, deram erro, foram cancelados ou rejeitados.',
+        'Só é possível tentar de novo solicitações que falharam, deram erro, foram canceladas ou rejeitadas.',
       );
     }
     const utterance = current.utterance?.trim() ?? '';
     if (!utterance && current.attachments.length === 0) {
-      throw new BadRequestException('Pedido original está vazio.');
+      throw new BadRequestException('Solicitação original está vazia.');
     }
 
     const existingChild = (await this.store.readAll())
@@ -794,14 +794,14 @@ export class OrdersService implements OnModuleInit {
 
     const attachments = await attachmentsToCreateDto(current.attachments);
     const buildStepRef = current.buildStepRef ?? null;
-    // Pedidos antigos sem projeto: herda sticky da sessão no retry.
+    // Solicitações antigos sem projeto: herda sticky da sessão no retry.
     const stickySlug =
       current.projectSlug ??
       (await this.sessionService.getActiveProjectSlug());
     const created = await this.create(
       {
         utterance:
-          utterance || 'Analise os arquivos anexados a este pedido.',
+          utterance || 'Analise os arquivos anexados a esta solicitação.',
         source: current.source,
         projectSlug: stickySlug,
         workSessionId: current.workSessionId,
@@ -861,7 +861,7 @@ export class OrdersService implements OnModuleInit {
     return created;
   }
 
-  /** Anexa o pedido ao passo do BuildGoal (último orderIds = status do passo). */
+  /** Anexa a solicitação ao passo do BuildGoal (último orderIds = status do passo). */
   private async linkOrderToBuildStep(
     ref: { goalId: string; stepId: string },
     orderId: string,
@@ -886,7 +886,7 @@ export class OrdersService implements OnModuleInit {
     });
   }
 
-  /** Pedidos ligados a um passo (inclui retries), do mais antigo ao mais novo. */
+  /** Solicitações ligados a um passo (inclui retries), do mais antigo ao mais novo. */
   async listOrdersForBuildStep(
     goalId: string,
     stepId: string,
@@ -916,18 +916,18 @@ export class OrdersService implements OnModuleInit {
     await this.store.update(async (orders) => {
       const index = orders.findIndex((item) => item.id === id);
       if (index < 0) {
-        throw new NotFoundException('Pedido não encontrado');
+        throw new NotFoundException('Solicitação não encontrada');
       }
 
       const current = this.normalize(orders[index]);
       if (current.status !== 'needs_confirmation') {
         throw new ConflictException(
-          'Só é possível confirmar pedidos em needs_confirmation',
+          'Só é possível confirmar solicitações em needs_confirmation',
         );
       }
       if (current.userAsk) {
         throw new ConflictException(
-          'Este pedido pede respostas estruturadas — use o formulário da etapa (answer-ask).',
+          'Esta solicitação pede respostas estruturadas — use o formulário da etapa (answer-ask).',
         );
       }
 
@@ -943,7 +943,7 @@ export class OrdersService implements OnModuleInit {
       }
       if (!projectSlug) {
         throw new ConflictException(
-          'Selecione um projeto antes de confirmar este pedido',
+          'Selecione um projeto antes de confirmar esta solicitação',
         );
       }
       const project = await this.projectsService.getBySlug(projectSlug);
@@ -1015,7 +1015,7 @@ export class OrdersService implements OnModuleInit {
     const current = await this.getById(id);
     if (current.status !== 'running') {
       throw new ConflictException(
-        'Só é possível parar pedidos em execução (running)',
+        'Só é possível parar solicitações em execução (running)',
       );
     }
 
@@ -1032,7 +1032,7 @@ export class OrdersService implements OnModuleInit {
       await backend.cancel(id);
     } catch (error) {
       this.logger.warn(
-        `Falha ao cancelar run ${backend.id} do pedido ${id}`,
+        `Falha ao cancelar run ${backend.id} da solicitação ${id}`,
         error as Error,
       );
     }
@@ -1043,7 +1043,7 @@ export class OrdersService implements OnModuleInit {
       // best-effort
     }
 
-    // Sessão do provider inchada após cancel → próximo pedido começa limpo.
+    // Sessão do provider inchada após cancel → próxima solicitação começa limpa.
     if (cancelled.workSessionId) {
       try {
         await this.workSessionsService.setProviderSession(
@@ -1062,16 +1062,16 @@ export class OrdersService implements OnModuleInit {
     const current = await this.getById(id);
     if (current.status !== 'done') {
       throw new ConflictException(
-        'Só é possível desfazer o pedido concluído mais recente (done)',
+        'Só é possível desfazer a solicitação concluída mais recente (done)',
       );
     }
     if (!current.undoBaseline) {
       throw new ConflictException(
-        'Este pedido não tem snapshot para desfazer — não é seguro restaurar o código',
+        'Esta solicitação não tem snapshot para desfazer — não é seguro restaurar o código',
       );
     }
     if (!current.projectSlug) {
-      throw new ConflictException('Pedido sem projeto');
+      throw new ConflictException('Solicitação sem projeto');
     }
 
     const latestDone = (await this.list()).find((item) => {
@@ -1085,7 +1085,7 @@ export class OrdersService implements OnModuleInit {
     });
     if (!latestDone || latestDone.id !== current.id) {
       throw new ConflictException(
-        'Só o pedido concluído mais recente desta sessão pode ser desfeito',
+        'Só a solicitação concluída mais recente desta sessão pode ser desfeita',
       );
     }
 
@@ -1111,7 +1111,7 @@ export class OrdersService implements OnModuleInit {
 
     return this.patchOrder(id, {
       status: 'undone',
-      message: 'Alterações deste pedido desfeitas no código (com snapshot de recuperação).',
+      message: 'Alterações desta solicitação desfeitas no código (com snapshot de recuperação).',
       agentSummary: [
         current.agentSummary?.trim(),
         '',
@@ -1125,7 +1125,7 @@ export class OrdersService implements OnModuleInit {
     });
   }
 
-  /** Arquivos que o agente alterou neste pedido (árvore para o painel da Ask). */
+  /** Arquivos que o agente alterou nesta solicitação (árvore para o painel da Ask). */
   async changes(id: string): Promise<OrderChanges> {
     const order = this.normalize(await this.getById(id));
     const inherited = Boolean(order.retriedFromOrderId);
@@ -1175,7 +1175,7 @@ export class OrdersService implements OnModuleInit {
     }
   }
 
-  /** Patch de um arquivo alterado pelo agente neste pedido. */
+  /** Patch de um arquivo alterado pelo agente nesta solicitação. */
   async changeDiff(id: string, filePath: string): Promise<FileDiff> {
     const target = filePath?.trim();
     if (!target) throw new BadRequestException('Informe o caminho do arquivo');
@@ -1188,7 +1188,7 @@ export class OrdersService implements OnModuleInit {
     );
     const file = files.find((item) => item.path === target);
     if (!file) {
-      throw new NotFoundException('Arquivo não foi alterado neste pedido');
+      throw new NotFoundException('Arquivo não foi alterado nesta solicitação');
     }
     return diffFileBetween(
       resolved.cwd,
@@ -1201,7 +1201,7 @@ export class OrdersService implements OnModuleInit {
 
   /**
    * Base da cadeia retry/failover (raiz mais antiga).
-   * Assim o diff acumula o que o pedido que falhou já tinha escrito.
+   * Assim o diff acumula o que a solicitação que falhou já tinha escrito.
    */
   private async findChainChangesBase(order: Order): Promise<string | null> {
     let base = order.changesBaseTree ?? null;
@@ -1221,7 +1221,7 @@ export class OrdersService implements OnModuleInit {
   }
 
   /**
-   * Snapshot final mais próximo: o próprio pedido, senão o pai (falha anterior).
+   * Snapshot final mais próximo: a própria solicitação, senão o pai (falha anterior).
    */
   private async findNearestChangesResult(order: Order): Promise<string | null> {
     if (order.changesResultTree) return order.changesResultTree;
@@ -1263,7 +1263,7 @@ export class OrdersService implements OnModuleInit {
     | { reason: string }
   > {
     const order = await this.getById(id);
-    if (!order.projectSlug) return { reason: 'Pedido sem projeto.' };
+    if (!order.projectSlug) return { reason: 'Solicitação sem projeto.' };
     const project = await this.projectsService.getBySlug(order.projectSlug);
     if (!project?.localPath) {
       return { reason: 'Projeto sem caminho local.' };
@@ -1277,8 +1277,8 @@ export class OrdersService implements OnModuleInit {
         order.status === 'rejected';
       return {
         reason: notRun
-          ? 'O agente ainda não executou este pedido.'
-          : 'Sem snapshot de arquivos para este pedido (executado antes do rastreio ou fora de um repositório git).',
+          ? 'O agente ainda não executou esta solicitação.'
+          : 'Sem snapshot de arquivos para esta solicitação (executada antes do rastreio ou fora de um repositório git).',
       };
     }
 
@@ -1310,16 +1310,16 @@ export class OrdersService implements OnModuleInit {
   }
 
   /**
-   * Após edição manual na mesa: atualiza o snapshot final do pedido
+   * Após edição manual na mesa: atualiza o snapshot final da solicitação
    * para o worktree atual (diff/lista passam a incluir o save).
    */
   async refreshChangesResultTree(id: string): Promise<Order> {
     const order = await this.getById(id);
     if (!order.projectSlug) {
-      throw new ConflictException('Pedido sem projeto.');
+      throw new ConflictException('Solicitação sem projeto.');
     }
     if (!order.changesBaseTree) {
-      throw new ConflictException('Pedido sem snapshot de alterações.');
+      throw new ConflictException('Solicitação sem snapshot de alterações.');
     }
     const project = await this.projectsService.getBySlug(order.projectSlug);
     if (!project?.localPath) {
@@ -1347,13 +1347,13 @@ export class OrdersService implements OnModuleInit {
     const updatedList = await this.store.update(async (orders) => {
       const index = orders.findIndex((item) => item.id === id);
       if (index < 0) {
-        throw new NotFoundException('Pedido não encontrado');
+        throw new NotFoundException('Solicitação não encontrada');
       }
 
       const current = this.normalize(orders[index]);
       if (current.status !== 'needs_confirmation') {
         throw new ConflictException(
-          'Só é possível rejeitar pedidos em needs_confirmation',
+          'Só é possível rejeitar solicitações em needs_confirmation',
         );
       }
 
@@ -1385,7 +1385,7 @@ export class OrdersService implements OnModuleInit {
     const orders = await this.store.readAll();
     const current = orders.find((item) => item.id === orderId);
     if (!current) {
-      throw new NotFoundException('Pedido não encontrado');
+      throw new NotFoundException('Solicitação não encontrada');
     }
 
     const normalized = this.normalize(current);
@@ -1395,7 +1395,7 @@ export class OrdersService implements OnModuleInit {
       return this.patchOrder(orderId, {
         status: 'failed',
         executionState: 'finished',
-        message: 'Pedido sem projeto — não é possível executar no Cursor.',
+        message: 'Solicitação sem projeto — não é possível executar no Cursor.',
         errorClass: classified.errorClass,
         errorNextStep: classified.errorNextStep,
       });
@@ -1407,7 +1407,7 @@ export class OrdersService implements OnModuleInit {
         status: 'accepted_stub',
         executionState: 'processing',
         message:
-          'Pedido aceito, mas o projeto não tem caminho local. Edite o projeto na mesa (chip Projetos) e informe localPath.',
+          'Solicitação aceita, mas o projeto não tem caminho local. Edite o projeto na mesa (chip Projetos) e informe localPath.',
       });
     }
 
@@ -1436,7 +1436,7 @@ export class OrdersService implements OnModuleInit {
         agentProvider: null,
         message:
           routing.notice ??
-          'Nenhum agente pronto para este pedido. Configure um executor na mesa.',
+          'Nenhum agente pronto para esta solicitação. Configure um executor na mesa.',
         errorClass: classified.errorClass,
         errorNextStep: classified.errorNextStep,
       });
@@ -1556,7 +1556,7 @@ export class OrdersService implements OnModuleInit {
         listAgentBackendStatuses(),
         this.sessionService.getModelSelection(),
       ]);
-    // Prefer modelo já gravado no pedido (ex.: herança de próximo passo);
+    // Prefer modelo já gravado na solicitação (ex.: herança de próximo passo);
     // sanitiza contra o catálogo para não mandar --effort em modelo que não aceita.
     const preferredModel =
       current.modelSelection?.id ? current.modelSelection : rawModelSelection;
@@ -1773,7 +1773,7 @@ export class OrdersService implements OnModuleInit {
     }
   }
 
-  /** Contexto de pedidos pais (cota/failover) para o próximo agente. */
+  /** Contexto de solicitações pais (cota/failover) para o próximo agente. */
   private async failoverPriorSummaries(
     orderId: string,
     localPath: string,
@@ -1872,7 +1872,7 @@ export class OrdersService implements OnModuleInit {
     const updatedList = await this.store.update((orders) => {
       const index = orders.findIndex((item) => item.id === orderId);
       if (index < 0) {
-        throw new NotFoundException('Pedido não encontrado');
+        throw new NotFoundException('Solicitação não encontrada');
       }
       const current = this.normalize(orders[index]);
       const nextPatch = { ...patch };
@@ -1895,7 +1895,7 @@ export class OrdersService implements OnModuleInit {
 
   /**
    * Valida e aplica transição de phase/executionState.
-   * Transição inválida é logada e ainda assim aplicada (não trava o pedido).
+   * Transição inválida é logada e ainda assim aplicada (não trava a solicitação).
    */
   private transitionExecutionState(
     from: OrderExecutionState,
@@ -2092,7 +2092,7 @@ export class OrdersService implements OnModuleInit {
         limitViolation,
       });
     } catch (error) {
-      this.logger.error(`Falha no runner do pedido ${orderId}`, error as Error);
+      this.logger.error(`Falha no runner da solicitação ${orderId}`, error as Error);
       await this.finishExecution(orderId, {
         ok: false,
         agentProvider: effectiveProvider,
@@ -2254,7 +2254,7 @@ export class OrdersService implements OnModuleInit {
           : needsUserInput
             ? userAsk!.title
             : result.ok
-              ? `Pedido executado no ${execLabel}.`
+              ? `Solicitação executada no ${execLabel}.`
               : failoverHit
                 ? `${failedMessage} Tentando outro agente automaticamente…`
                 : failedMessage,
@@ -2316,13 +2316,13 @@ export class OrdersService implements OnModuleInit {
 
   /**
    * Responde perguntas/definições/portão do agente e continua o mesmo passo
-   * do plano (novo pedido ligado ao buildStepRef).
+   * do plano (nova solicitação ligada ao buildStepRef).
    */
   async answerAsk(id: string, body: AnswerAskDto): Promise<Order> {
     const current = this.normalize(await this.getById(id));
     if (current.status !== 'needs_confirmation' || !current.userAsk) {
       throw new ConflictException(
-        'Este pedido não está aguardando respostas estruturadas.',
+        'Esta solicitação não está aguardando respostas estruturadas.',
       );
     }
     const answers = Array.isArray(body.answers) ? body.answers : [];
@@ -2350,7 +2350,7 @@ export class OrdersService implements OnModuleInit {
     });
     const buildStepRef = current.buildStepRef ?? null;
 
-    // Continuidade primeiro: último pedido do passo passa a ser o novo run.
+    // Continuidade primeiro: última solicitação do passo passa a ser o novo run.
     const continuation = await this.create(
       {
         utterance,
@@ -2491,8 +2491,8 @@ export class OrdersService implements OnModuleInit {
   }
 
   /**
-   * Precedência Ask: pin do pedido > sessão > projeto > tabela.
-   * Passo de Construir: só pin do pedido vence a tabela — o plano já escolheu
+   * Precedência Ask: pin da solicitação > sessão > projeto > tabela.
+   * Passo de Construir: só pin da solicitação vence a tabela — o plano já escolheu
    * a capability; a sessão/projeto não engessam o passo.
    */
   private listQuotaBlockedNow(): AgentBackendId[] {
@@ -2597,7 +2597,7 @@ export class OrdersService implements OnModuleInit {
 
   /**
    * Limite/cota → escolhe outro agente pronto (ou Gemini no Antigravity),
-   * cria pedido filho com pin e injeta o contexto parcial do run anterior.
+   * cria solicitação filho com pin e injeta o contexto parcial do run anterior.
    */
   private async tryQuotaFailover(
     failedOrderId: string,
@@ -2689,7 +2689,7 @@ export class OrdersService implements OnModuleInit {
 
       const utterance =
         failed.utterance?.trim() ||
-        'Continue o pedido anterior a partir do working tree.';
+        'Continue a solicitação anterior a partir do working tree.';
       const stickySlug =
         failed.projectSlug ??
         (await this.sessionService.getActiveProjectSlug());
@@ -2743,7 +2743,7 @@ export class OrdersService implements OnModuleInit {
         message: canSwitchToGemini
           ? `Cota third-party no Antigravity. Continuando automaticamente com Gemini.`
           : `Limite/cota no ${providerLabel(failedProvider)}. Continuando automaticamente no ${providerLabel(nextProvider)}.`,
-        errorNextStep: `Pedido ${created.id.slice(0, 8)}… retomou no ${providerLabel(nextProvider)} com o contexto parcial.`,
+        errorNextStep: `Solicitação ${created.id.slice(0, 8)}… retomou no ${providerLabel(nextProvider)} com o contexto parcial.`,
       });
     } catch (error) {
       this.logger.error(

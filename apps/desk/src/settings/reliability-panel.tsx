@@ -92,7 +92,7 @@ export function ReliabilityPanel() {
           </p>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             <MetricCard
-              label="Pedidos"
+              label="Solicitações"
               value={String(metrics.totals.orders)}
             />
             <MetricCard
@@ -120,7 +120,7 @@ export function ReliabilityPanel() {
           {metrics.byIntent.length > 0 ? (
             <div>
               <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-fg-muted">
-                Por tipo de pedido
+                Por tipo de solicitação
               </h3>
               <ul className="space-y-1.5">
                 {metrics.byIntent.slice(0, 8).map((row) => (

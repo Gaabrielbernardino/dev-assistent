@@ -23,8 +23,8 @@ export type OnDemandToolingBlocks = {
 };
 
 /**
- * Detecta se o pedido / contexto pede skills ou MCPs.
- * Só com pedido explícito (palavra-chave ou nome) — nunca no caminho feliz.
+ * Detecta se a solicitação / contexto pede skills ou MCPs.
+ * Só com solicitação explícita (palavra-chave ou nome) — nunca no caminho feliz.
  */
 export function detectToolingIntent(
   utterance: string,
@@ -148,7 +148,7 @@ export async function resolveOnDemandTooling(
       ].join('\n');
     } else {
       skillsBlock = [
-        'O pedido menciona skills, mas sem nome específico. Índice disponível (não carregue todas — peça o id):',
+        'A solicitação menciona skills, mas sem nome específico. Índice disponível (não carregue todas — peça o id):',
         formatSkillIndex(tooling.skills),
       ].join('\n');
     }
@@ -161,7 +161,7 @@ export async function resolveOnDemandTooling(
     mcpsBlock = [
       intent.matchedMcps.length > 0
         ? 'MCPs pedidos pelo contexto (catálogo sem secrets):'
-        : 'O pedido menciona MCP. Catálogo disponível (sem secrets; use só se necessário):',
+        : 'A solicitação menciona MCP. Catálogo disponível (sem secrets; use só se necessário):',
       formatMcpCatalog(list),
     ].join('\n');
   }

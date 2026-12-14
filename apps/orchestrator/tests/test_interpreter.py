@@ -176,14 +176,14 @@ def test_confidence_threshold_env_override(monkeypatch):
 def test_b1_empty_utterance():
     result = interpret(InterpretRequest(utterance="   ", projects=[DEV]))
     assert result.status == "error"
-    assert result.message == "Pedido vazio"
+    assert result.message == "Solicitação vazia"
     assert result.interpretationErrorCode == "empty_utterance"
 
 
 def test_sticky_active_project_without_naming():
     result = interpret(
         InterpretRequest(
-            utterance="Remova a informação de Mesa de Pedidos do header",
+            utterance="Remova a informação de Mesa de Solicitações do header",
             projects=[DEV, OTHER],
             activeProjectSlug="dev-assistent",
             source="text",
@@ -277,7 +277,7 @@ def test_ui_clear_composer_is_implement_not_delete():
         InterpretRequest(
             utterance=(
                 "O chat deve apagar o que foi escrito quando eu clicar "
-                "em enviar pedido, e também o enviar pedido pode ser enviado com Enter"
+                "em enviar solicitação, e também o enviar solicitação pode ser enviado com Enter"
             ),
             projects=[DEV],
             activeProjectSlug="dev-assistent",

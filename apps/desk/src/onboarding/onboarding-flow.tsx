@@ -835,7 +835,7 @@ function RepoStep({ onContinue }: { onContinue: () => void }) {
                 <p className="text-xs leading-relaxed text-fg-muted">
                   {mode === "clone"
                     ? "Informe a URL e a pasta onde o clone vai ficar."
-                    : "Crie uma pasta vazia pronta para pedidos."}
+                    : "Crie uma pasta vazia pronta para solicitações."}
                 </p>
               </div>
             </div>

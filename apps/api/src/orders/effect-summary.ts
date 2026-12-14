@@ -160,9 +160,9 @@ export function describeOrderEffect(order: EffectInput): OrderEffect {
 }
 
 export const LIMIT_VIOLATION_MESSAGE =
-  'Atenção: o agente mudou o histórico git (commit, rebase ou troca de branch) num pedido que não autorizava isso. Revise antes de seguir.';
+  'Atenção: o agente mudou o histórico git (commit, rebase ou troca de branch) numa solicitação que não autorizava isso. Revise antes de seguir.';
 
-/** Se o HEAD mudou num pedido cujo limite proíbe escrita em git. */
+/** Se o HEAD mudou numa solicitação cujo limite proíbe escrita em git. */
 export function detectGitLimitViolation(input: {
   intent: string | null;
   headBefore: string | null;

@@ -33,7 +33,7 @@ gemini-pro-orchestrator	Orchestrator (Carbon)
 
   it('ignora texto conversacional do Claude (sem subcomando models)', () => {
     const models = parseAgyModelsOutput(`
-Não entendi o pedido.
+Não entendi a solicitação.
 
 Você pode esclarecer o que "models" significa aqui?
 Por exemplo: listar modelos disponíveis, mudar o modelo da sessão, ou outra coisa?

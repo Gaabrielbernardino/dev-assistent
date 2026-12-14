@@ -53,7 +53,7 @@ export function isDirectGitWorkflow(
 }
 
 /**
- * Pedidos claros de git — a mesa executa direto (sem Claude/Codex).
+ * Solicitações claros de git — a mesa executa direto (sem Claude/Codex).
  * Cobre commit/push e comandos (add, status, diff, …).
  */
 export function resolveDirectGitPlan(
@@ -76,7 +76,7 @@ export function resolveDirectGitPlan(
   const fromPhrase = resolveGitCommandPhrase(text);
   if (fromPhrase) return fromPhrase;
 
-  // “Não faça commit/push” (limites de plano/metodologia) não é pedido de git.
+  // “Não faça commit/push” (limites de plano/metodologia) não é solicitação de git.
   if (forbidsGitWrites(text)) return null;
 
   const commit = intent === 'commit' || COMMIT_RE.test(text);

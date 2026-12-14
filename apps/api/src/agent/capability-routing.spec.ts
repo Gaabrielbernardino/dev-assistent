@@ -44,7 +44,7 @@ describe('routeCapability', () => {
     expect(decision.notice).toBeTruthy();
   });
 
-  it('C22: pin de pedido vence a tabela', () => {
+  it('C22: pin de solicitação vence a tabela', () => {
     const decision = routeCapability({
       capability: 'code',
       ready: ALL,
@@ -127,7 +127,7 @@ describe('capabilityFromIntent', () => {
 
 describe('parseOrderProviderPin', () => {
   it('reconhece “usa o Codex”', () => {
-    expect(parseOrderProviderPin('usa o Codex neste pedido')).toBe('codex');
+    expect(parseOrderProviderPin('usa o Codex nesta solicitação')).toBe('codex');
     expect(parseOrderProviderPin('refatora o login com Claude Code')).toBe('claude-code');
     expect(parseOrderProviderPin('revisa com o Cursor')).toBe('cursor');
   });

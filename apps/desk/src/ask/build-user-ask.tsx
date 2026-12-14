@@ -44,7 +44,7 @@ export function BuildUserAskCard({
     const map: Record<string, string> = {};
     for (const item of ask.items) map[item.id] = "";
     setValues(map);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset só quando o pedido muda
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset só quando a solicitação muda
   }, [askKey]);
 
   useEffect(() => {

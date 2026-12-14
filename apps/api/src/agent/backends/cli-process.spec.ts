@@ -12,7 +12,7 @@ describe('cli-process helpers', () => {
       intent: 'implement',
       projectName: 'demo',
       localPath: '/tmp/demo',
-      sessionContextSummary: '- Pedido: x\n  fez y',
+      sessionContextSummary: '- Solicitação: x\n  fez y',
       projectPolicy: '### AGENTS.md\nSem push forçado.',
       skillsBlock: '### skill:demo\nFaça X.',
       mcpsBlock: '- mage (url)',
@@ -25,7 +25,7 @@ describe('cli-process helpers', () => {
     expect(prompt).not.toContain('## MCPs (sob demanda)');
     expect(prompt).not.toContain('skill:demo');
     expect(prompt).toContain('## Contexto da sessão');
-    expect(prompt).toContain('## Pedido do usuário');
+    expect(prompt).toContain('## Solicitação do usuário');
     expect(prompt).toContain('demo');
     expect(prompt).toContain('implement');
     expect(prompt).toContain('melhorar auth');
@@ -47,14 +47,14 @@ describe('cli-process helpers', () => {
         intent: 'implement',
         projectName: 'demo',
         localPath: '/tmp/demo',
-        sessionContextSummary: '- Pedido: x\n  fez y',
+        sessionContextSummary: '- Solicitação: x\n  fez y',
         projectPolicy: '### AGENTS.md\nnão deve aparecer',
       },
       { supportsAppendSystemPrompt: true },
     );
     expect(bundle.prompt).not.toContain('## System');
     expect(bundle.prompt).not.toContain('não deve aparecer');
-    expect(bundle.prompt).toContain('## Pedido do usuário');
+    expect(bundle.prompt).toContain('## Solicitação do usuário');
     expect(bundle.prompt).toContain('melhorar auth');
     expect(bundle.prompt).toContain('## Contexto da sessão');
     expect(bundle.appendSystemPrompt).toBeTruthy();

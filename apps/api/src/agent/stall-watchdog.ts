@@ -14,7 +14,7 @@ export const CLI_HEARTBEAT_EVERY_MS = 8_000;
 /** Após este silêncio, o heartbeat muda a fase (usuário vê status real). */
 export const CLI_SILENCE_HINT_MS = 20_000;
 /**
- * Teto absoluto de wall-clock por pedido CLI (além do stall por silêncio).
+ * Teto absoluto de wall-clock por solicitação CLI (além do stall por silêncio).
  * Evita “Em execução” eterno se o agente emitir keepalives sem avançar.
  */
 export const DEFAULT_CLI_MAX_RUN_MS = 45 * 60_000;
@@ -67,7 +67,7 @@ export function stallAbortMessage(abortAfterMs: number): string {
   return (
     `Agente sem sinais por ${seconds}s — execução interrompida automaticamente. ` +
     `Isso costuma ser um travamento do Cursor SDK na ferramenta edit. ` +
-    `Reenvie o pedido; se repetir, evite pasta no OneDrive.`
+    `Reenvie a solicitação; se repetir, evite pasta no OneDrive.`
   );
 }
 
@@ -79,7 +79,7 @@ export function cliStallAbortMessage(
   return (
     `${label} ficou sem novos sinais por ${seconds}s — execução interrompida automaticamente. ` +
     `Isso evita a mesa parecer travada (ex.: CLI à espera de aprovação sem TTY). ` +
-    `Reenvie o pedido; se repetir, confira AGENT_CLI_SKIP_PERMISSIONS e o login do agente.`
+    `Reenvie a solicitação; se repetir, confira AGENT_CLI_SKIP_PERMISSIONS e o login do agente.`
   );
 }
 
@@ -87,7 +87,7 @@ export function cliPermissionStallMessage(label = 'CLI'): string {
   return (
     `${label} pediu aprovação interativa em modo headless e foi interrompido. ` +
     `A mesa já confirma alto impacto — deixe AGENT_CLI_SKIP_PERMISSIONS ligado ` +
-    `(ou CLAUDE_CODE_PERMISSION_MODE=bypassPermissions) e reenvie o pedido.`
+    `(ou CLAUDE_CODE_PERMISSION_MODE=bypassPermissions) e reenvie a solicitação.`
   );
 }
 
@@ -99,6 +99,6 @@ export function cliMaxRunAbortMessage(
   return (
     `${label} passou de ${minutes} min sem concluir — execução interrompida automaticamente. ` +
     `Isso evita a mesa ficar presa em “Em execução” (ex.: espera por localhost ou shell filho). ` +
-    `Reenvie o pedido com um escopo menor; se precisar de mais tempo, suba CLI_MAX_RUN_MS.`
+    `Reenvie a solicitação com um escopo menor; se precisar de mais tempo, suba CLI_MAX_RUN_MS.`
   );
 }

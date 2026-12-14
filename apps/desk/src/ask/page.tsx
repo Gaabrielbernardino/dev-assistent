@@ -290,7 +290,7 @@ function AskPageContent() {
   const [filesRefreshKey, setFilesRefreshKey] = useState(0);
   /** ProjectFileView: true só quando veio do botão Editar do diff. */
   const [projectFileStartEditing, setProjectFileStartEditing] = useState(false);
-  /** Após salvar, voltar ao OrderDiffView (só se o arquivo está no pedido). */
+  /** Após salvar, voltar ao OrderDiffView (só se o arquivo está na solicitação). */
   const [projectFileReturnToDiff, setProjectFileReturnToDiff] = useState(false);
   const [conflictView, setConflictView] = useState<{
     open: boolean;
@@ -364,7 +364,7 @@ function AskPageContent() {
     }
   }
 
-  /** Em execução > atenção > fallback (ex.: pedido lembrado da aba). */
+  /** Em execução > atenção > fallback (ex.: solicitação lembrada da aba). */
   function pickAutoFocusOrder(
     queue: Order[],
     fallback: Order | null = null,
@@ -400,7 +400,7 @@ function AskPageContent() {
       );
       const sliced = items.slice(0, 80);
       setHistory(sliced);
-      // Mantém o pedido focado alinhado à lista (evita badge “Sem execução” stale).
+      // Mantém a solicitação focada alinhado à lista (evita badge “Sem execução” stale).
       setOrder((current) => {
         if (!current) return current;
         const fresh = sliced.find((item) => item.id === current.id);
@@ -822,10 +822,10 @@ function AskPageContent() {
     appSettings?.nativeDecisionPopup,
   ]);
 
-  /** Só auto-foca o filho uma vez, após ver a falha no poll — não trava clique no pedido/sessão falhos. */
+  /** Só auto-foca o filho uma vez, após ver a falha no poll — não trava clique na solicitação/sessão falhos. */
   const pendingFailoverFocusRef = useRef<string | null>(null);
 
-  // Poll enquanto o pedido está em voo — inclusive accepted_stub/processing,
+  // Poll enquanto a solicitação está em voo — inclusive accepted_stub/processing,
   // senão a UI fica em “Sem execução” até um reload.
   useEffect(() => {
     if (!order) return;
@@ -880,7 +880,7 @@ function AskPageContent() {
       cancelled = true;
       window.clearInterval(timer);
     };
-    // Só reinicia o poll ao mudar de pedido / fase em voo — não a cada progress tick.
+    // Só reinicia o poll ao mudar de solicitação / fase em voo — não a cada progress tick.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     order?.id,
@@ -914,7 +914,7 @@ function AskPageContent() {
 
   const sessionsProjectSlug = session?.activeProjectSlug ?? null;
 
-  // Mantém o “lugar” de cada aba (pedido, sessão, views) ao trocar de projeto.
+  // Mantém o “lugar” de cada aba (solicitação, sessão, views) ao trocar de projeto.
   useEffect(() => {
     const slug = sessionsProjectSlug;
     if (!slug) return;
@@ -985,7 +985,7 @@ function AskPageContent() {
   buildOpenRef.current = buildOpen;
   const buildFocusIdRef = useRef(buildFocusId);
   buildFocusIdRef.current = buildFocusId;
-  /** Evita fechar Construir ao focar pedido criado pela própria continuidade do plano. */
+  /** Evita fechar Construir ao focar solicitação criada pela própria continuidade do plano. */
   const keepBuildOnOrderFocusRef = useRef(false);
   useEffect(() => {
     if (focusedOrderId && focusedOrderId !== lastFocusedOrderIdRef.current) {
@@ -996,7 +996,7 @@ function AskPageContent() {
       if (!keep) {
         setBuildOpen(false);
       }
-      // Diff/lista de arquivos é por pedido — limpa seleção do pedido anterior.
+      // Diff/lista de arquivos é por solicitação — limpa seleção da solicitação anterior.
       setSelectedDiffPath(null);
       setSelectedProjectFile(null);
       setProjectFileStartEditing(false);
@@ -1016,7 +1016,7 @@ function AskPageContent() {
     return () => window.clearInterval(timer);
   }, [hasRunningBuildGoal, sessionsProjectSlug]);
 
-  /** Carrega perguntas do passo/pedido atual para o composer. */
+  /** Carrega perguntas do passo/solicitação atual para o composer. */
   useEffect(() => {
     let cancelled = false;
     async function loadStageAsk(orderId: string) {
@@ -1110,7 +1110,7 @@ function AskPageContent() {
     setUtterance("");
   }
 
-  /** Porta o pedido guardado a um plano — só depois de Auto / Custom / skill confirmada. */
+  /** Porta a solicitação guardada a um plano — só depois de Auto / Custom / skill confirmada. */
   async function flushPendingBuild() {
     const next = pendingBuildRef.current;
     if (!next) return;
@@ -1305,7 +1305,7 @@ function AskPageContent() {
           "Usar uma skill",
           "Criar minhas próprias etapas",
           "Continuar com o Auto",
-          ...(pendingBuild ? ["Cancelar pedido"] : []),
+          ...(pendingBuild ? ["Cancelar solicitação"] : []),
         ],
       };
     }
@@ -1362,7 +1362,7 @@ function AskPageContent() {
         `Confirmar plano · ${planConfirmGoal.title}`,
         `Revise as etapas acima. Não vou fazer commit nem push. Nada roda até você confirmar (${n} ${n === 1 ? "passo" : "passos"}).`,
       ].join("\n\n"),
-      hints: ["Confirmar plano", "Pedido avulso", "Cancelar"],
+      hints: ["Confirmar plano", "Solicitação avulsa", "Cancelar"],
     };
   })();
 
@@ -1564,7 +1564,7 @@ function AskPageContent() {
       setBuildOpen(false);
       setSidebarTab("history");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Pedido não encontrado");
+      setError(err instanceof Error ? err.message : "Solicitação não encontrada");
     }
   }
 
@@ -1580,7 +1580,7 @@ function AskPageContent() {
       keepBuildOnOrderFocusRef.current = true;
       setBuildOpen(true);
       setBuildFocusId(continuation.buildStepRef?.goalId ?? buildFocusId);
-      // Atualiza o pedido em foco sem sair do Construir (efeito de foco respeita o flag).
+      // Atualiza a solicitação em foco sem sair do Construir (efeito de foco respeita o flag).
       setOrder(continuation);
       lastFocusedOrderIdRef.current = continuation.id;
       void refreshBuildGoals(
@@ -1663,7 +1663,7 @@ function AskPageContent() {
         }
         if (
           (pendingBuildRef.current || methodologyPrompt) &&
-          /^(cancelar(\s+pedido)?)$/i.test(text)
+          /^(cancelar(\s+solicitação)?)$/i.test(text)
         ) {
           dismissPendingBuild();
           setUtterance("");
@@ -1715,7 +1715,7 @@ function AskPageContent() {
       }
       const scope = orderContextFromAsk(searchParams, session);
       const created = await createOrder({
-        utterance: text || "Analise os arquivos anexados a este pedido.",
+        utterance: text || "Analise os arquivos anexados a esta solicitação.",
         source,
         projectSlug:
           scope.projectSlug ?? session?.activeProjectSlug ?? null,
@@ -1743,11 +1743,11 @@ function AskPageContent() {
         void refreshWorkSessions(created.projectSlug);
       }
       void refreshHistory();
-      // Chip de modelo/provider pode ter sido alinhado ao pedido pai.
+      // Chip de modelo/provider pode ter sido alinhado à solicitação pai.
       void refreshSession();
       setUtterance("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Falha ao enviar pedido");
+      setError(err instanceof Error ? err.message : "Falha ao enviar solicitação");
     } finally {
       setBusy(false);
     }
@@ -2009,7 +2009,7 @@ function AskPageContent() {
     modelSelection,
     agentModels,
   );
-  /** Detalhes do pedido: snapshot do run (failover) > chip da mesa. */
+  /** Detalhes da solicitação: snapshot do run (failover) > chip da mesa. */
   const orderModelSelection = order?.modelSelection ?? modelSelection;
   const orderModelFocusLabel = formatModelSelectionLabel(
     orderModelSelection,
@@ -2233,7 +2233,7 @@ function AskPageContent() {
         workSessionId,
       });
       didInitialAutoFocusRef.current = true;
-      // Em execução manda; senão atenção; senão o pedido lembrado da aba.
+      // Em execução manda; senão atenção; senão a solicitação lembrada da aba.
       setOrder(pickAutoFocusOrder(items, restoredOrder));
     } catch (err) {
       setError(
@@ -2298,7 +2298,7 @@ function AskPageContent() {
 
   function openProjectBootstrap() {
     // Jobs em outro projeto não bloqueiam abrir/adicionar projeto (trabalho paralelo).
-    // Não zera o pedido: ao fechar o bootstrap a aba volta onde estava.
+    // Não zera a solicitação: ao fechar o bootstrap a aba volta onde estava.
     if (busy) return;
     setShowProjectBootstrap(true);
   }
@@ -2393,7 +2393,7 @@ function AskPageContent() {
         await onBuildConfirm(planConfirmGoal);
         return;
       }
-      if (/pedido\s+avulso/i.test(lower) || /^avulso$/i.test(lower)) {
+      if (/solicitação\s+avulsa/i.test(lower) || /^avulso$/i.test(lower)) {
         setUtterance("");
         await onBuildSendAsOrder(planConfirmGoal);
         return;
@@ -2718,7 +2718,7 @@ function AskPageContent() {
     if (!order?.undoBaseline) return;
     if (
       !window.confirm(
-        "Desfazer só as alterações deste pedido nesta sessão? O working tree volta ao estado de antes desta execução.",
+        "Desfazer só as alterações desta solicitação nesta sessão? O working tree volta ao estado de antes desta execução.",
       )
     ) {
       return;
@@ -2812,7 +2812,7 @@ function AskPageContent() {
 
   const stageHint = useMemo(() => {
     if (busy) {
-      return "Agente ocupado — processando seu pedido…";
+      return "Agente ocupado — processando sua solicitação…";
     }
     if (order?.status === "running") {
       // Só a fase/status do agente — nunca `detail` (arquivos, JSON bruto).
@@ -2828,23 +2828,23 @@ function AskPageContent() {
       return (
         order.agentSummary?.trim() ||
         order.message?.trim() ||
-        "Agente falhou — tente de novo ou ajuste o pedido."
+        "Agente falhou — tente de novo ou ajuste a solicitação."
       );
     }
     if (order?.status === "cancelled") {
       return (
         order.agentSummary?.trim() ||
-        "Agente parado — pronto para um novo pedido."
+        "Agente parado — pronto para uma nova solicitação."
       );
     }
     if (order?.status === "rejected") {
-      return "Pedido recusado — agente pronto para outro pedido.";
+      return "Solicitação recusada — agente pronto para outra solicitação.";
     }
     if (order?.status === "undone") {
       return "Alterações desfeitas — agente pronto.";
     }
     if (order?.status === "done") {
-      return "Agente pronto — pedido concluído.";
+      return "Agente pronto — solicitação concluída.";
     }
     if (!order) {
       return "Agente pronto — digite ou anexe um arquivo.";
@@ -2909,16 +2909,16 @@ function AskPageContent() {
     }
     if (previousWorkSessionIdRef.current !== currentId) {
       previousWorkSessionIdRef.current = currentId;
-      // Libera autofoco → prioriza o pedido em execução da nova sessão.
+      // Libera autofoco → prioriza a solicitação em execução da nova sessão.
       didInitialAutoFocusRef.current = false;
       setOrder(null);
       setSelectedDiffPath(null);
     }
   }, [session]);
 
-  // Pedido em foco tem que existir na fila visível; senão o painel central
+  // Solicitação em foco tem que existir na fila visível; senão o painel central
   // fica com “fantasma” (lista vazia / outra sessão) enquanto o detalhe continua.
-  // Inbox multi-projeto pode focar pedido fora da sessão ativa — não limpa.
+  // Inbox multi-projeto pode focar solicitação fora da sessão ativa — não limpa.
   useEffect(() => {
     if (!order) return;
     if (historyLoading) return;
@@ -2928,7 +2928,7 @@ function AskPageContent() {
     setSelectedDiffPath(null);
   }, [filteredQueue, order, historyLoading, sidebarTab]);
 
-  // Sem pedido em foco (troca de sessão / ação / load): em execução > atenção > 1º.
+  // Sem solicitação em foco (troca de sessão / ação / load): em execução > atenção > 1º.
   useEffect(() => {
     if (order) return;
     if (historyLoading) return;
@@ -2963,7 +2963,7 @@ function AskPageContent() {
   const deskProject = projects.find(
     (project) => project.slug === session?.activeProjectSlug,
   );
-  // Pedido em execução bloqueia composer/ferramentas do pedido atual —
+  // Solicitação em execução bloqueia composer/ferramentas da solicitação atual —
   // mas NÃO abas/add de projeto (jobs em paralelo em outros projetos).
   const deskLocked = busy || order?.status === "running";
   const projectsNavLocked = busy;
@@ -3375,7 +3375,7 @@ function AskPageContent() {
                     : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
                 }`}
               >
-                Pedidos
+                Solicitações
                 {filteredQueue.length > 0 ? (
                   <span className="ml-1 tabular-nums text-fg-muted">
                     {filteredQueue.length}
@@ -3442,7 +3442,7 @@ function AskPageContent() {
                     <InboxIcon />
                   </span>
                   <p className="text-sm font-medium text-fg">
-                    Nenhum pedido ainda
+                    Nenhuma solicitação ainda
                   </p>
                   <p className="max-w-[16rem] text-xs leading-relaxed text-fg-muted">
                     Escreva, fale ou anexe um arquivo no campo abaixo para
@@ -3522,7 +3522,7 @@ function AskPageContent() {
                   ? stageAsk
                     ? "Escreva a resposta e envie…"
                     : planConfirmComposerAsk
-                      ? "Confirme, cancele ou peça avulso…"
+                      ? "Confirme, cancele ou peça avulsa…"
                       : "Sua resposta…"
                   : undefined
               }
@@ -3634,7 +3634,7 @@ function AskPageContent() {
                             ? "Escreva a resposta e envie para continuar…"
                             : "Escreva a resposta e envie para a próxima…"
                           : planConfirmComposerAsk
-                            ? "Confirme, cancele ou peça avulso…"
+                            ? "Confirme, cancele ou peça avulsa…"
                             : "Sua resposta…"
                         : "O que você quer construir?"
                   }
@@ -3704,7 +3704,7 @@ function AskPageContent() {
                   </div>
                 </div>
               ) : null}
-              {/* Cabeçalho do pedido em foco (fixo, ações sempre visíveis) */}
+              {/* Cabeçalho da solicitação em foco (fixo, ações sempre visíveis) */}
               <div className="shrink-0 border-b border-line/70 bg-surface/60 px-4 py-3.5 backdrop-blur-xl sm:px-5">
                 <div className="flex w-full flex-wrap items-start justify-between gap-x-4 gap-y-3">
                   <div className="min-w-0 flex-1">
@@ -3717,9 +3717,9 @@ function AskPageContent() {
                     </div>
                     <h2
                       className="mt-2 line-clamp-3 min-w-0 break-words text-lg font-semibold leading-snug tracking-tight sm:text-xl"
-                      title={order.utterance || "(pedido vazio)"}
+                      title={order.utterance || "(solicitação vazia)"}
                     >
-                      {order.utterance || "(pedido vazio)"}
+                      {order.utterance || "(solicitação vazia)"}
                     </h2>
                     {order.attachments && order.attachments.length > 0 ? (
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -3766,7 +3766,7 @@ function AskPageContent() {
                         disabled={busy}
                         aria-busy={busy || undefined}
                         className="ui-btn ui-btn-primary ui-btn-sm"
-                        title="Reenvia este mesmo pedido (texto e anexos) sem digitar de novo"
+                        title="Reenvia esta mesma solicitação (texto e anexos) sem digitar de novo"
                       >
                         <LoadingLabel loading={busy} loadingText="Reenviando…">
                           <>
@@ -3783,7 +3783,7 @@ function AskPageContent() {
                         disabled={busy}
                         aria-busy={busy || undefined}
                         className="ui-btn ui-btn-secondary ui-btn-sm"
-                        title="Restaura o código ao estado de antes deste pedido"
+                        title="Restaura o código ao estado de antes desta solicitação"
                       >
                         <LoadingLabel loading={busy} loadingText="Desfazendo…">
                           <>
@@ -3862,7 +3862,7 @@ function AskPageContent() {
                           </p>
                           <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-fg-muted">
                             {order.confirmationPrompt ??
-                              "Confirma este pedido de alto impacto?"}
+                              "Confirma esta solicitação de alto impacto?"}
                           </p>
                           {order.effectSummary ? (
                             <p className="mt-1 text-xs leading-relaxed text-fg">
@@ -4128,7 +4128,7 @@ function AskPageContent() {
                         ) : orderModelFocusLabel ? (
                           <span
                             className="inline-flex min-w-0 items-center gap-1.5"
-                            title="Modelo e nível (effort) deste pedido"
+                            title="Modelo e nível (effort) desta solicitação"
                           >
                             {(() => {
                               const modelIcon = modelBrandIconSrc(
@@ -4215,7 +4215,7 @@ function AskPageContent() {
 
                   {order.status === "done" && order.projectSlug ? (
                     <p className="text-xs leading-relaxed text-fg-muted">
-                      Próximos pedidos sem citar o projeto usam{" "}
+                      Próximas solicitações sem citar o projeto usam{" "}
                       <strong className="font-medium text-fg">
                         {order.projectSlug}
                       </strong>{" "}
@@ -4241,7 +4241,7 @@ function AskPageContent() {
                 setProjectFileReturnToDiff(false);
                 return;
               }
-              // Aba Pedido: diff; Editar no header abre o editor.
+              // Aba Solicitação: diff; Editar no header abre o editor.
               setSelectedProjectFile(null);
               setProjectFileStartEditing(false);
               setProjectFileReturnToDiff(false);
@@ -4249,14 +4249,14 @@ function AskPageContent() {
             }}
             onOpenProjectFile={(path, changedInOrder) => {
               if (changedInOrder) {
-                // Mesmo fluxo do pedido: diff com +/- → Editar → Salvar.
+                // Mesmo fluxo da solicitação: diff com +/- → Editar → Salvar.
                 setSelectedProjectFile(null);
                 setProjectFileStartEditing(false);
                 setProjectFileReturnToDiff(false);
                 setSelectedDiffPath(path);
                 return;
               }
-              // Arquivo fora do pedido: view completa → Editar → Salvar.
+              // Arquivo fora da solicitação: view completa → Editar → Salvar.
               openProjectFile(path, false, false);
             }}
           />
@@ -4269,7 +4269,7 @@ function AskPageContent() {
             label={buildOpen ? "Fechar Construir" : "Construir"}
             title={
               buildOpen
-                ? "Voltar aos pedidos"
+                ? "Voltar às solicitações"
                 : "Construir: diga o que quer criar, a mesa monta um plano e só começa depois do seu sim"
             }
             icon={<DraftingCompass size={18} strokeWidth={1.75} aria-hidden />}
@@ -4346,7 +4346,7 @@ function AskPageContent() {
             ? `Remover a sessão “${sessionToRemove.title}”?`
             : "Remover sessão?"
         }
-        description="O histórico dos pedidos permanece; o contexto do agente desta aba deixa de ser usado."
+        description="O histórico das solicitações permanece; o contexto do agente desta aba deixa de ser usado."
         confirmLabel="Remover sessão"
         cancelLabel="Cancelar"
         busy={busy}

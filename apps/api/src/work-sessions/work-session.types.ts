@@ -14,7 +14,7 @@ export type WorkSession = {
   cursorAgentId: string | null;
   /**
    * Resumo acumulado da sessão (continuidade do harness sem Agent.resume).
-   * Atualizado a cada pedido `done`; handoff em create; null após reset.
+   * Atualizado a cada solicitação `done`; handoff em create; null após reset.
    */
   contextSummary: string | null;
   createdAt: string;

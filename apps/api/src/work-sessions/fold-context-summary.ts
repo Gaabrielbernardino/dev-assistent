@@ -2,7 +2,7 @@
 export const CONTEXT_SUMMARY_MAX_CHARS = 4000;
 
 /**
- * Acrescenta um pedido concluído ao resumo rolante da sessão.
+ * Acrescenta uma solicitação concluída ao resumo rolante da sessão.
  * Mantém bullets cronológicos; se passar do teto, remove os mais antigos.
  */
 export function foldContextSummary(
@@ -13,12 +13,12 @@ export function foldContextSummary(
 ): string {
   const head = (utterance ?? '').trim() || '(sem texto)';
   const body = (agentSummary ?? '').trim() || '(sem resumo)';
-  const bullet = `- Pedido: ${truncateOneLine(head, 160)}\n  ${compactBody(body)}`;
+  const bullet = `- Solicitação: ${truncateOneLine(head, 160)}\n  ${compactBody(body)}`;
 
   const prev = (previous ?? '').trim();
   const blocks = prev
     ? prev
-        .split(/\n(?=- Pedido:)/)
+        .split(/\n(?=- (?:Solicitação|Pedido):)/)
         .map((b) => b.trim())
         .filter(Boolean)
     : [];

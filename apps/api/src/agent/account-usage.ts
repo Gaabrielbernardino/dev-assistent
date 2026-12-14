@@ -456,7 +456,7 @@ async function usageForClaude(
     source: planKind === 'api' ? 'inferred' : 'unavailable',
     detail:
       planKind === 'api'
-        ? 'Conta API key: sem janelas 5h/7d no stream. Uso aparece por pedido.'
+        ? 'Conta API key: sem janelas 5h/7d no stream. Uso aparece por solicitação.'
         : 'Não veio rate_limit_event. Confirme login (`claude auth status`) e tente Atualizar.',
     buckets: [],
   });

@@ -423,8 +423,8 @@ export function FloatingComposer({
               <button
                 type="submit"
                 disabled={!canSend}
-                title={busy ? "Trabalhando…" : "Enviar pedido"}
-                aria-label={busy ? "Trabalhando…" : "Enviar pedido"}
+                title={busy ? "Trabalhando…" : "Enviar solicitação"}
+                aria-label={busy ? "Trabalhando…" : "Enviar solicitação"}
                 aria-busy={busy || undefined}
                 className={`flex items-center justify-center overflow-hidden rounded-lg shadow-card transition disabled:cursor-default ${
                   busy

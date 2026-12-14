@@ -12,7 +12,7 @@ export function ProjectFileView({
   projectSlug: string;
   path: string;
   onClose: () => void;
-  /** Volta para o diff do pedido (quando aberto a partir do painel Arquivos). */
+  /** Volta para o diff da solicitação (quando aberto a partir do painel Arquivos). */
   onShowDiff?: () => void;
   /** Após gravar no disco — pai invalida painel/diff. */
   onSaved?: () => void;

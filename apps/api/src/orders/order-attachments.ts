@@ -86,7 +86,7 @@ export async function saveOrderAttachments(
   if (!inputs?.length) return [];
   if (inputs.length > MAX_ORDER_ATTACHMENTS) {
     throw new BadRequestException(
-      `No máximo ${MAX_ORDER_ATTACHMENTS} anexos por pedido.`,
+      `No máximo ${MAX_ORDER_ATTACHMENTS} anexos por solicitação.`,
     );
   }
 

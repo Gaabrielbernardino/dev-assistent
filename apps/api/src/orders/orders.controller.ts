@@ -114,7 +114,7 @@ export class OrdersController {
     return this.ordersService.changeDiff(id, filePath ?? '');
   }
 
-  /** Após save na mesa: atualiza snapshot final do pedido com o worktree. */
+  /** Após save na mesa: atualiza snapshot final da solicitação com o worktree. */
   @Post(':id/changes/refresh')
   refreshChanges(@Param('id') id: string): Promise<Order> {
     return this.ordersService.refreshChangesResultTree(id);

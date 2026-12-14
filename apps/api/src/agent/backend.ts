@@ -47,11 +47,11 @@ export type AgentRunInput = {
    */
   projectPolicy?: string | null;
   /**
-   * Skills só quando o pedido/contexto pedir (senão null).
+   * Skills só quando a solicitação/contexto pedir (senão null).
    */
   skillsBlock?: string | null;
   /**
-   * Catálogo MCP só quando o pedido/contexto pedir (senão null; sem secrets).
+   * Catálogo MCP só quando a solicitação/contexto pedir (senão null; sem secrets).
    */
   mcpsBlock?: string | null;
   /**
@@ -59,7 +59,7 @@ export type AgentRunInput = {
    */
   priorSummaries?: string[];
   modelSelection?: AgentModelSelection | null;
-  /** Arquivos/imagens anexados ao pedido. */
+  /** Arquivos/imagens anexados à solicitação. */
   attachments?: AgentRunAttachment[];
   onProgress?: (progress: AgentProgress) => void | Promise<void>;
 };

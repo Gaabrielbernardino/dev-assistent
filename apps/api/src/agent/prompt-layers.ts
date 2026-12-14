@@ -6,7 +6,7 @@ import { shouldIncludeFollowUpsHint } from './harness-profile.js';
 
 /**
  * Camadas do prompt do harness — sempre nesta ordem, cada uma opcional
- * exceto system + pedido (system pode ir para --append-system-prompt):
+ * exceto system + solicitação (system pode ir para --append-system-prompt):
  * 1. system
  * 2. projectPolicy (AGENTS.md / PROJETO — regras estáveis; skip em CLI nativo)
  * 3. sessionContext (resumo acumulado)
@@ -53,12 +53,12 @@ function baseSystem(
     ? variant === 'cli'
       ? `Intenção detectada: ${intent}.`
       : `Intenção detectada pelo controlador: ${intent}.`
-    : 'Intenção não classificada; interprete o pedido.';
+    : 'Intenção não classificada; interprete a solicitação.';
 
   const lines = [
     `Você é o agente de execução do Dev Assistant no projeto "${projectName}".`,
     intentHint,
-    'Execute o pedido do usuário neste repositório local.',
+    'Execute a solicitação do usuário neste repositório local.',
   ];
   if (variant === 'cursor') {
     lines.push(
@@ -71,7 +71,7 @@ function baseSystem(
   );
   if (variant === 'cursor') {
     lines.push(
-      'Skills e MCPs só entram neste prompt quando o pedido/contexto pedir — não assuma catálogo completo.',
+      'Skills e MCPs só entram neste prompt quando a solicitação/contexto pedir — não assuma catálogo completo.',
     );
   }
   if (shouldIncludeFollowUpsHint(intent)) {
@@ -131,7 +131,7 @@ export function buildLayeredAgentPrompt(input: AgentPromptLayers): string {
     ),
     ...formatAttachmentsPromptBlock(input.attachments),
     '',
-    '## Pedido do usuário',
+    '## Solicitação do usuário',
     input.utterance,
   );
 

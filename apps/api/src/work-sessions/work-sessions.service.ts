@@ -291,7 +291,7 @@ export class WorkSessionsService {
     return normalizeSession(updated.find((item) => item.id === id)!);
   }
 
-  /** Acrescenta o resumo de um pedido `done` ao contextSummary da sessão. */
+  /** Acrescenta o resumo de uma solicitação `done` ao contextSummary da sessão. */
   async appendContextFromOrder(
     id: string,
     utterance: string,

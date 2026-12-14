@@ -184,9 +184,9 @@ export function formatQuotaFailoverContext(
       ? parent.provider
       : 'agente anterior';
   const lines = [
-    `Continuação do pedido ${parent.orderId.slice(0, 8)} (agente anterior: ${provider}).`,
+    `Continuação da solicitação ${parent.orderId.slice(0, 8)} (agente anterior: ${provider}).`,
     'NÃO recomece do zero: continue o trabalho já feito no working tree.',
-    `Pedido original do usuário: ${parent.utterance.trim() || '(vazio)'}`,
+    `Solicitação original do usuário: ${parent.utterance.trim() || '(vazio)'}`,
   ];
   if (parent.intent) {
     lines.push(`Intenção: ${parent.intent}.`);

@@ -193,7 +193,7 @@ export async function backupProjectDataDir(
 }
 
 /**
- * Restaura só o working tree/index ao snapshot do pedido — sem `reset --hard`
+ * Restaura só o working tree/index ao snapshot da solicitação — sem `reset --hard`
  * e sem `clean -fd` no repositório inteiro.
  *
  * Sempre grava um ref de recuperação antes de mutar.
@@ -215,7 +215,7 @@ export async function restoreUndoBaseline(
     return {
       ok: false,
       summary:
-        'Snapshot do pedido inválido ou irrecuperável — desfazer recusado por segurança.',
+        'Snapshot da solicitação inválido ou irrecuperável — desfazer recusado por segurança.',
     };
   }
 
@@ -241,7 +241,7 @@ export async function restoreUndoBaseline(
     };
   }
 
-  // 2) Backup dos JSON de apps/data (histórico de pedidos, etc.).
+  // 2) Backup dos JSON de apps/data (histórico de solicitações, etc.).
   let dataBackup: string | null = null;
   try {
     dataBackup = await backupProjectDataDir(cwd, `${orderKey}-${stamp}`);
@@ -261,7 +261,7 @@ export async function restoreUndoBaseline(
     return {
       ok: true,
       summary:
-        'Nada a desfazer: o working tree já está igual ao snapshot deste pedido.',
+        'Nada a desfazer: o working tree já está igual ao snapshot desta solicitação.',
       recoveryRef,
     };
   }
@@ -340,14 +340,14 @@ export async function restoreUndoBaseline(
   }
 
   const parts = [
-    `Alterações deste pedido desfeitas com segurança (${changed.length} arquivo(s) no diff).`,
+    `Alterações desta solicitação desfeitas com segurança (${changed.length} arquivo(s) no diff).`,
     `Recuperação: git restore --source=${recoveryRef} --worktree --staged .`,
   ];
   if (dataBackup) {
     parts.push(`Backup de apps/data em ${dataBackup}`);
   }
   if (deleted.length) {
-    parts.push(`Removidos ${deleted.length} arquivo(s) novos deste pedido.`);
+    parts.push(`Removidos ${deleted.length} arquivo(s) novos desta solicitação.`);
   }
   if (skippedProtected.length) {
     parts.push(

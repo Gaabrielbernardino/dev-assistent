@@ -91,7 +91,7 @@ export const FOLLOWUPS_PROMPT_HINT = [
   'Se houver um próximo passo útil e opcional (implementar, documentar, outro caminho),',
   'termine a resposta com um bloco exatamente neste formato (máximo 3 opções):',
   '```followups',
-  '[{"label":"texto curto do botão","utterance":"pedido completo se o usuário escolher","recommended":true}]',
+  '[{"label":"texto curto do botão","utterance":"solicitação completo se o usuário escolher","recommended":true}]',
   '```',
   'Marque exatamente uma opção com "recommended":true (a mais natural a seguir). Omita o bloco se não houver bifurcação real.',
   'Não peça confirmação de alto impacto — o controlador faz isso.',

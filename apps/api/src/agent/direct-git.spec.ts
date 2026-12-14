@@ -25,7 +25,7 @@ describe('resolveDirectGitPlan', () => {
     ).toBeNull();
   });
 
-  it('ignora pedidos que não são git', () => {
+  it('ignora solicitações que não são git', () => {
     expect(
       resolveDirectGitPlan('implement', 'adicione um botão'),
     ).toBeNull();

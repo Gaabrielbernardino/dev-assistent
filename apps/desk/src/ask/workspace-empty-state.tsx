@@ -169,10 +169,10 @@ export function WorkspaceEmptyState({
         </span>
         <div className="space-y-1.5">
           <p className="text-lg font-semibold tracking-tight">
-            Nenhum pedido em foco
+            Nenhuma solicitação em foco
           </p>
           <p className="max-w-sm text-sm leading-relaxed text-fg-muted">
-            Crie um pedido no painel ao lado ou escolha um do histórico. Aqui
+            Crie uma solicitação no painel ao lado ou escolha uma do histórico. Aqui
             você acompanha confirmação, execução e resultado.
           </p>
         </div>
@@ -215,7 +215,7 @@ export function WorkspaceEmptyState({
     {
       id: "blank",
       title: "Criar um projeto em branco",
-      body: "Nova pasta vazia pronta para pedidos.",
+      body: "Nova pasta vazia pronta para solicitações.",
       loadingText: "Preparando…",
       onClick: () => openMode("blank"),
     },

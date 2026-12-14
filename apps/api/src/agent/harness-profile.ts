@@ -33,13 +33,13 @@ export function buildCliSystemExtras(input: {
 }): string[] {
   const profile = resolveCliHarnessProfile(input.intent, input.utterance);
   const shared = [
-    'Nunca apague, limpe nem altere a pasta apps/data/ (projetos, sessão, pedidos).',
+    'Nunca apague, limpe nem altere a pasta apps/data/ (projetos, sessão, solicitações).',
     'Regras/skills/MCP do projeto: use a descoberta nativa do CLI (AGENTS.md, CLAUDE.md, configs locais). Não peça que a mesa reinsira o catálogo.',
   ];
 
   if (profile === 'light') {
     return [
-      'Ambiente headless: responda direto; não explore o repo além do necessário para o pedido.',
+      'Ambiente headless: responda direto; não explore o repo além do necessário para a solicitação.',
       'Não rode test suite nem lint/build a menos que o usuário peça.',
       ...shared,
     ];
@@ -55,9 +55,9 @@ export function buildCliSystemExtras(input: {
     'Seja direto: não explore o repo inteiro, não rode test suite (vitest/npm test/pytest) nem lint/build a menos que o usuário peça explicitamente.',
     'Não faça loops longos de espera (sleep/curl em loop até localhost subir). Cheque no máximo 2–3 vezes com timeout curto (≤5s cada); se não responder, reporte o erro e siga — não trave a mesa.',
     gitFast
-      ? 'Pedido de commit/push: faça só git status → git add -A → git commit -m "…" → git push (se pedido). Não rode testes nem leia dezenas de arquivos antes.'
-      : 'Prefira a menor sequência de ferramentas que cumpra o pedido.',
-    'Se o pedido for login/OAuth (codex login, claude auth, etc.): execute o comando, imprima a URL de autorização assim que existir (texto puro, sem esperar o usuário terminar), e deixe o processo em background até o login concluir. A mesa abre o navegador automaticamente.',
+      ? 'Solicitação de commit/push: faça só git status → git add -A → git commit -m "…" → git push (se solicitado). Não rode testes nem leia dezenas de arquivos antes.'
+      : 'Prefira a menor sequência de ferramentas que cumpra a solicitação.',
+    'Se a solicitação for login/OAuth (codex login, claude auth, etc.): execute o comando, imprima a URL de autorização assim que existir (texto puro, sem esperar o usuário terminar), e deixe o processo em background até o login concluir. A mesa abre o navegador automaticamente.',
     ...shared,
   ];
 }

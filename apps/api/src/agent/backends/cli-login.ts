@@ -56,7 +56,7 @@ export const LOGIN_BY_TARGET: Record<CliLoginTarget, CliLoginRequest> = {
 };
 
 /**
- * Pedidos do tipo "rode codex login" / "autenticar o Claude".
+ * Solicitações do tipo "rode codex login" / "autenticar o Claude".
  * Não devem passar por agente intermediário: print-timeout mata o
  * servidor local (ex.: :1455) antes do callback OAuth.
  *
