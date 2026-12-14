@@ -1,6 +1,6 @@
 # AGENTS.md — Dev Assistant
 
-Assistente de mesa por voz que **controla** agentes de código em vários projetos. O usuário não deve precisar abrir IDE para o fluxo principal.
+Controlador de mesa (UI) que **dirige** agentes de código em vários projetos. O usuário não deve precisar abrir IDE para o fluxo principal. **Voz pausada** — pedido por texto na interface enquanto o modelo de negócio/voz é reavaliado.
 
 Memória do projeto: `docs/projeto/PROJETO.md`. Regras completas: `docs/projeto/02-regras.md`.
 
@@ -33,8 +33,8 @@ Testes da fatia ok · sem segredos no repo · gates de confirmação respeitados
 
 ## Escopo do 1º ciclo
 
-Landing + CRUD de projetos + **pedido por voz** (texto = fallback) + status `accepted_stub` | `needs_confirmation` | `error` + campo `source`. Hardware (robô de mesa tipo Eilik) **depois** da interface; mesmo contrato de Order. Sem billing, multi-tenant, integração real Cursor/Claude neste ciclo.
+Landing + CRUD de projetos + **pedido por texto na mesa** + status `accepted_stub` | `needs_confirmation` | `error` + campo `source` (contrato ainda aceita `voice`/`device` no futuro). Hardware (robô de mesa tipo Eilik) **depois** da interface; mesmo contrato de Order. Sem billing, multi-tenant neste ciclo.
 
 ## Testes de aceite (resumo)
 
-Ver `docs/projeto/01-definicao.md` e `03-pensamento.md`: landing; projetos; pedido por voz; ambiguidade/alto impacto→confirmação; fallback se mic falhar.
+Ver `docs/projeto/01-definicao.md` e `03-pensamento.md`: landing; projetos; pedido por texto; ambiguidade/alto impacto→confirmação. Voz/STT fora do caminho crítico até reavaliação.

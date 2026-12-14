@@ -6,7 +6,7 @@ export const TELEMETRY_COLLECTS = [
 
 export const TELEMETRY_NEVER = [
   "Código-fonte, secrets, caminhos locais ou mensagens de commit",
-  "Conteúdo de voz/texto do pedido",
+  "Conteúdo do texto do pedido",
 ] as const;
 
 export function telemetryStatusLabel(input: {

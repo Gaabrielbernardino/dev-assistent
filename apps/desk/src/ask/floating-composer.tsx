@@ -78,10 +78,6 @@ type FloatingComposerProps = {
     attachments: PendingAttachment[];
   }) => void | Promise<void>;
   busy?: boolean;
-  listening?: boolean;
-  canUseVoice?: boolean;
-  onMicToggle?: () => void;
-  showFallbackHint?: boolean;
   placeholder?: string;
   /** Pergunta conversacional dentro do mesmo bloco do textarea. */
   ask?: ComposerAsk | null;
@@ -97,10 +93,6 @@ export function FloatingComposer({
   onChange,
   onSubmit,
   busy = false,
-  listening = false,
-  canUseVoice = false,
-  onMicToggle,
-  showFallbackHint = false,
   placeholder,
   ask = null,
   onAskHint,
@@ -385,9 +377,8 @@ export function FloatingComposer({
             rows={1}
             title="Cole uma imagem (Ctrl+V) ou arraste arquivos para anexar"
             placeholder={
-              (placeholder ??
-                (ask?.message ? "Sua resposta…" : "Enviar uma mensagem...")) +
-              (showFallbackHint ? " (mic indisponível)" : "")
+              placeholder ??
+              (ask?.message ? "Sua resposta…" : "Enviar uma mensagem...")
             }
             className="ask-composer-input block w-full resize-none overflow-y-auto bg-transparent px-3 pt-3 pb-2 text-sm leading-relaxed text-fg outline-none placeholder:text-fg/35 disabled:opacity-55"
           />
@@ -429,23 +420,6 @@ export function FloatingComposer({
             </div>
 
             <div className="flex items-center gap-1">
-              {canUseVoice ? (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={onMicToggle}
-                  aria-pressed={listening}
-                  title={listening ? "Parar microfone" : "Falar"}
-                  aria-label={listening ? "Parar microfone" : "Falar"}
-                  className={`flex h-8 w-8 items-center justify-center rounded-lg transition disabled:opacity-40 ${
-                    listening
-                      ? "bg-danger/12 text-danger"
-                      : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
-                  }`}
-                >
-                  <MicIcon />
-                </button>
-              ) : null}
               <button
                 type="submit"
                 disabled={!canSend}
@@ -514,28 +488,6 @@ function ShieldIcon() {
         strokeLinecap="round"
       />
       <circle cx="12" cy="15.5" r="0.9" fill="currentColor" />
-    </svg>
-  );
-}
-
-function MicIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden>
-      <rect
-        x="9"
-        y="3"
-        width="6"
-        height="11"
-        rx="3"
-        stroke="currentColor"
-        strokeWidth="1.5"
-      />
-      <path
-        d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
     </svg>
   );
 }

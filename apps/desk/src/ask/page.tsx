@@ -98,7 +98,6 @@ import { TelemetryConsentDialog } from "@/components/TelemetryConsentDialog";
 import { BrandLogo } from "@/components/BrandLogo";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { WindowChrome } from "@/components/WindowChrome";
-import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import {
   bucketFor,
   groupOrdersByDay,
@@ -225,7 +224,7 @@ function AskPageContent() {
   const contextQueryKey = searchParams.toString();
   const skipUrlSyncRef = useRef(false);
   const loginCancelledByUserRef = useRef(false);
-  const speech = useSpeechRecognition("pt-BR");
+  const [utterance, setUtterance] = useState("");
   const [order, setOrder] = useState<Order | null>(null);
   const [history, setHistory] = useState<Order[]>([]);
   const [inbox, setInbox] = useState<OrderInbox | null>(null);
@@ -1108,7 +1107,7 @@ function AskPageContent() {
     setBuildGoals((prev) => [goal, ...(prev ?? []).filter((g) => g.id !== goal.id)]);
     setBuildFocusId(goal.id);
     setBuildOpen(true);
-    speech.setTranscript("");
+    setUtterance("");
   }
 
   /** Porta o pedido guardado a um plano — só depois de Auto / Custom / skill confirmada. */
@@ -1133,7 +1132,7 @@ function AskPageContent() {
     setAwaitingSkill(false);
     setBuildFocusId(null);
     setBuildOpen(true);
-    speech.setTranscript("");
+    setUtterance("");
   }
 
   function dismissPendingBuild() {
@@ -1161,7 +1160,7 @@ function AskPageContent() {
       void refreshWorkSessions(created.projectSlug);
     }
     void refreshHistory();
-    speech.setTranscript("");
+    setUtterance("");
   }
 
   async function submitRecipe(
@@ -1197,7 +1196,7 @@ function AskPageContent() {
     }
     setBuildFocusId(goal.id);
     setBuildOpen(true);
-    speech.setTranscript("");
+    setUtterance("");
   }
 
   async function onApplyRecipe(recipeId: string) {
@@ -1239,7 +1238,7 @@ function AskPageContent() {
       setAwaitingSkill(false);
       setMethodologyPrompt(true);
       await refreshMethodologies();
-      speech.setTranscript("");
+      setUtterance("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao importar skill");
       // Continua pedindo a skill; não transforma o nome em novo objetivo.
@@ -1255,7 +1254,7 @@ function AskPageContent() {
     if (ask.kind === "prompt_choice") {
       setMethodologyPrompt(true);
       setAwaitingSkill(false);
-      speech.setTranscript("");
+      setUtterance("");
       return;
     }
     if (ask.kind === "import_skill") {
@@ -1264,13 +1263,13 @@ function AskPageContent() {
     }
     if (ask.kind === "create_custom") {
       await onCreateCustomMethodology(ask.label, "auto");
-      speech.setTranscript("");
+      setUtterance("");
       await flushPendingBuild();
       return;
     }
     if (ask.kind === "use_auto") {
       await onApplyMethodology("auto");
-      speech.setTranscript("");
+      setUtterance("");
       await flushPendingBuild();
     }
   }
@@ -1278,7 +1277,7 @@ function AskPageContent() {
   function onAskSkill() {
     setMethodologyPrompt(true);
     setAwaitingSkill(true);
-    speech.setTranscript("");
+    setUtterance("");
   }
 
   const methodologyComposerAsk: ComposerAsk | null = (() => {
@@ -1391,18 +1390,18 @@ function AskPageContent() {
       }
       if (lower === "cancelar" && awaitingSkillRefFlag.current) {
         setAwaitingSkill(false);
-        speech.setTranscript("");
+        setUtterance("");
         return;
       }
       if (lower.startsWith("cancelar")) {
         dismissPendingBuild();
         return;
       }
-      speech.setTranscript(hint);
+      setUtterance(hint);
       return;
     }
     if (stageAsk) {
-      speech.setTranscript(hint.replace(/\s*·\s*recomendado\s*$/i, "").trim());
+      setUtterance(hint.replace(/\s*·\s*recomendado\s*$/i, "").trim());
       return;
     }
     if (
@@ -1422,7 +1421,7 @@ function AskPageContent() {
         return;
       }
     }
-    speech.setTranscript(hint);
+    setUtterance(hint);
   }
 
   async function onConfirmMethodologyImport(id: string) {
@@ -1554,7 +1553,7 @@ function AskPageContent() {
       return;
     }
     setBusy(false);
-    await submitUtterance(goal.utterance, goal.source === "voice" ? "voice" : "text", [], {
+    await submitUtterance(goal.utterance, "text", [], {
       skipBuildDetection: true,
     });
   }
@@ -1608,7 +1607,7 @@ function AskPageContent() {
     }
     const nextAnswers = { ...stageAsk.answers, [item.id]: value };
     const isLast = stageAsk.step >= stageAsk.ask.items.length - 1;
-    speech.setTranscript("");
+    setUtterance("");
     if (!isLast) {
       setStageAsk({
         ...stageAsk,
@@ -1659,7 +1658,7 @@ function AskPageContent() {
         }
         if (awaitingSkillRefFlag.current && /^cancelar$/i.test(text)) {
           setAwaitingSkill(false);
-          speech.setTranscript("");
+          setUtterance("");
           return;
         }
         if (
@@ -1667,7 +1666,7 @@ function AskPageContent() {
           /^(cancelar(\s+pedido)?)$/i.test(text)
         ) {
           dismissPendingBuild();
-          speech.setTranscript("");
+          setUtterance("");
           return;
         }
 
@@ -1746,7 +1745,7 @@ function AskPageContent() {
       void refreshHistory();
       // Chip de modelo/provider pode ter sido alinhado ao pedido pai.
       void refreshSession();
-      speech.setTranscript("");
+      setUtterance("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao enviar pedido");
     } finally {
@@ -2368,8 +2367,7 @@ function AskPageContent() {
     text: string;
     attachments: PendingAttachment[];
   }) {
-    const source = speech.status === "listening" ? "voice" : "text";
-    if (speech.status === "listening") speech.stop();
+    const source = "text" as const;
     if (
       stageAsk &&
       !methodologyComposerAsk &&
@@ -2391,17 +2389,17 @@ function AskPageContent() {
         /^(confirmar(\s+plano)?|sim|ok)$/i.test(lower) ||
         /^confirmar\b/i.test(lower)
       ) {
-        speech.setTranscript("");
+        setUtterance("");
         await onBuildConfirm(planConfirmGoal);
         return;
       }
       if (/pedido\s+avulso/i.test(lower) || /^avulso$/i.test(lower)) {
-        speech.setTranscript("");
+        setUtterance("");
         await onBuildSendAsOrder(planConfirmGoal);
         return;
       }
       if (/^cancelar\b/i.test(lower)) {
-        speech.setTranscript("");
+        setUtterance("");
         await onBuildCancel(planConfirmGoal);
         return;
       }
@@ -2812,18 +2810,9 @@ function AskPageContent() {
       order!.status === "cancelled" ||
       order!.status === "rejected");
 
-  const listening = speech.status === "listening";
-  const showFallbackHint =
-    speech.status === "unsupported" ||
-    speech.status === "denied" ||
-    speech.status === "error";
-
   const stageHint = useMemo(() => {
     if (busy) {
       return "Agente ocupado — processando seu pedido…";
-    }
-    if (listening) {
-      return "Agente pronto — ouvindo o próximo pedido.";
     }
     if (order?.status === "running") {
       // Só a fase/status do agente — nunca `detail` (arquivos, JSON bruto).
@@ -2857,17 +2846,13 @@ function AskPageContent() {
     if (order?.status === "done") {
       return "Agente pronto — pedido concluído.";
     }
-    if (showFallbackHint) {
-      return "Agente pronto — mic indisponível; use o campo de texto.";
-    }
     if (!order) {
-      return "Agente pronto — digite, fale ou anexe um arquivo.";
+      return "Agente pronto — digite ou anexe um arquivo.";
     }
     return "Agente pronto.";
-  }, [busy, listening, showFallbackHint, order]);
+  }, [busy, order]);
 
   const mascotMood: MascotMood = (() => {
-    if (listening) return "listening";
     if (busy || order?.status === "running") return "working";
     if (order?.status === "needs_confirmation") return "attention";
     if (order?.status === "failed" || order?.status === "error") return "error";
@@ -3219,14 +3204,14 @@ function AskPageContent() {
           </p>
         </div>
 
-        {(error || speech.error) && (
+        {error && (
           <div className="border-t border-line px-3 py-2 sm:px-4">
             <p
               role="alert"
               className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger/8 px-3 py-2 text-sm text-danger"
             >
               <StatusOrb state="error" tone="destructive" size={20} />
-              <span className="min-w-0 break-words">{error ?? speech.error}</span>
+              <span className="min-w-0 break-words">{error}</span>
             </p>
           </div>
         )}
@@ -3521,14 +3506,10 @@ function AskPageContent() {
 
           {buildOpen ? null : (
             <FloatingComposer
-              value={speech.transcript}
-              onChange={speech.setTranscript}
+              value={utterance}
+              onChange={setUtterance}
               onSubmit={onComposerSubmit}
               busy={deskLocked}
-              listening={listening}
-              canUseVoice={speech.canUseVoice}
-              onMicToggle={() => (listening ? speech.stop() : speech.start())}
-              showFallbackHint={showFallbackHint}
               ask={deskComposerAsk}
               onAskHint={onDeskAskHint}
               onOpenProjectFile={
@@ -3603,7 +3584,7 @@ function AskPageContent() {
               busy={busy}
               onCancel={(goal) => void onBuildCancel(goal)}
               onOpenOrder={(orderId) => void onBuildOpenOrder(orderId)}
-              onPickExample={(text) => speech.setTranscript(text)}
+              onPickExample={(text) => setUtterance(text)}
               onAcceptStageSuggestion={(goal) => {
                 if (!goal.stageSuggestion) return;
                 void (async () => {
@@ -3635,14 +3616,10 @@ function AskPageContent() {
               composer={
                 <FloatingComposer
                   variant="centered"
-                  value={speech.transcript}
-                  onChange={speech.setTranscript}
+                  value={utterance}
+                  onChange={setUtterance}
                   onSubmit={onComposerSubmit}
                   busy={deskLocked}
-                  listening={listening}
-                  canUseVoice={speech.canUseVoice}
-                  onMicToggle={() => (listening ? speech.stop() : speech.start())}
-                  showFallbackHint={showFallbackHint}
                   ask={deskComposerAsk}
                   onAskHint={onDeskAskHint}
                   onOpenProjectFile={

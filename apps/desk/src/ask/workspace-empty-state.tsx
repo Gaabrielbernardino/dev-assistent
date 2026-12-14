@@ -178,7 +178,7 @@ export function WorkspaceEmptyState({
         </div>
         <ul className="mt-2 grid w-full max-w-xl gap-2 text-left sm:grid-cols-3">
           {[
-            ["1", "Peça", "Por texto, voz ou anexo."],
+            ["1", "Peça", "Por texto ou anexo."],
             ["2", "Confirme", "Ações de alto impacto pedem seu sim."],
             ["3", "Acompanhe", "Progresso e resultado ao vivo."],
           ].map(([n, title, body]) => (
