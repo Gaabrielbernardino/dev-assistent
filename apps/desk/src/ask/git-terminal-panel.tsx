@@ -144,10 +144,13 @@ export function GitTerminalPanel({
   enabled,
   disabled,
   projectLabel,
+  onOpenConflict,
 }: {
   enabled: boolean;
   disabled?: boolean;
   projectLabel?: string | null;
+  /** Abre o painel de resolução (mesmo slot dos diffs). */
+  onOpenConflict?: (path: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
@@ -474,22 +477,47 @@ export function GitTerminalPanel({
                 </p>
               ) : (
                 <ul className="git-terminal-scroll min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
-                  {worktreeFiles.map((file) => (
-                    <li
-                      key={`${file.xy}:${file.path}`}
-                      className="flex min-w-0 items-start gap-1.5 font-mono text-[11px] leading-snug"
-                      title={`${file.xy} ${file.path}`}
-                    >
-                      <span
-                        className={`w-3 shrink-0 font-semibold ${TONE_CLASS[file.tone]}`}
+                  {worktreeFiles.map((file) => {
+                    const clickable =
+                      file.tone === "conflict" && Boolean(onOpenConflict);
+                    const row = (
+                      <>
+                        <span
+                          className={`w-3 shrink-0 font-semibold ${TONE_CLASS[file.tone]}`}
+                        >
+                          {file.mark}
+                        </span>
+                        <span className="min-w-0 truncate text-[#e7e5e0]/85">
+                          {file.path}
+                        </span>
+                      </>
+                    );
+                    return (
+                      <li
+                        key={`${file.xy}:${file.path}`}
+                        className="min-w-0"
+                        title={
+                          clickable
+                            ? `Resolver conflito: ${file.path}`
+                            : `${file.xy} ${file.path}`
+                        }
                       >
-                        {file.mark}
-                      </span>
-                      <span className="min-w-0 truncate text-[#e7e5e0]/85">
-                        {file.path}
-                      </span>
-                    </li>
-                  ))}
+                        {clickable ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenConflict?.(file.path)}
+                            className="flex w-full min-w-0 items-start gap-1.5 rounded px-0.5 py-0.5 text-left font-mono text-[11px] leading-snug transition hover:bg-white/10"
+                          >
+                            {row}
+                          </button>
+                        ) : (
+                          <div className="flex min-w-0 items-start gap-1.5 font-mono text-[11px] leading-snug">
+                            {row}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
               <p className="mt-auto shrink-0 pt-2 text-[9px] leading-tight text-white/25">

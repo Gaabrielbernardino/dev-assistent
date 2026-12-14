@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -153,7 +154,9 @@ function normalize(project: Project): Project {
 
 @Injectable()
 export class ProjectsService {
-  private readonly store = new ProjectsStore();
+  constructor(
+    @Optional() private readonly store: ProjectsStore = new ProjectsStore(),
+  ) {}
 
   async list(): Promise<Project[]> {
     const projects = await this.store.readAll();

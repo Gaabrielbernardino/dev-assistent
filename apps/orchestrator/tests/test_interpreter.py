@@ -65,27 +65,30 @@ def test_corrige_alone_is_implement():
     assert result.intent == "implement"
 
 
-def test_t4_two_projects_resolves_named():
+def test_t4_two_projects_without_active_asks_confirmation():
+    """Texto não escolhe projeto: sem ativo + 2 cadastros → confirmação."""
     result = interpret(
         InterpretRequest(
             utterance="Revise o projeto outro-app",
             projects=[DEV, OTHER],
         )
     )
-    assert result.projectSlug == "outro-app"
-    assert result.intent == "review"
-    assert result.status == "accepted_stub"
+    assert result.projectSlug is None
+    assert result.status == "needs_confirmation"
+    assert result.interpretationErrorCode == "missing_project"
 
 
-def test_t5_unknown_project():
+def test_t5_named_unknown_with_single_catalog_uses_that_project():
+    """Menção a nome inexistente no texto não vira erro se há 1 projeto."""
     result = interpret(
         InterpretRequest(
             utterance="Revise o projeto inexistente-xyz",
             projects=[DEV],
         )
     )
-    assert result.status == "error"
-    assert result.message and "não encontrado" in result.message.lower()
+    assert result.projectSlug == "dev-assistent"
+    assert result.status == "accepted_stub"
+    assert result.intent == "review"
 
 
 def test_t6_ambiguous_needs_confirmation():
@@ -329,4 +332,41 @@ def test_estende_is_implement_with_sticky():
     )
     assert result.intent == "implement"
     assert result.projectSlug == "dev-assistent"
+    assert result.status == "accepted_stub"
+
+
+def test_textarea_never_switches_active_project():
+    """Menção a outro slug/arquivo no texto não troca o projeto ativo."""
+    loja = ProjectRef(slug="loja", name="loja", speakableAlias="loja")
+    ticket = ProjectRef(
+        slug="ticket-web",
+        name="ticket-web",
+        speakableAlias="ticket web",
+    )
+    result = interpret(
+        InterpretRequest(
+            utterance=(
+                "Implemente o P17 do loja.md: corrija os documentos desatualizados"
+            ),
+            projects=[ticket, loja],
+            activeProjectSlug="ticket-web",
+            source="text",
+        )
+    )
+    assert result.projectSlug == "ticket-web"
+    assert result.intent == "implement"
+    assert result.status == "accepted_stub"
+
+
+def test_textarea_ignores_explicit_other_project_name():
+    result = interpret(
+        InterpretRequest(
+            utterance="Revise o projeto outro-app",
+            projects=[DEV, OTHER],
+            activeProjectSlug="dev-assistent",
+            source="voice",
+        )
+    )
+    assert result.projectSlug == "dev-assistent"
+    assert result.intent == "review"
     assert result.status == "accepted_stub"

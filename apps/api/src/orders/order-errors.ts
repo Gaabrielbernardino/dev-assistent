@@ -19,6 +19,7 @@ export function classifyOrderFailure(input: {
     | 'prepare'
     | 'agent'
     | 'stalled'
+    | 'quota'
     | 'permission'
     | 'ambiguity'
     | 'generic';
@@ -62,6 +63,12 @@ export function classifyOrderFailure(input: {
         errorNextStep:
           'O agente parou de responder. Tente de novo ou mude o modelo/provedor.',
       };
+    case 'quota':
+      return {
+        errorClass: 'transient',
+        errorNextStep:
+          'Limite/cota do agente. A mesa tenta outro executor automaticamente; se não houver, espere o reset ou mude o agente no chip.',
+      };
     case 'permission':
       return {
         errorClass: 'permission',
@@ -95,6 +102,21 @@ function inferKind(
 ): NonNullable<Parameters<typeof classifyOrderFailure>[0]['kind']> {
   const text = `${message ?? ''} ${summary ?? ''}`.toLowerCase();
   if (/reinici|órfão|orphaned|interrompid.*restart/.test(text)) return 'orphan';
+  // Cota/rate-limit antes de auth genérico (mensagens misturam “login” às vezes).
+  if (
+    /\b5[-\s]?hour\s+limit\b/.test(text) ||
+    /\bhit your\b[\s\S]{0,40}\blimit\b/.test(text) ||
+    /\brate[_-\s]?limit/.test(text) ||
+    /\bthird[-\s]?party\s+quota\b/.test(text) ||
+    /\bquota\b/.test(text) ||
+    /\bcota\b[\s\S]{0,40}\b(esgot|ating|exced|reached)/.test(text) ||
+    /\blimite\b[\s\S]{0,40}\b(esgot|ating|exced)/.test(text) ||
+    /\bplease switch to\b[\s\S]{0,40}\bgemini\b/.test(text) ||
+    /\b429\b/.test(text) ||
+    /\btoo many requests\b/.test(text)
+  ) {
+    return 'quota';
+  }
   if (/não está pronto|install|como instalar|cli/.test(text)) return 'cli_unready';
   if (/sem projeto|caminho local|localpath/.test(text)) return 'no_project';
   if (/sem resposta|stalled|timeout|tempo esgotado/.test(text)) return 'stalled';

@@ -5,6 +5,7 @@ loadRootEnv();
 import { json } from 'express';
 import { NestFactory } from '@nestjs/core';
 import { AppModule, ObserveInstrument } from './app.module.js';
+import { createApiCorsOptions, resolveApiHost } from './http-security.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
@@ -13,11 +14,10 @@ async function bootstrap() {
   });
   // Anexos base64 no POST /orders (até ~24 MB úteis).
   app.use(json({ limit: '32mb' }));
-  app.enableCors({
-    origin: true,
-  });
+  app.enableCors(createApiCorsOptions());
+  const host = resolveApiHost();
   const port = Number(process.env.API_PORT ?? process.env.PORT ?? 3001);
-  await app.listen(port);
-  console.log(`API listening on http://127.0.0.1:${port}`);
+  await app.listen(port, host);
+  console.log(`API listening on http://${host}:${port}`);
 }
 await bootstrap();

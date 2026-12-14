@@ -55,10 +55,19 @@ export function formatModelSelectionLabel(
   if (!selection?.id && models.length === 0) return null;
   const selectedId = selection?.id || models[0]?.id;
   if (!selectedId) return null;
-  const model =
-    models.find((item) => item.id === selectedId) ?? models[0] ?? null;
+  const model = models.find((item) => item.id === selectedId) ?? null;
+  // Seleção conhecida fora do catálogo carregado (ex.: failover Gemini
+  // antes do refresh) — não cair no models[0] errado.
   if (!model) {
-    return looksLikeModelId(selectedId) ? selectedId : null;
+    if (!selection?.id || !looksLikeModelId(selectedId)) {
+      const fallback = models[0];
+      return fallback ? modelDisplayName(fallback) : null;
+    }
+    const effort = selection.params?.find((param) => param.id === "effort")
+      ?.value;
+    return effort
+      ? `${selectedId} · ${paramValueLabel("effort", effort)}`
+      : selectedId;
   }
   const parts = [modelDisplayName(model)];
   for (const definition of model.parameters ?? []) {

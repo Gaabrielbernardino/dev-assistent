@@ -21,9 +21,8 @@ import {
   stallAbortMessage,
   STALL_CHECK_EVERY_MS,
 } from './stall-watchdog.js';
-import { formatAttachmentsPromptBlock } from '../orders/order-attachments.js';
-import { agentLimitsInstruction } from '../orders/effect-summary.js';
 import type { AgentRunAttachment } from './backend.js';
+import { buildLayeredAgentPrompt } from './prompt-layers.js';
 
 export type CursorRunInput = {
   utterance: string;
@@ -32,7 +31,10 @@ export type CursorRunInput = {
   localPath: string;
   /** Sessão Cursor anterior neste projeto — follow-up mantém contexto. */
   agentId?: string | null;
-  /** Resumos recentes se a sessão não puder ser retomada. */
+  sessionContextSummary?: string | null;
+  projectPolicy?: string | null;
+  skillsBlock?: string | null;
+  mcpsBlock?: string | null;
   priorSummaries?: string[];
   /** Modelo escolhido na mesa (Auto ou ID fixo). */
   modelSelection?: ModelSelection | null;
@@ -68,50 +70,36 @@ function buildPrompt(
   input: CursorRunInput,
   opts: { resumed: boolean },
 ): string {
-  const intentHint = input.intent
-    ? `Intenção detectada pelo controlador: ${input.intent}.`
-    : 'Intenção não classificada; interprete o pedido.';
-
-  const attachmentLines = formatAttachmentsPromptBlock(input.attachments);
-  const limits = agentLimitsInstruction(input.intent);
-  const limitsLines = limits ? [limits] : [];
-
   if (opts.resumed) {
+    const intentHint = input.intent
+      ? `Intenção detectada pelo controlador: ${input.intent}.`
+      : 'Intenção não classificada; interprete o pedido.';
     return [
+      '## System',
       'Continuação da conversa no Dev Assistant (mesmo projeto).',
       'Mantenha o contexto das mensagens anteriores nesta sessão.',
       intentHint,
       'Execute o pedido do usuário. Não peça confirmação de novo salvo risco grave não previsto.',
-      ...limitsLines,
       'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',
       FOLLOWUPS_PROMPT_HINT,
-      ...attachmentLines,
       '',
-      `Pedido do usuário: ${input.utterance}`,
+      '## Pedido do usuário',
+      input.utterance,
     ].join('\n');
   }
 
-  const prior =
-    input.priorSummaries && input.priorSummaries.length > 0
-      ? [
-          'Contexto de pedidos anteriores neste projeto (a sessão Cursor anterior não pôde ser retomada):',
-          ...input.priorSummaries.map((s, i) => `--- Pedido ${i + 1} ---\n${s}`),
-          '',
-        ]
-      : [];
-
-  return [
-    `Você é o agente de execução do Dev Assistant no projeto "${input.projectName}".`,
-    intentHint,
-    'Execute o pedido do usuário neste repositório local.',
-    'Respeite confirmações já dadas pelo usuário no controlador; não peça confirmação de novo salvo risco grave não previsto.',
-    ...limitsLines,
-    'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',
-    FOLLOWUPS_PROMPT_HINT,
-    ...prior,
-    ...attachmentLines,
-    `Pedido do usuário: ${input.utterance}`,
-  ].join('\n');
+  return buildLayeredAgentPrompt({
+    systemVariant: 'cursor',
+    projectName: input.projectName,
+    utterance: input.utterance,
+    intent: input.intent,
+    projectPolicy: input.projectPolicy,
+    sessionContextSummary: input.sessionContextSummary,
+    skillsBlock: input.skillsBlock,
+    mcpsBlock: input.mcpsBlock,
+    priorSummaries: input.priorSummaries,
+    attachments: input.attachments,
+  });
 }
 
 export async function cancelCursorAgent(orderId: string): Promise<boolean> {

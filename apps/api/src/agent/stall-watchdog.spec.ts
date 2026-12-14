@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_CLI_MAX_RUN_MS,
   DEFAULT_CLI_STALL_ABORT_MS,
   DEFAULT_STALL_ABORT_MS,
+  cliMaxRunAbortMessage,
   cliPermissionStallMessage,
   cliStallAbortMessage,
+  resolveCliMaxRunMs,
   resolveCliStallAbortMs,
   resolveStallAbortMs,
   shouldAbortForStall,
@@ -46,5 +49,20 @@ describe('stall-watchdog', () => {
     expect(cliStallAbortMessage(180_000, 'Claude Code')).toContain('180s');
     expect(cliStallAbortMessage(180_000, 'Claude Code')).toContain('Claude Code');
     expect(cliPermissionStallMessage('Claude Code')).toMatch(/aprovação|headless/i);
+  });
+
+  it('CLI max-run: 45 min por padrão, off com 0', () => {
+    expect(resolveCliMaxRunMs(undefined)).toBe(DEFAULT_CLI_MAX_RUN_MS);
+    expect(resolveCliMaxRunMs('0')).toBe(0);
+    expect(resolveCliMaxRunMs('off')).toBe(0);
+    expect(resolveCliMaxRunMs('30000')).toBe(DEFAULT_CLI_MAX_RUN_MS);
+    expect(resolveCliMaxRunMs('3600000')).toBe(3_600_000);
+  });
+
+  it('CLI max-run message é acionável', () => {
+    expect(cliMaxRunAbortMessage(45 * 60_000, 'Claude Code')).toContain('45');
+    expect(cliMaxRunAbortMessage(45 * 60_000, 'Claude Code')).toContain(
+      'Claude Code',
+    );
   });
 });

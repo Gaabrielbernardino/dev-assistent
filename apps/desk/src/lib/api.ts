@@ -167,6 +167,13 @@ export type OrderFollowUp = {
   recommended?: boolean;
 };
 
+export type ModelParam = { id: string; value: string };
+
+export type ModelSelection = {
+  id: string;
+  params?: ModelParam[];
+};
+
 export type OrderAgentUsage = {
   modelId: string | null;
   usage: {
@@ -255,6 +262,8 @@ export type Order = {
   errorNextStep?: string | null;
   interpretationErrorCode?: string | null;
   retriedFromOrderId?: string | null;
+  /** Pedido criado pelo failover automático de cota/auth. */
+  quotaFailover?: boolean;
   gitBranch?: string | null;
   deferredUntil?: string | null;
   deferReason?: string | null;
@@ -276,6 +285,8 @@ export type Order = {
   agentProgress?: OrderAgentProgress | null;
   agentUsage?: OrderAgentUsage | null;
   executionStartedAt?: string | null;
+  /** Snapshot do modelo deste pedido (Detalhes após failover). */
+  modelSelection?: ModelSelection | null;
   agentProvider?: AgentBackendId | "local" | null;
   routing?: RoutingDecision | null;
   agentRunId: string | null;
@@ -295,6 +306,8 @@ export type WorkSession = {
   agentProvider?: AgentBackendId;
   providerSessionId?: string | null;
   cursorAgentId: string | null;
+  /** Resumo acumulado da sessão (continuidade do harness). */
+  contextSummary?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -304,6 +317,8 @@ export function createOrder(input: {
   source?: "voice" | "text" | "device";
   projectSlug?: string | null;
   workSessionId?: string | null;
+  /** Continuação / próximo passo: herda modelo, provider e sessão do pai. */
+  inheritFromOrderId?: string | null;
   attachments?: CreateOrderAttachment[];
 }) {
   return request<Order>("/orders", {
@@ -644,10 +659,18 @@ export function createWorkSession(input: {
   });
 }
 
-/** Mantém o projeto ativo; zera contexto LLM e cria work session limpa. */
+/** Mantém o projeto ativo; zera contexto LLM e substitui a work session. */
 export function resetWorkSessionContext() {
   return request<WorkSession>("/work-sessions/reset-context", {
     method: "POST",
+  });
+}
+
+/** Reusa a ativa/última do projeto ou cria a primeira (sem duplicar). */
+export function ensureWorkSession(projectSlug: string) {
+  return request<WorkSession>("/work-sessions/ensure", {
+    method: "POST",
+    body: JSON.stringify({ projectSlug }),
   });
 }
 
@@ -869,13 +892,6 @@ export function listOrders(filters?: {
   return request<Order[]>(`/orders${q ? `?${q}` : ""}`);
 }
 
-export type ModelParam = { id: string; value: string };
-
-export type ModelSelection = {
-  id: string;
-  params?: ModelParam[];
-};
-
 export type CursorModelInfo = {
   id: string;
   displayName: string;
@@ -966,6 +982,79 @@ export function runSessionGit(body: {
     method: "POST",
     body: JSON.stringify(body),
   });
+}
+
+export type ConflictOpKind = "merge" | "rebase" | "cherry-pick" | "none";
+
+export type ConflictFileInfo = {
+  path: string;
+  xy: string;
+};
+
+export type ConflictStatus = {
+  kind: ConflictOpKind;
+  files: ConflictFileInfo[];
+  inProgress: boolean;
+};
+
+export type ConflictBlockChoice = "ours" | "theirs" | "both";
+
+export type ConflictSegment =
+  | { kind: "text"; text: string }
+  | {
+      kind: "conflict";
+      id: number;
+      oursLabel: string;
+      theirsLabel: string;
+      ours: string;
+      theirs: string;
+    };
+
+export type ConflictFileView = {
+  path: string;
+  xy: string;
+  binary: boolean;
+  hasMarkers: boolean;
+  segments: ConflictSegment[];
+  raw: string | null;
+};
+
+export function getSessionConflicts() {
+  return request<ConflictStatus>("/session/git/conflicts");
+}
+
+export function getSessionConflictFile(filePath: string) {
+  const q = new URLSearchParams({ path: filePath });
+  return request<ConflictFileView>(`/session/git/conflicts/file?${q}`);
+}
+
+export function resolveSessionConflict(body: {
+  path: string;
+  choice?: "ours" | "theirs";
+  blockChoices?: Record<string, ConflictBlockChoice>;
+  content?: string;
+}) {
+  return request<{ ok: true; path: string; status: ConflictStatus }>(
+    "/session/git/conflicts/resolve",
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+export function continueSessionConflicts() {
+  return request<{ ok: boolean; summary: string; status: ConflictStatus }>(
+    "/session/git/conflicts/continue",
+    { method: "POST", body: "{}" },
+  );
+}
+
+export function abortSessionConflicts() {
+  return request<{ ok: boolean; summary: string; status: ConflictStatus }>(
+    "/session/git/conflicts/abort",
+    { method: "POST", body: "{}" },
+  );
 }
 
 export type ProjectMcpInfo = {

@@ -43,11 +43,17 @@ describe('WorkSessionsService', () => {
 
   const sessionService = {
     touchProject: vi.fn(async () => undefined),
-    getView: vi.fn(async () => ({
-      active: false,
-      activeProjectSlug: null,
-      activeWorkSessionId: null,
-    })),
+    getView: vi.fn(
+      async (): Promise<{
+        active: boolean;
+        activeProjectSlug: string | null;
+        activeWorkSessionId: string | null;
+      }> => ({
+        active: false,
+        activeProjectSlug: null,
+        activeWorkSessionId: null,
+      }),
+    ),
   };
 
   beforeEach(async () => {
@@ -149,7 +155,26 @@ describe('WorkSessionsService', () => {
     expect(again.id).toBe(ensured.id);
   });
 
-  it('resetContext mantém o projeto e cria sessão limpa sem provider', async () => {
+  it('ensureActiveForProject paralelo não duplica a primeira sessão', async () => {
+    const svc = service();
+    sessionService.getView.mockResolvedValue({
+      active: false,
+      activeProjectSlug: null,
+      activeWorkSessionId: null,
+    });
+
+    const [a, b, c] = await Promise.all([
+      svc.ensureActiveForProject('demo'),
+      svc.ensureActiveForProject('demo'),
+      svc.ensureActiveForProject('demo'),
+    ]);
+
+    expect(a.id).toBe(b.id);
+    expect(b.id).toBe(c.id);
+    expect(await svc.list('demo')).toHaveLength(1);
+  });
+
+  it('resetContext substitui a sessão ativa sem acumular', async () => {
     const svc = service();
     const first = await svc.create({ projectSlug: 'demo', title: 'Sessão 1' });
     await svc.setProviderSession(first.id, 'agent-old');
@@ -164,7 +189,8 @@ describe('WorkSessionsService', () => {
     expect(fresh.projectSlug).toBe('demo');
     expect(fresh.id).not.toBe(first.id);
     expect(fresh.providerSessionId).toBeNull();
-    expect(fresh.title).toBe('Sessão 2');
+    expect(fresh.contextSummary).toBeNull();
+    expect(fresh.title).toBe('Sessão 1');
     expect(projectsService.setProviderSessionId).toHaveBeenCalledWith(
       'demo',
       null,
@@ -174,8 +200,51 @@ describe('WorkSessionsService', () => {
       fresh.id,
     );
 
-    const old = await svc.getById(first.id);
-    expect(old.providerSessionId).toBeNull();
+    await expect(svc.getById(first.id)).rejects.toThrow();
+    const listed = await svc.list('demo');
+    expect(listed).toHaveLength(1);
+    expect(listed[0]!.id).toBe(fresh.id);
+  });
+
+  it('create herda contextSummary da sessão ativa; reset não herda', async () => {
+    const svc = service();
+    const first = await svc.create({
+      projectSlug: 'demo',
+      title: 'Sessão 1',
+      inheritContext: false,
+    });
+    await svc.appendContextFromOrder(first.id, 'auth', 'fez login');
+
+    sessionService.getView.mockResolvedValue({
+      active: true,
+      activeProjectSlug: 'demo',
+      activeWorkSessionId: first.id,
+    });
+
+    const sibling = await svc.create({
+      projectSlug: 'demo',
+      title: 'Sessão 2',
+    });
+    expect(sibling.contextSummary).toContain('fez login');
+
+    const wiped = await svc.resetContext();
+    expect(wiped.contextSummary).toBeNull();
+  });
+
+  it('appendContextFromOrder acumula no contextSummary', async () => {
+    const svc = service();
+    const session = await svc.create({
+      projectSlug: 'demo',
+      inheritContext: false,
+    });
+    await svc.appendContextFromOrder(session.id, 'um', 'fez A');
+    const updated = await svc.appendContextFromOrder(
+      session.id,
+      'dois',
+      'fez B',
+    );
+    expect(updated.contextSummary).toContain('fez A');
+    expect(updated.contextSummary).toContain('fez B');
   });
 
   it('resetContext exige projeto ativo', async () => {

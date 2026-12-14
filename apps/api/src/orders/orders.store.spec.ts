@@ -2,25 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-// Testa o parser via reimplementação espelhada (função não exportada).
-function parseOrdersJson(raw: string): unknown[] {
-  try {
-    const parsed = JSON.parse(raw) as unknown[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    for (let i = raw.length - 1; i >= 0; i -= 1) {
-      if (raw[i] !== ']') continue;
-      try {
-        const parsed = JSON.parse(raw.slice(0, i + 1)) as unknown[];
-        if (Array.isArray(parsed)) return parsed;
-      } catch {
-        // continua
-      }
-    }
-    throw new Error('orders.json inválido');
-  }
-}
+import { parseOrdersJson } from './orders.store.js';
 
 describe('parseOrdersJson recovery', () => {
   it('recupera array com ] extra no fim', () => {

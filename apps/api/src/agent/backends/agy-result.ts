@@ -164,11 +164,16 @@ export function mapAgyIdleBackgroundLine(line: string): AgentProgress | null {
   const task = taskMatch?.[1]?.trim();
 
   if (lower.includes('print timeout') || lower.includes('deadline')) {
+    const midTurn = lower.includes('turn still in progress') || lower.includes('partial');
     return {
-      phase: 'Antigravity: tempo esgotado aguardando ação do usuário',
-      detail: task
-        ? `Tarefa: ${task}. Se o navegador não abriu, rode o comando no terminal.`
-        : 'Login/OAuth não concluído a tempo. Reenvie ou autentique no terminal.',
+      phase: midTurn
+        ? 'Antigravity: tempo esgotado no meio do turno'
+        : 'Antigravity: tempo esgotado aguardando ação do usuário',
+      detail: midTurn
+        ? 'O turn ainda estava em andamento (resposta parcial). Aumente ANTIGRAVITY_PRINT_TIMEOUT ou continue com failover.'
+        : task
+          ? `Tarefa: ${task}. Se o navegador não abriu, rode o comando no terminal.`
+          : 'Login/OAuth não concluído a tempo. Reenvie ou autentique no terminal.',
       toolName: 'antigravity',
       lastEventAt: new Date().toISOString(),
       eventCount: 0,

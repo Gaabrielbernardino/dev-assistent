@@ -34,7 +34,9 @@ async function config(): Promise<CliBackendConfig> {
       ? 0
       : Number.isFinite(Number(stallRaw)) && Number(stallRaw) >= 30_000
         ? Math.floor(Number(stallRaw))
-        : 15 * 60_000;
+        // 10 min: Opus pode pensar vários minutos; além disso Bash preso
+        // (curl/sleep loop) deve cair no stall — keepalives não renovam mais.
+        : 10 * 60_000;
 
   return {
     id: 'claude-code',

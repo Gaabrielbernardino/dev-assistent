@@ -81,6 +81,7 @@ Faz algo útil.
       path: '.cursor/skills/demo-skill/SKILL.md',
       scope: 'project',
     });
+    expect(demo?.absPath).toMatch(/demo-skill[/\\]SKILL\.md$/i);
   });
 
   it('inclui skills do usuário em ~/.cursor/skills (ex.: impeccable)', async () => {

@@ -36,6 +36,27 @@ export type AgentRunInput = {
   localPath: string;
   /** Sessão nativa do provider (quando resume existir). */
   agentId?: string | null;
+  /**
+   * Resumo acumulado da work session (decisões + estado do fio).
+   * Camada separada do system prompt.
+   */
+  sessionContextSummary?: string | null;
+  /**
+   * Regras/docs do repo (AGENTS.md, PROJETO.md, …) — política estável.
+   * Separada de skills/MCP.
+   */
+  projectPolicy?: string | null;
+  /**
+   * Skills só quando o pedido/contexto pedir (senão null).
+   */
+  skillsBlock?: string | null;
+  /**
+   * Catálogo MCP só quando o pedido/contexto pedir (senão null; sem secrets).
+   */
+  mcpsBlock?: string | null;
+  /**
+   * Blocos extras (ex.: failover de cota). Não é histórico de sessão.
+   */
   priorSummaries?: string[];
   modelSelection?: AgentModelSelection | null;
   /** Arquivos/imagens anexados ao pedido. */

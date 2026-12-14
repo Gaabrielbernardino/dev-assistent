@@ -10,6 +10,7 @@ import { ProjectsModule } from './projects/projects.module.js';
 import { SessionModule } from './session/session.module.js';
 import { WorkSessionsModule } from './work-sessions/work-sessions.module.js';
 import { SettingsModule } from './settings/settings.module.js';
+import { StorageModule } from './storage/storage.module.js';
 import { BuildModule } from './build/build.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
@@ -24,6 +25,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       appSecret: process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET',
       serviceId: 'api',
     }),
+    StorageModule,
     ProjectsModule,
     OrchestratorModule,
     SessionModule,

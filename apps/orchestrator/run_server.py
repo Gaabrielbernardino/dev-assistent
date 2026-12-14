@@ -7,8 +7,13 @@ import os
 import uvicorn
 
 
+def resolve_orchestrator_host() -> str:
+    host = (os.environ.get("ORCHESTRATOR_HOST") or "").strip()
+    return host or "127.0.0.1"
+
+
 def main() -> None:
-    host = os.environ.get("ORCHESTRATOR_HOST", "127.0.0.1")
+    host = resolve_orchestrator_host()
     port = int(os.environ.get("ORCHESTRATOR_PORT", "8000"))
     uvicorn.run(
         "app.main:app",

@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Optional,
   Param,
   Post,
   Put,
@@ -29,7 +30,10 @@ import {
   startDeskCliLogin,
   submitDeskCliLoginCode,
 } from './backends/desk-cli-login.js';
-import { providerConfigStore } from './backends/provider-config.store.js';
+import {
+  ProviderConfigStore,
+  providerConfigStore,
+} from './backends/provider-config.store.js';
 import {
   getAgentBackend,
   resolveAgentBackendId,
@@ -39,6 +43,11 @@ import { listProviderModels } from './provider-models.js';
 
 @Controller('agent')
 export class AgentController {
+  constructor(
+    @Optional()
+    private readonly providerConfig: ProviderConfigStore = providerConfigStore,
+  ) {}
+
   @Get('backends')
   async listBackends() {
     return listAgentBackendStatuses();
@@ -163,7 +172,7 @@ export class AgentController {
     if (!isAgentBackendId(providerId)) {
       throw new BadRequestException('Provider inválido');
     }
-    await providerConfigStore.patch(providerId, {
+    await this.providerConfig.patch(providerId, {
       binPath: body.binPath,
       apiKey: body.apiKey,
       clearApiKey: body.clearApiKey === true,

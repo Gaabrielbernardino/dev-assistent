@@ -4,14 +4,29 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   type OnModuleInit,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { AgentProgress } from '../agent/agent-progress.js';
+import {
+  ANTIGRAVITY_GEMINI_FAILOVER_MODEL,
+  asAgentBackendId,
+  estimateQuotaResetAtMs,
+  formatQuotaFailoverContext,
+  isAgentAuthError,
+  isAntigravityThirdPartyQuota,
+  isGeminiModelSelection,
+  isProviderFailoverError,
+  isQuotaLimitError,
+  MAX_QUOTA_FAILOVERS,
+} from '../agent/agent-quota.js';
 import type { AgentBackendId } from '../agent/backend.js';
 import {
+  CAPABILITY_PREFERENCE,
   capabilityFromIntent,
   parseOrderProviderPin,
+  providerLabel,
   routeCapability,
   type RoutingDecision,
 } from '../agent/capability-routing.js';
@@ -22,7 +37,13 @@ import {
 import { cancelCliBackend } from '../agent/backends/cli-process.js';
 import { listAgentBackendStatuses } from '../agent/backends/cli-status.js';
 import { getAgentBackend } from '../agent/backends/registry.js';
+import { resolveOnDemandTooling } from '../agent/on-demand-tooling.js';
+import { loadProjectPolicy } from '../agent/project-policy.js';
 import { listReadyBackendIds } from '../agent/ready-backends.js';
+import {
+  listProviderModels,
+  sanitizePreferredSelection,
+} from '../agent/provider-models.js';
 import {
   allowForIntent,
   getStage,
@@ -128,15 +149,17 @@ export const ORPHANED_RUN_MESSAGE =
 
 @Injectable()
 export class OrdersService implements OnModuleInit {
-  private readonly store = new OrdersStore();
-  private readonly buildStore = new BuildStore();
   private readonly logger = new Logger(OrdersService.name);
+  /** Provider → epoch ms até quando considerar sem cota (processo da API). */
+  private readonly quotaBlockedUntil = new Map<AgentBackendId, number>();
 
   constructor(
     private readonly projectsService: ProjectsService,
     private readonly sessionService: SessionService,
     private readonly workSessionsService: WorkSessionsService,
     private readonly settingsService: SettingsService,
+    @Optional() private readonly store: OrdersStore = new OrdersStore(),
+    @Optional() private readonly buildStore: BuildStore = new BuildStore(),
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -223,6 +246,11 @@ export class OrdersService implements OnModuleInit {
       capability?: Capability;
       /** Pin explícito do passo/pedido (já resolvido). */
       providerPin?: AgentBackendId | null;
+      /** Failover automático: não aplica soft-gate de metodologia. */
+      skipStageGate?: boolean;
+      /** Ligação com o pedido anterior (retry/failover) — antes do beginExecution. */
+      retriedFromOrderId?: string | null;
+      quotaFailover?: boolean;
     } = {},
   ): Promise<Order> {
     const attachmentInputs = Array.isArray(dto.attachments)
@@ -264,6 +292,7 @@ export class OrdersService implements OnModuleInit {
         agentProgress: null,
         agentUsage: null,
         executionStartedAt: null,
+        modelSelection: null,
         agentProvider: null,
         agentRunId: null,
         agentId: null,
@@ -288,8 +317,49 @@ export class OrdersService implements OnModuleInit {
     const attachments = await saveOrderAttachments(orderId, attachmentInputs);
 
     const projects = await this.projectsService.list();
-    const explicitProjectSlug = dto.projectSlug?.trim() || null;
-    let explicitWorkSessionId = dto.workSessionId?.trim() || null;
+    const inheritFromId = dto.inheritFromOrderId?.trim() || null;
+    let inheritedParent: Order | null = null;
+    if (inheritFromId) {
+      inheritedParent = this.normalize(
+        await this.getById(inheritFromId).catch(() => {
+          throw new BadRequestException(
+            'Pedido pai (inheritFromOrderId) não encontrado',
+          );
+        }),
+      );
+    }
+
+    const explicitProjectSlug =
+      dto.projectSlug?.trim() ||
+      inheritedParent?.projectSlug?.trim() ||
+      null;
+    let explicitWorkSessionId =
+      dto.workSessionId?.trim() ||
+      inheritedParent?.workSessionId?.trim() ||
+      null;
+
+    // Próximo passo: alinha chip da mesa ao modelo/provider que já funcionou.
+    if (inheritedParent) {
+      const parentProvider = asAgentBackendId(
+        inheritedParent.agentProvider ?? inheritedParent.providerPin,
+      );
+      if (parentProvider) {
+        await this.sessionService.setAgentProvider(parentProvider);
+        if (inheritedParent.modelSelection?.id) {
+          const { models } = await listProviderModels(parentProvider);
+          const sanitized =
+            sanitizePreferredSelection(
+              inheritedParent.modelSelection,
+              models,
+            ) ?? inheritedParent.modelSelection;
+          await this.sessionService.setModelSelection(sanitized);
+        }
+      } else if (inheritedParent.modelSelection?.id) {
+        await this.sessionService.setModelSelection(
+          inheritedParent.modelSelection,
+        );
+      }
+    }
 
     let contextProjectSlug = explicitProjectSlug;
     if (!contextProjectSlug && explicitWorkSessionId) {
@@ -310,7 +380,7 @@ export class OrdersService implements OnModuleInit {
       explicitProjectSlug || explicitWorkSessionId,
     );
 
-    const interpreted =
+    let interpreted =
       options.interpretation ??
       (await interpretUtterance({
         utterance,
@@ -322,6 +392,14 @@ export class OrdersService implements OnModuleInit {
           speakableAlias: project.speakableAlias,
         })),
       }));
+
+    // Texto do pedido nunca troca de projeto: contexto da mesa vence.
+    if (
+      contextProjectSlug &&
+      projects.some((project) => project.slug === contextProjectSlug)
+    ) {
+      interpreted = { ...interpreted, projectSlug: contextProjectSlug };
+    }
 
     let workSessionId: string | null = explicitWorkSessionId;
     if (interpreted.projectSlug) {
@@ -344,10 +422,16 @@ export class OrdersService implements OnModuleInit {
           workSessionId = ws.id;
         }
       }
-      await this.sessionService.touchProject(
-        interpreted.projectSlug,
-        workSessionId,
-      );
+      // Só reforça o projeto já ativo/explícito — não abre outro via utterance.
+      if (
+        !contextProjectSlug ||
+        interpreted.projectSlug === contextProjectSlug
+      ) {
+        await this.sessionService.touchProject(
+          interpreted.projectSlug,
+          workSessionId,
+        );
+      }
     }
 
     const settings = await this.settingsService.get();
@@ -375,7 +459,8 @@ export class OrdersService implements OnModuleInit {
     if (
       status === 'accepted_stub' &&
       interpreted.projectSlug &&
-      !options.buildStepRef
+      !options.buildStepRef &&
+      !options.skipStageGate
     ) {
       const project = await this.projectsService.getBySlug(interpreted.projectSlug);
       const allow = allowForIntent(interpreted.intent);
@@ -447,7 +532,8 @@ export class OrdersService implements OnModuleInit {
             }).errorNextStep
           : null,
       interpretationErrorCode,
-      retriedFromOrderId: null,
+      retriedFromOrderId: options.retriedFromOrderId ?? null,
+      quotaFailover: Boolean(options.quotaFailover),
       gitBranch: await this.resolveGitBranch(interpreted.projectSlug),
       deferredUntil: null,
       deferReason: null,
@@ -459,10 +545,16 @@ export class OrdersService implements OnModuleInit {
       agentProgress: null,
       agentUsage: null,
       executionStartedAt: null,
-      agentProvider: null,
+      modelSelection: inheritedParent?.modelSelection ?? null,
+      agentProvider: inheritedParent?.agentProvider ?? null,
       routing: null,
       routeCapability: options.capability ?? null,
-      providerPin: options.providerPin ?? parseOrderProviderPin(utterance),
+      providerPin:
+        options.providerPin ??
+        asAgentBackendId(
+          inheritedParent?.providerPin ?? inheritedParent?.agentProvider,
+        ) ??
+        parseOrderProviderPin(utterance),
       agentRunId: null,
       agentId: null,
       workSessionId,
@@ -709,54 +801,56 @@ export class OrdersService implements OnModuleInit {
         workSessionId: current.workSessionId,
         attachments,
       },
-      buildStepRef
-        ? {
-            buildStepRef,
-            capability: current.routeCapability ?? undefined,
-            providerPin: current.providerPin ?? null,
-            interpretation: {
-              projectSlug: stickySlug,
-              intent: current.intent ?? 'implement',
-              interpretedAction:
-                current.interpretedAction ?? current.intent ?? 'implement',
-              confidence: current.confidence || 1,
-              risk: current.risk ?? (current.highImpact ? 'high' : 'low'),
-              reason: 'Retry de passo do plano confirmado',
-              alternatives: [],
-              highImpact: current.highImpact,
-              status: current.highImpact
-                ? 'needs_confirmation'
-                : 'accepted_stub',
-              confirmationPrompt: current.highImpact
-                ? (current.confirmationPrompt ?? current.message)
-                : null,
-              message: null,
-              source: current.source,
-              interpretationErrorCode: current.highImpact
-                ? 'high_impact_gate'
-                : null,
-            },
-          }
-        : {},
+      {
+        retriedFromOrderId: id,
+        ...(buildStepRef
+          ? {
+              buildStepRef,
+              capability: current.routeCapability ?? undefined,
+              providerPin: current.providerPin ?? null,
+              interpretation: {
+                projectSlug: stickySlug,
+                intent: current.intent ?? 'implement',
+                interpretedAction:
+                  current.interpretedAction ?? current.intent ?? 'implement',
+                confidence: current.confidence || 1,
+                risk: current.risk ?? (current.highImpact ? 'high' : 'low'),
+                reason: 'Retry de passo do plano confirmado',
+                alternatives: [],
+                highImpact: current.highImpact,
+                status: current.highImpact
+                  ? 'needs_confirmation'
+                  : 'accepted_stub',
+                confirmationPrompt: current.highImpact
+                  ? (current.confirmationPrompt ?? current.message)
+                  : null,
+                message: null,
+                source: current.source,
+                interpretationErrorCode: current.highImpact
+                  ? 'high_impact_gate'
+                  : null,
+              },
+            }
+          : {}),
+      },
     );
 
     if (buildStepRef) {
       await this.linkOrderToBuildStep(buildStepRef, created.id);
     }
 
-    const patch: Partial<Order> = {
-      retriedFromOrderId: id,
-    };
     if (
       created.status !== 'running' &&
       created.status !== 'done' &&
       (created.executionState === 'processing' ||
         created.executionState === 'waiting_confirmation')
     ) {
-      patch.executionState = 'retrying';
-      patch.message = created.message ?? 'Tentando de novo…';
+      return this.patchOrder(created.id, {
+        executionState: 'retrying',
+        message: created.message ?? 'Tentando de novo…',
+      });
     }
-    return this.patchOrder(created.id, patch);
+    return created;
   }
 
   /** Anexa o pedido ao passo do BuildGoal (último orderIds = status do passo). */
@@ -1357,10 +1451,27 @@ export class OrdersService implements OnModuleInit {
       (Boolean(directGitPlan) || Boolean(directPkgPlan)) &&
       !(input.attachments && input.attachments.length > 0);
 
-    const [{ backends: backendStatuses }, modelSelection] = await Promise.all([
-      listAgentBackendStatuses(),
-      this.sessionService.getModelSelection(),
-    ]);
+    const [{ backends: backendStatuses }, rawModelSelection] =
+      await Promise.all([
+        listAgentBackendStatuses(),
+        this.sessionService.getModelSelection(),
+      ]);
+    // Prefer modelo já gravado no pedido (ex.: herança de próximo passo);
+    // sanitiza contra o catálogo para não mandar --effort em modelo que não aceita.
+    const preferredModel =
+      current.modelSelection?.id ? current.modelSelection : rawModelSelection;
+    const { models: providerModels } = await listProviderModels(
+      input.backendId,
+    );
+    const modelSelection =
+      sanitizePreferredSelection(preferredModel, providerModels) ??
+      sanitizePreferredSelection(rawModelSelection, providerModels) ??
+      (input.backendId === 'antigravity'
+        ? {
+            id: ANTIGRAVITY_GEMINI_FAILOVER_MODEL.id,
+            params: [...ANTIGRAVITY_GEMINI_FAILOVER_MODEL.params],
+          }
+        : null);
 
     const status = backendStatuses.find((item) => item.id === input.backendId);
     const loginTargetStatus = loginRequest
@@ -1409,26 +1520,54 @@ export class OrdersService implements OnModuleInit {
       );
     }
 
-    const [priorSummaries, undoBaseline, changesBaseTree] = await Promise.all([
-      resumeAgentId
-        ? Promise.resolve([] as string[])
-        : this.recentSummariesForSession(input.workSessionId, orderId),
-      captureUndoBaseline(input.localPath),
-      captureWorktreeTree(input.localPath).catch(() => null),
-    ]);
+    const inherited = await this.resolveRetryChainSnapshots(orderId);
+    const sessionContextSummary = resumeAgentId
+      ? null
+      : await this.workSessionsService
+          .getById(input.workSessionId)
+          .then((ws) => ws.contextSummary)
+          .catch(() => null);
+
+    const [projectPolicy, onDemand, freshUndo, freshTree, failoverPriors] =
+      await Promise.all([
+        loadProjectPolicy(input.localPath),
+        resolveOnDemandTooling(
+          input.localPath,
+          input.utterance,
+          sessionContextSummary,
+        ),
+        inherited?.undoBaseline
+          ? Promise.resolve(inherited.undoBaseline)
+          : captureUndoBaseline(input.localPath),
+        // Failover/retry: herda o snapshot inicial da cadeia para o painel
+        // ARQUIVOS continuar mostrando o worktree acumulado (não “zerar”).
+        inherited?.changesBaseTree
+          ? Promise.resolve(inherited.changesBaseTree)
+          : captureWorktreeTree(input.localPath).catch(() => null),
+        this.failoverPriorSummaries(orderId, input.localPath),
+      ]);
+    const undoBaseline = freshUndo;
+    const changesBaseTree = freshTree;
+    const priorSummaries = failoverPriors;
+    const skillsBlock = onDemand.skillsBlock;
+    const mcpsBlock = onDemand.mcpsBlock;
 
     const still = this.normalize(await this.getById(orderId));
     if (still.status !== 'running') return;
 
     const continuing = Boolean(resumeAgentId) && !skipAgentReadyCheck;
+    const fromFailover = failoverPriors.length > 0;
     const now = new Date().toISOString();
     await this.patchOrder(orderId, {
       message: skipAgentReadyCheck
         ? 'Executando na mesa (sem agente)…'
-        : continuing
-          ? `Continuando no ${input.backendLabel} (mesma sessão)…`
-          : `Executando no ${input.backendLabel}…`,
+        : fromFailover
+          ? `Retomando no ${input.backendLabel} com contexto do agente anterior…`
+          : continuing
+            ? `Continuando no ${input.backendLabel} (mesma sessão)…`
+            : `Executando no ${input.backendLabel}…`,
       agentProvider: skipAgentReadyCheck ? 'local' : input.backendId,
+      modelSelection: skipAgentReadyCheck ? null : (modelSelection ?? null),
       agentId: skipAgentReadyCheck ? null : resumeAgentId,
       undoBaseline,
       changesBaseTree,
@@ -1437,9 +1576,11 @@ export class OrdersService implements OnModuleInit {
           ? directPkgPlan
             ? 'Instalação local…'
             : 'Git local…'
-          : continuing
-            ? `Retomando sessão ${input.backendLabel}…`
-            : `Iniciando agente ${input.backendLabel}…`,
+          : fromFailover
+            ? `Failover → ${input.backendLabel} (com contexto parcial)…`
+            : continuing
+              ? `Retomando sessão ${input.backendLabel}…`
+              : `Iniciando agente ${input.backendLabel}…`,
         detail: null,
         toolName: skipAgentReadyCheck
           ? directPkgPlan
@@ -1460,6 +1601,10 @@ export class OrdersService implements OnModuleInit {
       localPath: input.localPath,
       agentId: resumeAgentId,
       workSessionId: input.workSessionId,
+      sessionContextSummary,
+      projectPolicy,
+      skillsBlock,
+      mcpsBlock,
       priorSummaries,
       modelSelection,
       agentProvider: input.backendId,
@@ -1469,8 +1614,118 @@ export class OrdersService implements OnModuleInit {
   }
 
   /**
+   * Snapshot inicial da cadeia de retry/failover (raiz mais antiga com base).
+   * Assim o painel ARQUIVOS e o undo cobrem o worktree acumulado.
+   */
+  private async resolveRetryChainSnapshots(orderId: string): Promise<{
+    changesBaseTree: string | null;
+    undoBaseline: string | null;
+  } | null> {
+    const current = this.normalize(await this.getById(orderId));
+    if (!current.retriedFromOrderId) return null;
+
+    let changesBaseTree: string | null = null;
+    let undoBaseline: string | null = null;
+    let id: string | null = current.retriedFromOrderId;
+    let guard = 0;
+    while (id && guard < MAX_QUOTA_FAILOVERS + 8) {
+      guard += 1;
+      const order: Order | null = await this.getById(id).catch(() => null);
+      if (!order) break;
+      const normalized = this.normalize(order);
+      if (normalized.changesBaseTree) {
+        changesBaseTree = normalized.changesBaseTree;
+      }
+      if (normalized.undoBaseline) {
+        undoBaseline = normalized.undoBaseline;
+      }
+      id = normalized.retriedFromOrderId;
+    }
+    if (!changesBaseTree && !undoBaseline) return null;
+    return { changesBaseTree, undoBaseline };
+  }
+
+  private async summarizeWorktreeFiles(
+    localPath: string,
+    fromTree: string | null | undefined,
+  ): Promise<string[]> {
+    if (!fromTree) return [];
+    try {
+      const now = await captureWorktreeTree(localPath);
+      if (!now || now === fromTree) return [];
+      const files = await listChangedFilesBetween(localPath, fromTree, now);
+      return files.slice(0, MAX_CHANGED_FILES).map((file) => {
+        const stats =
+          file.additions != null || file.deletions != null
+            ? ` (+${file.additions ?? 0}/-${file.deletions ?? 0})`
+            : '';
+        return `${file.status}: ${file.path}${stats}`;
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  /** Contexto de pedidos pais (cota/failover) para o próximo agente. */
+  private async failoverPriorSummaries(
+    orderId: string,
+    localPath: string,
+  ): Promise<string[]> {
+    const current = this.normalize(await this.getById(orderId));
+    if (!current.retriedFromOrderId) return [];
+
+    const parents: Order[] = [];
+    let id: string | null = current.retriedFromOrderId;
+    let guard = 0;
+    while (id && guard < MAX_QUOTA_FAILOVERS + 1) {
+      guard += 1;
+      const parent: Order | null = await this.getById(id).catch(() => null);
+      if (!parent) break;
+      parents.push(this.normalize(parent));
+      id = parent.retriedFromOrderId;
+    }
+    if (parents.length === 0) return [];
+
+    // Snapshot da raiz da cadeia (mais antigo com base).
+    let chainBaseTree: string | null = null;
+    for (let i = parents.length - 1; i >= 0; i -= 1) {
+      if (parents[i]?.changesBaseTree) {
+        chainBaseTree = parents[i]!.changesBaseTree!;
+        break;
+      }
+    }
+    const worktreeFiles = await this.summarizeWorktreeFiles(
+      localPath,
+      chainBaseTree,
+    );
+
+    // Blocos do mais antigo → mais recente; lista de arquivos só uma vez.
+    const blocks: string[] = [];
+    for (let i = parents.length - 1; i >= 0; i -= 1) {
+      const parent = parents[i]!;
+      const parentProvider =
+        parent.agentProvider === 'local'
+          ? ('local' as const)
+          : asAgentBackendId(parent.agentProvider);
+      blocks.push(
+        formatQuotaFailoverContext({
+          orderId: parent.id,
+          provider: parentProvider,
+          utterance: parent.utterance,
+          intent: parent.intent,
+          agentSummary: parent.agentSummary,
+          agentProgressPhase: parent.agentProgress?.phase ?? null,
+          agentProgressDetail: parent.agentProgress?.detail ?? null,
+          worktreeFiles: i === 0 ? worktreeFiles : [],
+        }),
+      );
+    }
+    return blocks;
+  }
+
+  /**
    * Resume nativo inchava o contexto e travava em edit (Cursor).
-   * Continuidade fica só via priorSummaries curtos.
+   * Continuidade: contextSummary da work session + política do repo.
    */
   private async resolveResumeAgentId(
     _workSessionId: string,
@@ -1501,28 +1756,6 @@ export class OrdersService implements OnModuleInit {
     } catch {
       // Progresso é best-effort; não derruba a execução.
     }
-  }
-
-  private async recentSummariesForSession(
-    workSessionId: string,
-    excludeOrderId: string,
-  ): Promise<string[]> {
-    const orders = await this.store.readAll();
-    return orders
-      .filter(
-        (item) =>
-          item.workSessionId === workSessionId &&
-          item.id !== excludeOrderId &&
-          item.status === 'done' &&
-          Boolean(item.agentSummary),
-      )
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .slice(0, 3)
-      .reverse()
-      .map((item) => {
-        const head = item.utterance?.trim() || '(sem texto)';
-        return `Pedido: ${head}\n${item.agentSummary}`;
-      });
   }
 
   private async patchOrder(
@@ -1641,6 +1874,10 @@ export class OrdersService implements OnModuleInit {
       localPath: string;
       agentId: string | null;
       workSessionId: string;
+      sessionContextSummary?: string | null;
+      projectPolicy?: string | null;
+      skillsBlock?: string | null;
+      mcpsBlock?: string | null;
       priorSummaries: string[];
       modelSelection?: { id: string; params?: { id: string; value: string }[] } | null;
       agentProvider: AgentBackendId;
@@ -1661,6 +1898,10 @@ export class OrdersService implements OnModuleInit {
         projectName: input.projectName,
         localPath: input.localPath,
         agentId: input.agentId,
+        sessionContextSummary: input.sessionContextSummary ?? null,
+        projectPolicy: input.projectPolicy ?? null,
+        skillsBlock: input.skillsBlock ?? null,
+        mcpsBlock: input.mcpsBlock ?? null,
         priorSummaries: input.priorSummaries,
         modelSelection: input.modelSelection,
         attachments: input.attachments ?? [],
@@ -1776,6 +2017,8 @@ export class OrdersService implements OnModuleInit {
     const changesResultTree = result.changesResultTree ?? null;
     const followUps = Array.isArray(result.followUps) ? result.followUps : [];
     const agentUsage = result.runUsage ?? null;
+    let shouldQuotaFailover = false;
+    let failoverProvider: AgentBackendId | null = null;
     await this.store.update((orders) => {
       const index = orders.findIndex((item) => item.id === orderId);
       if (index < 0) return orders;
@@ -1819,31 +2062,77 @@ export class OrdersService implements OnModuleInit {
         return orders;
       }
 
-      const providerLabel =
+      const execLabel =
         result.agentProvider === 'local'
           ? 'agente local'
           : result.agentProvider
             ? getAgentBackend(result.agentProvider).label
             : 'agente';
+      const quotaHit =
+        !result.ok &&
+        !result.cancelled &&
+        isQuotaLimitError(null, result.summary);
+      const authHit =
+        !result.ok &&
+        !result.cancelled &&
+        isAgentAuthError(null, result.summary);
+      const failoverHit =
+        !result.ok &&
+        !result.cancelled &&
+        isProviderFailoverError(null, result.summary);
       const failedMessage = result.stalled
         ? 'Agente sem resposta — interrompido automaticamente.'
-        : `Falha ao executar no ${providerLabel}.`;
+        : quotaHit
+          ? `Limite/cota no ${execLabel}.`
+          : authHit
+            ? `Auth/token inválido no ${execLabel}.`
+            : `Falha ao executar no ${execLabel}.`;
       const classified = result.ok
         ? null
         : classifyOrderFailure({
-            kind: result.stalled ? 'stalled' : 'agent',
+            kind: result.stalled
+              ? 'stalled'
+              : quotaHit
+                ? 'quota'
+                : authHit
+                  ? 'permission'
+                  : 'agent',
             message: failedMessage,
             summary: result.summary,
           });
+      if (failoverHit) {
+        const blocked = asAgentBackendId(
+          result.agentProvider ?? current.agentProvider,
+        );
+        if (blocked) {
+          failoverProvider = blocked;
+          shouldQuotaFailover = true;
+        }
+      }
       const userAsk =
         result.ok && !result.limitViolation
           ? parseMesaAsk(result.summary)
           : null;
       const needsUserInput = Boolean(userAsk);
-      const cleanSummary =
+      let cleanSummary =
         needsUserInput && result.summary
           ? stripMesaAskBlock(result.summary) || result.summary
           : result.summary;
+      // Para failover: preserva o último progresso no resumo (agentProgress zera).
+      if (failoverHit && current.agentProgress?.phase) {
+        const progressLine = [
+          current.agentProgress.phase,
+          current.agentProgress.detail,
+        ]
+          .filter(Boolean)
+          .join(' — ');
+        cleanSummary = [
+          cleanSummary?.trim() || '',
+          `[Último progresso antes da troca: ${progressLine}]`,
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+      }
       orders[index] = {
         ...current,
         changesResultTree: changesResultTree ?? current.changesResultTree,
@@ -1858,8 +2147,10 @@ export class OrdersService implements OnModuleInit {
           : needsUserInput
             ? userAsk!.title
             : result.ok
-              ? `Pedido executado no ${providerLabel}.`
-              : failedMessage,
+              ? `Pedido executado no ${execLabel}.`
+              : failoverHit
+                ? `${failedMessage} Tentando outro agente automaticamente…`
+                : failedMessage,
         confirmationPrompt: needsUserInput
           ? userAsk!.summary || userAsk!.title
           : current.confirmationPrompt,
@@ -1878,6 +2169,42 @@ export class OrdersService implements OnModuleInit {
       };
       return orders;
     });
+
+    const finished = this.normalize(await this.getById(orderId));
+    if (
+      finished.status === 'done' &&
+      finished.workSessionId &&
+      finished.agentSummary?.trim()
+    ) {
+      try {
+        await this.workSessionsService.appendContextFromOrder(
+          finished.workSessionId,
+          finished.utterance ?? '',
+          finished.agentSummary,
+        );
+      } catch (err) {
+        this.logger.warn(
+          `Falha ao atualizar contextSummary da sessão ${finished.workSessionId}`,
+          err as Error,
+        );
+      }
+    }
+
+    if (shouldQuotaFailover && failoverProvider) {
+      const summary = finished.agentSummary || '';
+      // Third-party no Antigravity: primeiro tenta Gemini no mesmo agente
+      // (não bloqueia o provider ainda).
+      const deferProviderBlock =
+        failoverProvider === 'antigravity' &&
+        isAntigravityThirdPartyQuota(null, summary) &&
+        !isGeminiModelSelection(
+          (await this.sessionService.getModelSelection())?.id,
+        );
+      if (!deferProviderBlock) {
+        this.markProviderQuotaBlocked(failoverProvider, summary);
+      }
+      void this.tryQuotaFailover(orderId, failoverProvider);
+    }
   }
 
   /**
@@ -2028,6 +2355,7 @@ export class OrdersService implements OnModuleInit {
       errorNextStep: order.errorNextStep ?? null,
       interpretationErrorCode: order.interpretationErrorCode ?? null,
       retriedFromOrderId: order.retriedFromOrderId ?? null,
+      quotaFailover: Boolean(order.quotaFailover),
       gitBranch: order.gitBranch ?? null,
       deferredUntil: order.deferredUntil ?? null,
       deferReason: order.deferReason ?? null,
@@ -2037,6 +2365,7 @@ export class OrdersService implements OnModuleInit {
       agentProgress: order.agentProgress ?? null,
       agentUsage: this.normalizeAgentUsage(order.agentUsage),
       executionStartedAt: order.executionStartedAt ?? null,
+      modelSelection: order.modelSelection ?? null,
       agentProvider: order.agentProvider ?? null,
       routing: order.routing ?? null,
       routeCapability: order.routeCapability ?? null,
@@ -2059,6 +2388,25 @@ export class OrdersService implements OnModuleInit {
    * Passo de Construir: só pin do pedido vence a tabela — o plano já escolheu
    * a capability; a sessão/projeto não engessam o passo.
    */
+  private listQuotaBlockedNow(): AgentBackendId[] {
+    const now = Date.now();
+    for (const [id, until] of this.quotaBlockedUntil) {
+      if (until <= now) this.quotaBlockedUntil.delete(id);
+    }
+    return [...this.quotaBlockedUntil.keys()];
+  }
+
+  private markProviderQuotaBlocked(
+    provider: AgentBackendId,
+    detail: string,
+  ): void {
+    const until = estimateQuotaResetAtMs(detail);
+    this.quotaBlockedUntil.set(provider, until);
+    this.logger.warn(
+      `Cota/limite em ${provider} até ${new Date(until).toISOString()}`,
+    );
+  }
+
   private async resolveRouting(
     order: Order,
     pins: {
@@ -2073,12 +2421,227 @@ export class OrdersService implements OnModuleInit {
     return routeCapability({
       capability,
       ready,
+      quotaBlocked: this.listQuotaBlockedNow(),
       pins: {
         order: order.providerPin ?? parseOrderProviderPin(order.utterance),
         session: fromBuild ? null : pins.sessionProvider,
         project: fromBuild ? null : pins.projectProvider,
       },
     });
+  }
+
+  /** Cadeia retriedFromOrderId → providers já tentados (inclui o atual). */
+  private async collectTriedProviders(
+    orderId: string,
+  ): Promise<AgentBackendId[]> {
+    const tried: AgentBackendId[] = [];
+    let id: string | null = orderId;
+    let guard = 0;
+    while (id && guard < MAX_QUOTA_FAILOVERS + 4) {
+      guard += 1;
+      const order: Order | null = await this.getById(id).catch(() => null);
+      if (!order) break;
+      const normalized = this.normalize(order);
+      const provider = asAgentBackendId(normalized.agentProvider);
+      if (provider && !tried.includes(provider)) tried.push(provider);
+      id = normalized.retriedFromOrderId;
+    }
+    return tried;
+  }
+
+  /**
+   * Só conta hops de failover automático — “Tentar de novo” manual não
+   * consome o orçamento (antes a profundidade da cadeia matava a troca).
+   */
+  private async countQuotaFailoverHops(orderId: string): Promise<number> {
+    let hops = 0;
+    let id: string | null = orderId;
+    while (id && hops < MAX_QUOTA_FAILOVERS + 2) {
+      const order: Order | null = await this.getById(id).catch(() => null);
+      if (!order) break;
+      const normalized = this.normalize(order);
+      if (normalized.quotaFailover) hops += 1;
+      if (!normalized.retriedFromOrderId) break;
+      id = normalized.retriedFromOrderId;
+    }
+    return hops;
+  }
+
+  private pickFailoverProvider(input: {
+    capability: ReturnType<typeof capabilityFromIntent>;
+    ready: AgentBackendId[];
+    blocked: Set<AgentBackendId>;
+  }): { provider: AgentBackendId; notice: string | null } | null {
+    const capability = input.capability;
+    if (capability === 'git') return null;
+    const preference = CAPABILITY_PREFERENCE[capability];
+    const ready = new Set(input.ready);
+    const next = preference.find(
+      (id) => ready.has(id) && !input.blocked.has(id),
+    );
+    if (!next) return null;
+    const preferred = preference[0];
+    const notice =
+      preferred && preferred !== next
+        ? `${providerLabel(next)} assumiu: ${providerLabel(preferred)} indisponível.`
+        : null;
+    return { provider: next, notice };
+  }
+
+  /**
+   * Limite/cota → escolhe outro agente pronto (ou Gemini no Antigravity),
+   * cria pedido filho com pin e injeta o contexto parcial do run anterior.
+   */
+  private async tryQuotaFailover(
+    failedOrderId: string,
+    failedProvider: AgentBackendId,
+  ): Promise<void> {
+    try {
+      const failed = this.normalize(await this.getById(failedOrderId));
+      const hops = await this.countQuotaFailoverHops(failedOrderId);
+      if (hops >= MAX_QUOTA_FAILOVERS) {
+        this.logger.warn(
+          `Failover de cota esgotou a cadeia (${failedOrderId})`,
+        );
+        await this.patchOrder(failedOrderId, {
+          errorNextStep:
+            'Limite em vários agentes. Espere o reset da cota ou escolha outro executor no chip.',
+        });
+        return;
+      }
+
+      const existingChild = (await this.store.readAll())
+        .map((order) => this.normalize(order))
+        .find((order) => order.retriedFromOrderId === failedOrderId);
+      if (existingChild) return;
+
+      const summary = failed.agentSummary || '';
+      const currentModel = await this.sessionService.getModelSelection();
+      const canSwitchToGemini =
+        failedProvider === 'antigravity' &&
+        isAntigravityThirdPartyQuota(null, summary) &&
+        !isGeminiModelSelection(currentModel?.id);
+
+      let nextProvider: AgentBackendId;
+      let notice: string | null;
+
+      if (canSwitchToGemini) {
+        // Provider primeiro, depois modelo — setAgentProvider restaura
+        // byProvider e apagaria o Gemini se viesse antes.
+        await this.sessionService.setAgentProvider('antigravity');
+        await this.sessionService.setModelSelection({
+          id: ANTIGRAVITY_GEMINI_FAILOVER_MODEL.id,
+          params: [...ANTIGRAVITY_GEMINI_FAILOVER_MODEL.params],
+        });
+        nextProvider = 'antigravity';
+        notice =
+          'Antigravity: cota third-party — trocando para Gemini 4 Neon (High).';
+        this.logger.warn(
+          `Failover de modelo Antigravity → Gemini (${failedOrderId})`,
+        );
+      } else {
+        if (
+          failedProvider === 'antigravity' &&
+          isAntigravityThirdPartyQuota(null, summary)
+        ) {
+          // Já estava em Gemini (ou troca falhou) — bloqueia o provider.
+          this.markProviderQuotaBlocked(failedProvider, summary);
+        }
+
+        const tried = await this.collectTriedProviders(failedOrderId);
+        const blocked = new Set([
+          ...tried,
+          ...this.listQuotaBlockedNow(),
+          failedProvider,
+        ]);
+        const ready = await listReadyBackendIds();
+        const capability =
+          failed.routeCapability ?? capabilityFromIntent(failed.intent);
+        const picked = this.pickFailoverProvider({
+          capability,
+          ready,
+          blocked,
+        });
+
+        if (!picked) {
+          await this.patchOrder(failedOrderId, {
+            message: `Limite/cota no ${providerLabel(failedProvider)}. Nenhum outro agente pronto para continuar.`,
+            errorNextStep:
+              'Configure outro agente na mesa ou espere o reset da cota; depois use “Tentar de novo”.',
+          });
+          return;
+        }
+
+        nextProvider = picked.provider;
+        // Atualiza chips da mesa para o agente que vai assumir.
+        await this.sessionService.setAgentProvider(nextProvider);
+        notice =
+          picked.notice ??
+          `${providerLabel(nextProvider)} assumiu: ${providerLabel(failedProvider)} sem cota.`;
+      }
+
+      const utterance =
+        failed.utterance?.trim() ||
+        'Continue o pedido anterior a partir do working tree.';
+      const stickySlug =
+        failed.projectSlug ??
+        (await this.sessionService.getActiveProjectSlug());
+
+      const created = await this.create(
+        {
+          utterance,
+          source: failed.source,
+          projectSlug: stickySlug,
+          workSessionId: failed.workSessionId,
+          attachments: await attachmentsToCreateDto(failed.attachments),
+        },
+        {
+          buildStepRef: failed.buildStepRef ?? null,
+          capability: failed.routeCapability ?? undefined,
+          providerPin: nextProvider,
+          skipStageGate: true,
+          retriedFromOrderId: failedOrderId,
+          quotaFailover: true,
+          interpretation: {
+            projectSlug: stickySlug,
+            intent: failed.intent ?? 'implement',
+            interpretedAction:
+              failed.interpretedAction ?? failed.intent ?? 'implement',
+            confidence: 1,
+            risk: 'low',
+            reason: canSwitchToGemini
+              ? `Failover automático de modelo: Antigravity Claude → Gemini`
+              : `Failover automático por cota: ${providerLabel(failedProvider)} → ${providerLabel(nextProvider)}`,
+            alternatives: [],
+            highImpact: false,
+            status: 'accepted_stub',
+            confirmationPrompt: null,
+            message: null,
+            source: failed.source,
+            interpretationErrorCode: null,
+          },
+        },
+      );
+
+      if (failed.buildStepRef) {
+        await this.linkOrderToBuildStep(failed.buildStepRef, created.id);
+      }
+
+      await this.patchOrder(created.id, {
+        message: `${notice} Continuando com o contexto já executado.`,
+      });
+      await this.patchOrder(failedOrderId, {
+        message: canSwitchToGemini
+          ? `Cota third-party no Antigravity. Continuando automaticamente com Gemini.`
+          : `Limite/cota no ${providerLabel(failedProvider)}. Continuando automaticamente no ${providerLabel(nextProvider)}.`,
+        errorNextStep: `Pedido ${created.id.slice(0, 8)}… retomou no ${providerLabel(nextProvider)} com o contexto parcial.`,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failover de cota falhou (${failedOrderId})`,
+        error as Error,
+      );
+    }
   }
 
   private buildDecisionAudit(input: {

@@ -349,7 +349,9 @@ async function startServices() {
 
   const sharedEnv = {
     DEV_ASSISTENT_DATA_DIR: dataDir,
+    API_HOST: '127.0.0.1',
     API_PORT: String(API_PORT),
+    API_ALLOW_NULL_ORIGIN: USE_DESK_DIST ? '1' : '0',
     PORT: String(API_PORT),
     ORCHESTRATOR_URL: `http://127.0.0.1:${ORCH_PORT}`,
     ORCHESTRATOR_PORT: String(ORCH_PORT),

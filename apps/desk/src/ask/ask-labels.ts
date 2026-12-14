@@ -3,7 +3,7 @@ import type { Order } from "@/lib/api";
 export function statusLabel(status: Order["status"]) {
   switch (status) {
     case "accepted_stub":
-      return "Sem execução";
+      return "Na fila";
     case "needs_confirmation":
       return "Confirmar";
     case "running":

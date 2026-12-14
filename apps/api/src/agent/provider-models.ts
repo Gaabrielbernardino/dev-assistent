@@ -459,6 +459,11 @@ export function cliModelFlags(
   return { model: id, effort: effortFromSelection(selection) };
 }
 
+/**
+ * Valida a seleção contra o catálogo do provider.
+ * Descarta params que o modelo não declara (ex.: --effort em claude-sonnet-3-5)
+ * e valores fora da lista permitida.
+ */
 export function sanitizePreferredSelection(
   preferred: ModelSelection | null | undefined,
   models: AgentModelInfo[],
@@ -466,14 +471,42 @@ export function sanitizePreferredSelection(
   if (!preferred?.id?.trim()) return null;
   const match = models.find((model) => model.id === preferred.id);
   if (!match) return null;
-  const params = [...(preferred.params ?? [])];
+  const params: Array<{ id: string; value: string }> = [];
   for (const definition of match.parameters ?? []) {
-    const existing = params.find((item) => item.id === definition.id);
-    if (existing) continue;
+    const existing = preferred.params?.find(
+      (item) => item.id === definition.id,
+    );
+    const allowed = new Set(
+      definition.values.map((item) => item.value.trim().toLowerCase()),
+    );
+    const candidate = existing?.value?.trim() ?? '';
+    if (candidate && allowed.has(candidate.toLowerCase())) {
+      params.push({ id: definition.id, value: candidate });
+      continue;
+    }
     const first = definition.values[0]?.value;
     if (first) params.push({ id: definition.id, value: first });
   }
+  // Não reaproveita params órfãos (ex.: effort quando o modelo não tem o param).
   return params.length > 0
     ? { id: match.id, params }
     : { id: match.id };
+}
+
+/**
+ * Flags CLI só com effort se o catálogo do provider permitir esse param.
+ * Sem catálogo, omite effort quando o id parece modelo “nu” sem níveis.
+ */
+export function cliModelFlagsForCatalog(
+  selection: ModelSelection | null | undefined,
+  models: AgentModelInfo[],
+): { model: string | null; effort: string | null } {
+  const sanitized = sanitizePreferredSelection(selection, models);
+  if (sanitized) return cliModelFlags(sanitized);
+  // Seleção fora do catálogo: nunca manda --effort (agy rejeita em modelos antigos).
+  const id = selection?.id?.trim() || null;
+  if (!id || id === 'auto' || id === 'auto-smart') {
+    return { model: null, effort: null };
+  }
+  return { model: id, effort: null };
 }

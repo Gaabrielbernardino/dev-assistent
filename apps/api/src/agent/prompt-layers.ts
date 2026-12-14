@@ -1,0 +1,111 @@
+import type { AgentRunAttachment } from './backend.js';
+import { formatAttachmentsPromptBlock } from '../orders/order-attachments.js';
+import { agentLimitsInstruction } from '../orders/effect-summary.js';
+import { FOLLOWUPS_PROMPT_HINT } from './follow-ups.js';
+
+/**
+ * Camadas do prompt do harness — sempre nesta ordem, cada uma opcional
+ * exceto system + pedido:
+ * 1. system
+ * 2. projectPolicy (AGENTS.md / PROJETO — regras estáveis)
+ * 3. sessionContext (resumo acumulado)
+ * 4. skills (só sob demanda)
+ * 5. mcps (só sob demanda)
+ * 6. failover/priors
+ * 7. anexos
+ * 8. utterance
+ */
+export type AgentPromptLayers = {
+  projectName: string;
+  utterance: string;
+  intent: string | null;
+  /** Prefixo/regras base do Dev Assistant (system). */
+  systemVariant?: 'cli' | 'cursor';
+  projectPolicy?: string | null;
+  sessionContextSummary?: string | null;
+  skillsBlock?: string | null;
+  mcpsBlock?: string | null;
+  priorSummaries?: string[];
+  attachments?: AgentRunAttachment[];
+  /** Extra lines já resolvidas (ex.: gitFast / limits) injetadas no system. */
+  systemExtras?: string[];
+};
+
+function section(title: string, body: string | null | undefined): string[] {
+  const text = body?.trim();
+  if (!text) return [];
+  return ['', `## ${title}`, text];
+}
+
+function baseSystem(
+  projectName: string,
+  intent: string | null,
+  variant: 'cli' | 'cursor',
+  extras: string[],
+): string {
+  const intentHint = intent
+    ? variant === 'cli'
+      ? `Intenção detectada: ${intent}.`
+      : `Intenção detectada pelo controlador: ${intent}.`
+    : 'Intenção não classificada; interprete o pedido.';
+
+  const lines = [
+    `Você é o agente de execução do Dev Assistant no projeto "${projectName}".`,
+    intentHint,
+    'Execute o pedido do usuário neste repositório local.',
+  ];
+  if (variant === 'cursor') {
+    lines.push(
+      'Respeite confirmações já dadas pelo usuário no controlador; não peça confirmação de novo salvo risco grave não previsto.',
+    );
+  }
+  lines.push(
+    'A verdade do trabalho está no repositório local: use ferramentas para ler/editar o código; não invente estado que não conferiu no disco.',
+    'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',
+    'Skills e MCPs só entram neste prompt quando o pedido/contexto pedir — não assuma catálogo completo.',
+    FOLLOWUPS_PROMPT_HINT,
+    ...extras,
+  );
+  return lines.join('\n');
+}
+
+export function buildLayeredAgentPrompt(input: AgentPromptLayers): string {
+  const variant = input.systemVariant ?? 'cli';
+  const extras = input.systemExtras ?? [];
+  const limits = agentLimitsInstruction(input.intent);
+  const systemExtras = [
+    ...extras,
+    ...(limits ? [limits] : []),
+  ];
+
+  return [
+    '## System',
+    baseSystem(input.projectName, input.intent, variant, systemExtras),
+    ...section(
+      'Política do projeto',
+      input.projectPolicy
+        ? `Regras e memória estável (AGENTS.md / docs). Não confundir com skills/MCP.\n${input.projectPolicy.trim()}`
+        : null,
+    ),
+    ...section(
+      'Contexto da sessão',
+      input.sessionContextSummary
+        ? `Resumo acumulado (decisões e estado — não é transcript completo).\n${input.sessionContextSummary.trim()}`
+        : null,
+    ),
+    ...section('Skills (sob demanda)', input.skillsBlock),
+    ...section('MCPs (sob demanda)', input.mcpsBlock),
+    ...section(
+      'Contexto adicional (failover)',
+      input.priorSummaries && input.priorSummaries.length > 0
+        ? input.priorSummaries
+            .map((s, i) => `--- Bloco ${i + 1} ---\n${s}`)
+            .join('\n\n')
+        : null,
+    ),
+    ...formatAttachmentsPromptBlock(input.attachments),
+    '',
+    '## Pedido do usuário',
+    input.utterance,
+  ].join('\n');
+}

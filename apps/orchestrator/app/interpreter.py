@@ -157,129 +157,6 @@ def _detect_intent(utterance: str) -> tuple[Intent, float]:
     return "unknown", 0.2
 
 
-# Palavras após "projeto" que NÃO são nome de projeto (menção genérica).
-_PROJECT_NAME_STOPWORDS = {
-    "e",
-    "a",
-    "o",
-    "os",
-    "as",
-    "de",
-    "do",
-    "da",
-    "dos",
-    "das",
-    "em",
-    "no",
-    "na",
-    "nos",
-    "nas",
-    "um",
-    "uma",
-    "qual",
-    "quais",
-    "que",
-    "para",
-    "com",
-    "sem",
-    "por",
-    "ativo",
-    "atual",
-    "sessao",
-    "sessoes",
-    # "roda o projeto localmente" / "abre o projeto aqui"
-    "local",
-    "localmente",
-    "agora",
-    "aqui",
-    "ali",
-    "inteiro",
-    "todo",
-    "toda",
-    "completo",
-    "nova",
-    "novo",
-    "antes",
-    "depois",
-    "primeiro",
-    "somente",
-    "apenas",
-    "mesmo",
-    "outra",
-    "outro",
-}
-
-
-def _explicit_project_name_token(normalized: str) -> str | None:
-    """Retorna o token após 'projeto' se parecer um nome real; senão None."""
-    match = re.search(r"\bprojeto\s+([a-z0-9][a-z0-9\-_]{0,40})", normalized)
-    if not match:
-        return None
-    token = match.group(1).strip("-_")
-    if not token or token in _PROJECT_NAME_STOPWORDS:
-        return None
-    # Advérbios ("localmente", "rapidamente") não são slug de projeto.
-    if token.endswith("mente"):
-        return None
-    return token
-
-
-def _match_project(
-    utterance: str, projects: list[ProjectRef]
-) -> tuple[ProjectRef | None, float, list[ProjectRef]]:
-    if not projects:
-        return None, 0.0, []
-
-    normalized = _normalize(utterance)
-    exact: list[ProjectRef] = []
-    partial: list[ProjectRef] = []
-
-    for project in projects:
-        candidates = {
-            _normalize(project.slug),
-            _normalize(project.name),
-            _normalize(project.speakableAlias),
-        }
-        for candidate in candidates:
-            if not candidate:
-                continue
-            if re.search(rf"\b{re.escape(candidate)}\b", normalized):
-                exact.append(project)
-                break
-            if candidate in normalized:
-                partial.append(project)
-                break
-
-    # unique preserve order
-    def uniq(items: list[ProjectRef]) -> list[ProjectRef]:
-        seen: set[str] = set()
-        out: list[ProjectRef] = []
-        for item in items:
-            if item.slug in seen:
-                continue
-            seen.add(item.slug)
-            out.append(item)
-        return out
-
-    exact = uniq(exact)
-    partial = uniq(partial)
-
-    if len(exact) == 1:
-        return exact[0], 0.95, []
-    if len(exact) > 1:
-        return None, 0.4, exact
-    if len(partial) == 1:
-        return partial[0], 0.7, []
-    if len(partial) > 1:
-        return None, 0.4, partial
-
-    # "projeto X" com nome explícito que não bateu em nenhum cadastrado
-    if _explicit_project_name_token(normalized):
-        return None, 0.3, []
-
-    return None, 0.2, projects if len(projects) > 1 else []
-
-
 def _is_high_impact(intent: Intent, utterance: str) -> bool:
     if intent in HIGH_IMPACT_INTENTS:
         return True
@@ -337,83 +214,64 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
         )
 
     intent, intent_confidence = _detect_intent(utterance)
-    project, project_confidence, candidates = _match_project(
-        utterance, request.projects
-    )
     high_impact = _is_high_impact(intent, utterance)
 
-    # Nomeou um projeto explícito que não existe → erro (não usa sticky).
-    # Evita falso positivo em "projeto e sessão", "qual projeto", etc.
-    named_unknown = (
-        project is None
-        and not candidates
-        and _explicit_project_name_token(_normalize(utterance)) is not None
-    )
-    if named_unknown:
-        return InterpretResponse(
-            intent=intent,
-            interpretedAction=intent,
-            confidence=min(intent_confidence, project_confidence, 0.35),
-            risk="high" if high_impact else "medium",
-            reason="Projeto explicitamente mencionado não existe no catálogo",
-            highImpact=high_impact,
-            status="error",
-            message="Projeto não encontrado",
-            source=source,
-            interpretationErrorCode="unknown_project",
-        )
-
-    # Sticky: projeto ativo da sessão (ou único cadastrado) quando o pedido não nomeia outro.
+    # Projeto NUNCA vem do texto/voz do pedido (evita “loja.md” trocar de aba).
+    # Só: projeto ativo da mesa, único cadastrado, ou confirmação na UI.
+    project: ProjectRef | None = None
+    project_confidence = 0.2
+    candidates: list[ProjectRef] = []
     active = (request.activeProjectSlug or "").strip()
-    if project is None:
-        if active:
-            sticky = next((p for p in request.projects if p.slug == active), None)
-            if sticky is not None:
-                project = sticky
-                project_confidence = 0.88
-                candidates = []
-            elif not request.projects:
-                # Sessão aponta para um slug, mas o catálogo sumiu (ex.: apps/data apagado).
-                return InterpretResponse(
-                    intent=intent if intent != "unknown" else "unknown",
-                    interpretedAction=intent if intent != "unknown" else "unknown",
-                    confidence=min(intent_confidence, 0.4),
-                    risk="high" if high_impact else "medium",
-                    reason="Sessão ativa aponta para projeto ausente e catálogo vazio",
-                    highImpact=high_impact,
-                    status="needs_confirmation",
-                    alternatives=_action_alternatives(intent, high_impact=high_impact),
-                    confirmationPrompt=(
-                        f"A sessão aponta para “{active}”, mas não há projetos cadastrados. "
-                        "Recadastre o projeto em Projetos (com caminho local) e confirme de novo."
-                    ),
-                    message=f"Catálogo de projetos vazio (ativo era {active})",
-                    source=source,
-                    interpretationErrorCode="empty_catalog",
-                )
-            else:
-                catalog_alts = [p.slug for p in request.projects[:6]]
-                return InterpretResponse(
-                    intent=intent if intent != "unknown" else "unknown",
-                    interpretedAction=intent if intent != "unknown" else "unknown",
-                    confidence=min(intent_confidence, 0.4),
-                    risk="high" if high_impact else "medium",
-                    reason="Projeto ativo da sessão não está mais no catálogo",
-                    highImpact=high_impact,
-                    status="needs_confirmation",
-                    alternatives=catalog_alts,
-                    confirmationPrompt=(
-                        f"O projeto ativo “{active}” não está mais no cadastro. "
-                        "Escolha outro na confirmação ou recadastre-o em Projetos."
-                    ),
-                    message=f"Projeto ativo ausente do catálogo: {active}",
-                    source=source,
-                    interpretationErrorCode="stale_active_project",
-                )
-        elif len(request.projects) == 1:
-            project = request.projects[0]
-            project_confidence = 0.8
+    if active:
+        sticky = next((p for p in request.projects if p.slug == active), None)
+        if sticky is not None:
+            project = sticky
+            project_confidence = 0.95
             candidates = []
+        elif not request.projects:
+            # Sessão aponta para um slug, mas o catálogo sumiu (ex.: apps/data apagado).
+            return InterpretResponse(
+                intent=intent if intent != "unknown" else "unknown",
+                interpretedAction=intent if intent != "unknown" else "unknown",
+                confidence=min(intent_confidence, 0.4),
+                risk="high" if high_impact else "medium",
+                reason="Sessão ativa aponta para projeto ausente e catálogo vazio",
+                highImpact=high_impact,
+                status="needs_confirmation",
+                alternatives=_action_alternatives(intent, high_impact=high_impact),
+                confirmationPrompt=(
+                    f"A sessão aponta para “{active}”, mas não há projetos cadastrados. "
+                    "Recadastre o projeto em Projetos (com caminho local) e confirme de novo."
+                ),
+                message=f"Catálogo de projetos vazio (ativo era {active})",
+                source=source,
+                interpretationErrorCode="empty_catalog",
+            )
+        else:
+            catalog_alts = [p.slug for p in request.projects[:6]]
+            return InterpretResponse(
+                intent=intent if intent != "unknown" else "unknown",
+                interpretedAction=intent if intent != "unknown" else "unknown",
+                confidence=min(intent_confidence, 0.4),
+                risk="high" if high_impact else "medium",
+                reason="Projeto ativo da sessão não está mais no catálogo",
+                highImpact=high_impact,
+                status="needs_confirmation",
+                alternatives=catalog_alts,
+                confirmationPrompt=(
+                    f"O projeto ativo “{active}” não está mais no cadastro. "
+                    "Escolha outro na confirmação ou recadastre-o em Projetos."
+                ),
+                message=f"Projeto ativo ausente do catálogo: {active}",
+                source=source,
+                interpretationErrorCode="stale_active_project",
+            )
+    elif len(request.projects) == 1:
+        project = request.projects[0]
+        project_confidence = 0.8
+        candidates = []
+    elif len(request.projects) > 1:
+        candidates = list(request.projects)
 
     confidence = min(intent_confidence, project_confidence) if project else intent_confidence * 0.5
     if project:
@@ -425,9 +283,9 @@ def interpret(request: InterpretRequest) -> InterpretResponse:
         alternatives = [p.slug for p in candidates]
         action_label = _intent_label(intent if intent != "unknown" else "unknown")
         prompt = (
-            f"Interpretei {action_label}, mas não qual projeto. "
+            f"Interpretei {action_label}, mas não há projeto ativo. "
             + (f"Quis um destes: {names}? " if candidates else "")
-            + "Escolha o projeto na confirmação ou repita nomeando-o."
+            + "Escolha o projeto no seletor da mesa ou na confirmação."
         )
         return InterpretResponse(
             intent=intent if intent != "unknown" else "unknown",

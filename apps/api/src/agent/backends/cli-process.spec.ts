@@ -2,21 +2,49 @@ import { describe, expect, it } from 'vitest';
 import { buildAgentPrompt, resolveBin } from './cli-process.js';
 
 describe('cli-process helpers', () => {
-  it('monta prompt com priorSummaries', () => {
+  it('monta prompt em camadas e não inclui skills/MCP sem pedido', () => {
     const prompt = buildAgentPrompt({
       utterance: 'melhorar auth',
       intent: 'implement',
       projectName: 'demo',
       localPath: '/tmp/demo',
-      priorSummaries: ['Pedido: x\nfez y'],
+      sessionContextSummary: '- Pedido: x\n  fez y',
+      projectPolicy: '### AGENTS.md\nSem push forçado.',
+      priorSummaries: ['Failover: contexto parcial'],
     });
+    expect(prompt).toContain('## System');
+    expect(prompt).toContain('## Política do projeto');
+    expect(prompt).toContain('## Contexto da sessão');
+    expect(prompt).toContain('## Pedido do usuário');
     expect(prompt).toContain('demo');
     expect(prompt).toContain('implement');
     expect(prompt).toContain('melhorar auth');
-    expect(prompt).toContain('Pedido: x');
+    expect(prompt).toContain('fez y');
+    expect(prompt).toContain('Sem push forçado');
+    expect(prompt).toContain('## Contexto adicional (failover)');
+    expect(prompt).toContain('Failover: contexto parcial');
+    expect(prompt).toContain('verdade do trabalho está no repositório');
     expect(prompt).toContain('git commit use sempre -m');
     expect(prompt).toContain('```followups');
     expect(prompt).toContain('Não faça git commit, git push');
+    expect(prompt).toMatch(/loops longos de espera|localhost/i);
+    expect(prompt).not.toContain('## Skills (sob demanda)');
+    expect(prompt).not.toContain('## MCPs (sob demanda)');
+  });
+
+  it('inclui skills/MCP só quando os blocos sob demanda vêm preenchidos', () => {
+    const prompt = buildAgentPrompt({
+      utterance: 'usa a skill demo',
+      intent: 'implement',
+      projectName: 'demo',
+      localPath: '/tmp/demo',
+      skillsBlock: '### skill:demo\nFaça X.',
+      mcpsBlock: '- mage (url)',
+    });
+    expect(prompt).toContain('## Skills (sob demanda)');
+    expect(prompt).toContain('skill:demo');
+    expect(prompt).toContain('## MCPs (sob demanda)');
+    expect(prompt).toContain('mage');
   });
 
   it('inclui anexos no prompt', () => {

@@ -20,4 +20,19 @@ describe('classifyOrderFailure', () => {
     });
     expect(result.errorClass).toBe('transient');
   });
+
+  it('infers quota / 5-hour limit as transient', () => {
+    const result = classifyOrderFailure({
+      kind: 'quota',
+      summary: "You've hit your 5-hour limit · resets 10pm",
+    });
+    expect(result.errorClass).toBe('transient');
+    expect(result.errorNextStep.toLowerCase()).toMatch(/cota|agente/);
+
+    const inferred = classifyOrderFailure({
+      summary:
+        "Claude Code saiu com código 1. You've hit your 5-hour limit · resets 10pm",
+    });
+    expect(inferred.errorClass).toBe('transient');
+  });
 });

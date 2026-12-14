@@ -13,6 +13,11 @@ export const CLI_STALL_CHECK_EVERY_MS = 5_000;
 export const CLI_HEARTBEAT_EVERY_MS = 8_000;
 /** Após este silêncio, o heartbeat muda a fase (usuário vê status real). */
 export const CLI_SILENCE_HINT_MS = 20_000;
+/**
+ * Teto absoluto de wall-clock por pedido CLI (além do stall por silêncio).
+ * Evita “Em execução” eterno se o agente emitir keepalives sem avançar.
+ */
+export const DEFAULT_CLI_MAX_RUN_MS = 45 * 60_000;
 
 export function resolveStallAbortMs(
   envValue: string | undefined = process.env.CURSOR_STALL_ABORT_MS,
@@ -34,6 +39,18 @@ export function resolveCliStallAbortMs(
     return Math.floor(parsed);
   }
   return DEFAULT_CLI_STALL_ABORT_MS;
+}
+
+export function resolveCliMaxRunMs(
+  envValue: string | undefined = process.env.CLI_MAX_RUN_MS,
+): number {
+  const raw = envValue?.trim();
+  if (raw === '0' || raw?.toLowerCase() === 'off') return 0;
+  const parsed = Number(raw);
+  if (Number.isFinite(parsed) && parsed >= 60_000) {
+    return Math.floor(parsed);
+  }
+  return DEFAULT_CLI_MAX_RUN_MS;
 }
 
 export function shouldAbortForStall(
@@ -71,5 +88,17 @@ export function cliPermissionStallMessage(label = 'CLI'): string {
     `${label} pediu aprovação interativa em modo headless e foi interrompido. ` +
     `A mesa já confirma alto impacto — deixe AGENT_CLI_SKIP_PERMISSIONS ligado ` +
     `(ou CLAUDE_CODE_PERMISSION_MODE=bypassPermissions) e reenvie o pedido.`
+  );
+}
+
+export function cliMaxRunAbortMessage(
+  maxRunMs: number,
+  label = 'CLI',
+): string {
+  const minutes = Math.round(maxRunMs / 60_000);
+  return (
+    `${label} passou de ${minutes} min sem concluir — execução interrompida automaticamente. ` +
+    `Isso evita a mesa ficar presa em “Em execução” (ex.: espera por localhost ou shell filho). ` +
+    `Reenvie o pedido com um escopo menor; se precisar de mais tempo, suba CLI_MAX_RUN_MS.`
   );
 }

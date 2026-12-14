@@ -1,5 +1,8 @@
 import type { AgentBackend, AgentRunInput } from '../backend.js';
-import { cliModelFlags } from '../provider-models.js';
+import {
+  cliModelFlagsForCatalog,
+  listProviderModels,
+} from '../provider-models.js';
 import {
   extractAgySummary,
   extractAgyUsage,
@@ -24,16 +27,16 @@ function skipPermissionsEnabled(): boolean {
 }
 
 /**
- * Sem timeout o agy fica eternamente em
- * "root agent idle; waiting for N background task(s)"
- * (ex.: `codex login` esperando OAuth no browser sem janela na mesa).
+ * Sem timeout o agy pode ficar eternamente em
+ * "root agent idle; waiting for N background task(s)" (OAuth, etc.).
+ * 5m matava turns longos (implementação com dezenas de arquivos).
+ * Default alinhado ao CLI_MAX_RUN_MS (45m); `0`/`off` desliga.
  */
 function printTimeout(): string {
   const raw = process.env.ANTIGRAVITY_PRINT_TIMEOUT?.trim();
   if (raw === '0' || raw?.toLowerCase() === 'off') return '0';
   if (raw) return raw;
-  // Tempo para o usuário concluir OAuth no navegador aberto pela mesa.
-  return '5m';
+  return '45m';
 }
 
 async function config(): Promise<CliBackendConfig> {
@@ -48,6 +51,7 @@ async function config(): Promise<CliBackendConfig> {
     (await resolveBackendExecutable('antigravity')) ||
     resolveBin(['ANTIGRAVITY_BIN', 'AGY_BIN'], 'agy');
   const timeout = printTimeout();
+  const { models } = await listProviderModels('antigravity');
 
   return {
     id: 'antigravity',
@@ -56,7 +60,11 @@ async function config(): Promise<CliBackendConfig> {
     extractUsage: extractAgyUsage,
     mapProgressLine: mapAgyProgressLine,
     buildCommand(prompt, input: AgentRunInput) {
-      const { model, effort } = cliModelFlags(input.modelSelection);
+      // Só manda --effort se o catálogo do agy declarar o param no modelo.
+      const { model, effort } = cliModelFlagsForCatalog(
+        input.modelSelection,
+        models,
+      );
       const args = [
         '-p',
         prompt,

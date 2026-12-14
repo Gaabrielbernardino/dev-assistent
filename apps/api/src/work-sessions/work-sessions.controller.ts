@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -34,10 +35,22 @@ export class WorkSessionsController {
     return this.workSessionsService.create(body);
   }
 
-  /** Mantém o projeto; limpa contexto LLM e abre sessão de trabalho nova. */
+  /** Mantém o projeto; limpa contexto LLM e substitui a work session ativa. */
   @Post('reset-context')
   resetContext(): Promise<WorkSession> {
     return this.workSessionsService.resetContext();
+  }
+
+  /** Reusa a ativa/última do projeto ou cria a primeira (sem duplicar). */
+  @Post('ensure')
+  ensure(
+    @Body() body: { projectSlug?: string },
+  ): Promise<WorkSession> {
+    const projectSlug = body.projectSlug?.trim();
+    if (!projectSlug) {
+      throw new BadRequestException('projectSlug é obrigatório');
+    }
+    return this.workSessionsService.ensureActiveForProject(projectSlug);
   }
 
   @Post(':id/activate')

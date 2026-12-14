@@ -1,6 +1,8 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import path from 'node:path';
-import { resolveDataDir } from '../../data-dir.js';
+import { Injectable, Optional } from '@nestjs/common';
+import {
+  JsonFileStore,
+  JsonFileStoreFactory,
+} from '../../storage/json-file.store.js';
 import {
   isAgentBackendId,
   type AgentBackendId,
@@ -17,10 +19,6 @@ export type ProviderConfigEntry = {
 export type ProviderConfigFile = Partial<
   Record<AgentBackendId, ProviderConfigEntry>
 >;
-
-function dataFilePath(): string {
-  return path.join(resolveDataDir(), 'provider-config.json');
-}
 
 function emptyEntry(): ProviderConfigEntry {
   return { binPath: null, apiKey: null, updatedAt: null };
@@ -43,22 +41,32 @@ function sanitizeEntry(raw: unknown): ProviderConfigEntry {
   };
 }
 
+function parseProviderConfig(raw: string): ProviderConfigFile {
+  const parsed = JSON.parse(raw) as ProviderConfigFile;
+  const out: ProviderConfigFile = {};
+  for (const [key, value] of Object.entries(parsed ?? {})) {
+    if (!isAgentBackendId(key)) continue;
+    out[key] = sanitizeEntry(value);
+  }
+  return out;
+}
+
+@Injectable()
 export class ProviderConfigStore {
-  async readAll(): Promise<ProviderConfigFile> {
-    try {
-      const raw = await readFile(dataFilePath(), 'utf8');
-      const parsed = JSON.parse(raw) as ProviderConfigFile;
-      const out: ProviderConfigFile = {};
-      for (const [key, value] of Object.entries(parsed ?? {})) {
-        if (!isAgentBackendId(key)) continue;
-        out[key] = sanitizeEntry(value);
-      }
-      return out;
-    } catch (error) {
-      const err = error as NodeJS.ErrnoException;
-      if (err.code === 'ENOENT') return {};
-      throw error;
-    }
+  private readonly file: JsonFileStore<ProviderConfigFile>;
+
+  constructor(
+    @Optional() factory: JsonFileStoreFactory = new JsonFileStoreFactory(),
+  ) {
+    this.file = factory.create<ProviderConfigFile>({
+      filename: 'provider-config.json',
+      defaultValue: () => ({}),
+      parse: parseProviderConfig,
+    });
+  }
+
+  readAll(): Promise<ProviderConfigFile> {
+    return this.file.read();
   }
 
   async get(id: AgentBackendId): Promise<ProviderConfigEntry> {
@@ -74,25 +82,26 @@ export class ProviderConfigStore {
       clearApiKey?: boolean;
     },
   ): Promise<ProviderConfigEntry> {
-    const all = await this.readAll();
-    const current = all[id] ?? emptyEntry();
-    const next: ProviderConfigEntry = {
-      binPath:
-        patch.binPath !== undefined
-          ? patch.binPath?.trim() || null
-          : current.binPath,
-      apiKey: current.apiKey,
-      updatedAt: new Date().toISOString(),
-    };
-    if (patch.clearApiKey) {
-      next.apiKey = null;
-    } else if (patch.apiKey !== undefined) {
-      next.apiKey = patch.apiKey?.trim() || null;
-    }
-    all[id] = next;
-    await mkdir(resolveDataDir(), { recursive: true });
-    await writeFile(dataFilePath(), JSON.stringify(all, null, 2), 'utf8');
-    return next;
+    let saved = emptyEntry();
+    await this.file.update((all) => {
+      const current = all[id] ?? emptyEntry();
+      const next: ProviderConfigEntry = {
+        binPath:
+          patch.binPath !== undefined
+            ? patch.binPath?.trim() || null
+            : current.binPath,
+        apiKey: current.apiKey,
+        updatedAt: new Date().toISOString(),
+      };
+      if (patch.clearApiKey) {
+        next.apiKey = null;
+      } else if (patch.apiKey !== undefined) {
+        next.apiKey = patch.apiKey?.trim() || null;
+      }
+      saved = next;
+      return { ...all, [id]: next };
+    });
+    return saved;
   }
 }
 

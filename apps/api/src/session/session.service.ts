@@ -3,12 +3,23 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   checkoutGitBranch,
   listGitBranches,
   type GitBranchList,
 } from '../agent/git-branches.js';
+import {
+  abortConflicts,
+  continueAfterConflicts,
+  getConflictStatus,
+  readConflictFile,
+  resolveConflictFile,
+  type ConflictBlockChoice,
+  type ConflictFileView,
+  type ConflictStatus,
+} from '../agent/git-conflicts.js';
 import {
   GIT_ACTIONS,
   parseGitInput,
@@ -33,9 +44,10 @@ import type {
 
 @Injectable()
 export class SessionService {
-  private readonly store = new SessionStore();
-
-  constructor(private readonly projectsService: ProjectsService) {}
+  constructor(
+    private readonly projectsService: ProjectsService,
+    @Optional() private readonly store: SessionStore = new SessionStore(),
+  ) {}
 
   ttlMinutes(): number {
     const raw = Number(process.env.ACTIVE_PROJECT_TTL_MINUTES ?? 45);
@@ -95,45 +107,45 @@ export class SessionService {
     slug: string,
     workSessionId?: string | null,
   ): Promise<DeskSessionView> {
-    const current = await this.store.read();
-    const keepWorkSession =
-      workSessionId !== undefined
-        ? workSessionId
-        : current.activeProjectSlug === slug
-          ? current.activeWorkSessionId
-          : null;
+    const session = await this.store.update((current) => {
+      const keepWorkSession =
+        workSessionId !== undefined
+          ? workSessionId
+          : current.activeProjectSlug === slug
+            ? current.activeWorkSessionId
+            : null;
 
-    const session: DeskSession = {
-      activeProjectSlug: slug,
-      activeWorkSessionId: keepWorkSession,
-      modelSelection: current.modelSelection,
-      modelSelectionByProvider: current.modelSelectionByProvider,
-      agentProvider: current.agentProvider,
-      updatedAt: new Date().toISOString(),
-    };
-    await this.store.write(session);
+      return {
+        activeProjectSlug: slug,
+        activeWorkSessionId: keepWorkSession,
+        modelSelection: current.modelSelection,
+        modelSelectionByProvider: current.modelSelectionByProvider,
+        agentProvider: current.agentProvider,
+        updatedAt: new Date().toISOString(),
+      };
+    });
     return this.toView(session);
   }
 
   async setModelSelection(
     selection: ModelSelection | null,
   ): Promise<DeskSessionView> {
-    const current = await this.store.read();
-    const byProvider: Partial<Record<AgentBackendId, ModelSelection>> = {
-      ...(current.modelSelectionByProvider ?? {}),
-    };
-    if (current.agentProvider) {
-      if (selection) byProvider[current.agentProvider] = selection;
-      else delete byProvider[current.agentProvider];
-    }
-    const session: DeskSession = {
-      ...current,
-      modelSelection: selection,
-      modelSelectionByProvider:
-        Object.keys(byProvider).length > 0 ? byProvider : null,
-      updatedAt: current.updatedAt ?? new Date().toISOString(),
-    };
-    await this.store.write(session);
+    const session = await this.store.update((current) => {
+      const byProvider: Partial<Record<AgentBackendId, ModelSelection>> = {
+        ...(current.modelSelectionByProvider ?? {}),
+      };
+      if (current.agentProvider) {
+        if (selection) byProvider[current.agentProvider] = selection;
+        else delete byProvider[current.agentProvider];
+      }
+      return {
+        ...current,
+        modelSelection: selection,
+        modelSelectionByProvider:
+          Object.keys(byProvider).length > 0 ? byProvider : null,
+        updatedAt: current.updatedAt ?? new Date().toISOString(),
+      };
+    });
     return this.toView(session);
   }
 
@@ -143,38 +155,40 @@ export class SessionService {
     if (provider !== null && !isAgentBackendId(provider)) {
       throw new BadRequestException('agentProvider inválido');
     }
-    const current = await this.store.read();
-    const byProvider: Partial<Record<AgentBackendId, ModelSelection>> = {
-      ...(current.modelSelectionByProvider ?? {}),
-    };
-    if (current.agentProvider && current.modelSelection) {
-      byProvider[current.agentProvider] = current.modelSelection;
-    }
-    const restored =
-      provider && byProvider[provider] ? byProvider[provider]! : null;
-    const session: DeskSession = {
-      ...current,
-      agentProvider: provider,
-      modelSelection: restored,
-      modelSelectionByProvider:
-        Object.keys(byProvider).length > 0 ? byProvider : null,
-      updatedAt: current.updatedAt ?? new Date().toISOString(),
-    };
-    await this.store.write(session);
+    const session = await this.store.update((current) => {
+      // Mesmo provider: não restaura byProvider (evita clobber após setModelSelection).
+      if (provider === current.agentProvider) {
+        return current;
+      }
+      const byProvider: Partial<Record<AgentBackendId, ModelSelection>> = {
+        ...(current.modelSelectionByProvider ?? {}),
+      };
+      if (current.agentProvider && current.modelSelection) {
+        byProvider[current.agentProvider] = current.modelSelection;
+      }
+      const restored =
+        provider && byProvider[provider] ? byProvider[provider]! : null;
+      return {
+        ...current,
+        agentProvider: provider,
+        modelSelection: restored,
+        modelSelectionByProvider:
+          Object.keys(byProvider).length > 0 ? byProvider : null,
+        updatedAt: current.updatedAt ?? new Date().toISOString(),
+      };
+    });
     return this.toView(session);
   }
 
   async clear(): Promise<DeskSessionView> {
-    const current = await this.store.read();
-    const session: DeskSession = {
+    const session = await this.store.update((current) => ({
       activeProjectSlug: null,
       activeWorkSessionId: null,
       modelSelection: current.modelSelection,
       modelSelectionByProvider: current.modelSelectionByProvider,
       agentProvider: current.agentProvider,
       updatedAt: null,
-    };
-    await this.store.write(session);
+    }));
     return this.toView(session);
   }
 
@@ -237,6 +251,65 @@ export class SessionService {
     throw new BadRequestException(
       'Informe action, input ou argv para executar git.',
     );
+  }
+
+  async listConflicts(): Promise<ConflictStatus> {
+    const cwd = await this.requireActiveProjectPath();
+    return getConflictStatus(cwd);
+  }
+
+  async getConflictFile(filePath: string): Promise<ConflictFileView> {
+    const cwd = await this.requireActiveProjectPath();
+    try {
+      return await readConflictFile(cwd, filePath);
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'Falha ao ler conflito',
+      );
+    }
+  }
+
+  async resolveConflict(body: {
+    path?: string;
+    choice?: 'ours' | 'theirs';
+    blockChoices?: Record<string, ConflictBlockChoice>;
+    content?: string;
+  }): Promise<{ ok: true; path: string; status: ConflictStatus }> {
+    const cwd = await this.requireActiveProjectPath();
+    const filePath = String(body?.path ?? '').trim();
+    if (!filePath) {
+      throw new BadRequestException('Informe path do arquivo em conflito.');
+    }
+    const result = await resolveConflictFile(cwd, filePath, {
+      choice: body.choice,
+      blockChoices: body.blockChoices,
+      content: body.content,
+    });
+    if (!result.ok) {
+      throw new BadRequestException(result.error);
+    }
+    const status = await getConflictStatus(cwd);
+    return { ok: true, path: result.path, status };
+  }
+
+  async continueConflicts(): Promise<{ ok: boolean; summary: string; status: ConflictStatus }> {
+    const cwd = await this.requireActiveProjectPath();
+    const result = await continueAfterConflicts(cwd);
+    const status = await getConflictStatus(cwd);
+    if (!result.ok) {
+      throw new ConflictException(result.summary);
+    }
+    return { ...result, status };
+  }
+
+  async abortConflictOp(): Promise<{ ok: boolean; summary: string; status: ConflictStatus }> {
+    const cwd = await this.requireActiveProjectPath();
+    const result = await abortConflicts(cwd);
+    const status = await getConflictStatus(cwd);
+    if (!result.ok) {
+      throw new BadRequestException(result.summary);
+    }
+    return { ...result, status };
   }
 
   private async requireActiveProjectPath(): Promise<string> {

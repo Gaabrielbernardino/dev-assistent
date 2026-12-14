@@ -17,7 +17,10 @@ export type ProjectSkillInfo = {
   id: string;
   name: string;
   description: string | null;
+  /** Caminho relativo/label para UI. */
   path: string;
+  /** Caminho absoluto no disco (para carregar SKILL.md sob demanda). */
+  absPath: string;
   scope: ToolingScope;
 };
 
@@ -243,6 +246,7 @@ async function listSkills(cwd: string): Promise<{
         name: parent,
         description: skillDescription(markdown),
         path: file.rel,
+        absPath: file.abs,
         scope: root.scope,
       });
     }

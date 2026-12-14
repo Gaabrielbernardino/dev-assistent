@@ -1,12 +1,10 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import path from 'node:path';
+import { Injectable, Optional } from '@nestjs/common';
 import { isAgentBackendId, type AgentBackendId } from '../agent/backend.js';
-import { resolveDataDir } from '../data-dir.js';
+import {
+  JsonFileStore,
+  JsonFileStoreFactory,
+} from '../storage/json-file.store.js';
 import type { DeskSession, ModelSelection } from './session.types.js';
-
-function dataFilePath(): string {
-  return path.join(resolveDataDir(), 'session.json');
-}
 
 function sanitizeModelSelection(raw: unknown): ModelSelection | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -60,44 +58,59 @@ const EMPTY: DeskSession = {
   updatedAt: null,
 };
 
+function parseSession(raw: string): DeskSession {
+  const parsed = JSON.parse(raw) as DeskSession;
+  const agentProvider = sanitizeAgentProvider(parsed.agentProvider);
+  const modelSelection = sanitizeModelSelection(parsed.modelSelection);
+  let modelSelectionByProvider = sanitizeModelSelectionByProvider(
+    parsed.modelSelectionByProvider,
+  );
+  // Migração: se só há modelSelection atual, seed no provider ativo
+  if (
+    modelSelection &&
+    agentProvider &&
+    !modelSelectionByProvider?.[agentProvider]
+  ) {
+    modelSelectionByProvider = {
+      ...(modelSelectionByProvider ?? {}),
+      [agentProvider]: modelSelection,
+    };
+  }
+  return {
+    activeProjectSlug: parsed.activeProjectSlug ?? null,
+    activeWorkSessionId: parsed.activeWorkSessionId ?? null,
+    modelSelection,
+    modelSelectionByProvider,
+    agentProvider,
+    updatedAt: parsed.updatedAt ?? null,
+  };
+}
+
+@Injectable()
 export class SessionStore {
-  async read(): Promise<DeskSession> {
-    try {
-      const raw = await readFile(dataFilePath(), 'utf8');
-      const parsed = JSON.parse(raw) as DeskSession;
-      const agentProvider = sanitizeAgentProvider(parsed.agentProvider);
-      const modelSelection = sanitizeModelSelection(parsed.modelSelection);
-      let modelSelectionByProvider = sanitizeModelSelectionByProvider(
-        parsed.modelSelectionByProvider,
-      );
-      // Migração: se só há modelSelection atual, seed no provider ativo
-      if (
-        modelSelection &&
-        agentProvider &&
-        !modelSelectionByProvider?.[agentProvider]
-      ) {
-        modelSelectionByProvider = {
-          ...(modelSelectionByProvider ?? {}),
-          [agentProvider]: modelSelection,
-        };
-      }
-      return {
-        activeProjectSlug: parsed.activeProjectSlug ?? null,
-        activeWorkSessionId: parsed.activeWorkSessionId ?? null,
-        modelSelection,
-        modelSelectionByProvider,
-        agentProvider,
-        updatedAt: parsed.updatedAt ?? null,
-      };
-    } catch (error) {
-      const err = error as NodeJS.ErrnoException;
-      if (err.code === 'ENOENT') return { ...EMPTY };
-      throw error;
-    }
+  private readonly file: JsonFileStore<DeskSession>;
+
+  constructor(
+    @Optional() factory: JsonFileStoreFactory = new JsonFileStoreFactory(),
+  ) {
+    this.file = factory.create<DeskSession>({
+      filename: 'session.json',
+      defaultValue: () => ({ ...EMPTY }),
+      parse: parseSession,
+    });
   }
 
-  async write(session: DeskSession): Promise<void> {
-    await mkdir(resolveDataDir(), { recursive: true });
-    await writeFile(dataFilePath(), JSON.stringify(session, null, 2), 'utf8');
+  read(): Promise<DeskSession> {
+    return this.file.read();
+  }
+
+  write(session: DeskSession): Promise<void> {
+    return this.file.write(session);
+  }
+
+  update(
+    mutator: (session: DeskSession) => DeskSession | Promise<DeskSession>,
+  ): Promise<DeskSession> {
+    return this.file.update(mutator);
   }
 }

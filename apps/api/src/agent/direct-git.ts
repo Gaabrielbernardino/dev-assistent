@@ -2,6 +2,11 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { AgentProgress } from './agent-progress.js';
 import type { AgentRunResult } from './backend.js';
+import {
+  assertSafeToPush,
+  guardPushArgv,
+  looksLikeMissingUpstream,
+} from './git-push-guard.js';
 import { parseGitInput } from './git-runner.js';
 import { isGitRepo } from './git-undo.js';
 
@@ -342,6 +347,11 @@ export async function runDirectGit(input: {
 
   if (input.plan.kind === 'command') {
     const label = input.plan.label || ['git', ...input.plan.argv].join(' ');
+    const pushGuard = await guardPushArgv(input.localPath, input.plan.argv);
+    if (pushGuard && !pushGuard.ok) {
+      await report(input.onProgress, 'Push bloqueado', pushGuard.reason, events);
+      return { ok: false, summary: pushGuard.reason };
+    }
     await report(input.onProgress, label, null, events);
     const result = await git(input.localPath, input.plan.argv);
     const body = result.stdout || result.stderr || '(sem saída)';
@@ -427,10 +437,37 @@ export async function runDirectGit(input: {
   }
 
   if (input.plan.push) {
-    await report(input.onProgress, 'git push', null, events);
+    await report(input.onProgress, 'Checando remote antes do push…', null, events);
+    const sync = await assertSafeToPush(input.localPath);
+    if (!sync.ok) {
+      await report(input.onProgress, 'Push bloqueado', sync.reason, events);
+      return {
+        ok: false,
+        summary: [sync.reason, ...lines].join('\n\n'),
+      };
+    }
+
+    await report(
+      input.onProgress,
+      'git push',
+      sync.upstream
+        ? `${sync.branch} → ${sync.upstream}`
+        : `${sync.branch} (sem upstream)`,
+      events,
+    );
     const push = await git(input.localPath, ['push']);
     if (push.code !== 0) {
-      // Sem upstream: tenta -u origin HEAD
+      // Só tenta -u quando realmente não há upstream — nunca como retry de non-FF.
+      if (!looksLikeMissingUpstream(push.stderr, push.stdout)) {
+        return {
+          ok: false,
+          summary: [
+            `Falha em git push`,
+            push.stderr || push.stdout,
+            ...lines,
+          ].join('\n'),
+        };
+      }
       const upstream = await git(input.localPath, [
         'push',
         '-u',

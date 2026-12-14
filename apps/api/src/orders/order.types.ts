@@ -2,7 +2,10 @@ import type { AgentBackendId } from '../agent/backend.js';
 import type { RoutingDecision } from '../agent/capability-routing.js';
 import type { Capability } from '../build/build.types.js';
 import type { ChangedFile, FileDiff } from '../agent/git-changes.js';
+import type { ModelSelection } from '../session/session.types.js';
 import type { MesaAsk } from './mesa-ask.js';
+
+export type { ModelSelection };
 
 export type { ChangedFile, FileDiff };
 export type { RoutingDecision };
@@ -145,6 +148,11 @@ export type Order = {
   interpretationErrorCode: string | null;
   /** Pedido original quando este veio de retry idempotente. */
   retriedFromOrderId: string | null;
+  /**
+   * true = este pedido foi criado pelo failover automático de cota/auth
+   * (não conta “Tentar de novo” manual na profundidade da cadeia).
+   */
+  quotaFailover?: boolean;
   /** Branch git no momento do pedido (contexto de decisão). */
   gitBranch: string | null;
   /** Se adiado: volta à fila ativa quando deferredUntil <= agora. */
@@ -174,6 +182,8 @@ export type Order = {
   agentUsage: OrderAgentUsage | null;
   /** Início real da execução do agente (timer estável). */
   executionStartedAt: string | null;
+  /** Snapshot do modelo usado neste pedido (chips/Detalhes após failover). */
+  modelSelection?: ModelSelection | null;
   /** Provider que executou (ou está executando) este pedido. */
   agentProvider: OrderAgentProvider | null;
   /** Decisão do roteador de capability (null = git direto / sem roteamento). */
@@ -209,6 +219,11 @@ export type CreateOrderDto = {
   /** Contexto da mesa (ex.: query da Ask); precede a sessão global na interpretação. */
   projectSlug?: string | null;
   workSessionId?: string | null;
+  /**
+   * Próximo passo / continuação: herda projeto, work session, provider e
+   * modelSelection do pedido pai (evita chip stale tipo modelo inválido).
+   */
+  inheritFromOrderId?: string | null;
   /** Anexos (base64) — imagens, docs, etc. */
   attachments?: CreateOrderAttachmentDto[];
 };

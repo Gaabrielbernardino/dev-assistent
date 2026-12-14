@@ -12,7 +12,7 @@
     "dev:web": "npm run dev -w apps/web",
     "dev:desk": "npm run dev -w apps/desk",
     "dev:api": "npm run start:dev -w apps/api",
-    "dev:orchestrator": "cd apps/orchestrator && .venv\\Scripts\\python.exe -m uvicorn app.main:app --reload --port 8000",
+    "dev:orchestrator": "cd apps/orchestrator && .venv\\Scripts\\python.exe -m uvicorn app.main:app --host 127.0.0.1 --reload --port 8000",
     "dev:desktop": "npm run build -w apps/api && npm run start -w apps/desktop",
     "desktop": "npm run start -w apps/desktop",
     "dev": "echo Landing: dev:web · Mesa: dev:desktop (API+Vite+Electron) · ou dev:desk + dev:api",

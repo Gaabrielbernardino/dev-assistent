@@ -9,6 +9,11 @@ import {
   Query,
 } from '@nestjs/common';
 import type { GitBranchList } from '../agent/git-branches.js';
+import type {
+  ConflictBlockChoice,
+  ConflictFileView,
+  ConflictStatus,
+} from '../agent/git-conflicts.js';
 import type { GitRunResult } from '../agent/git-runner.js';
 import type { ProjectTooling } from '../agent/project-tooling.js';
 import { isAgentBackendId } from '../agent/backend.js';
@@ -54,6 +59,49 @@ export class SessionController {
     body: { action?: string; input?: string; argv?: string[] } = {},
   ): Promise<GitRunResult> {
     return this.sessionService.runGit(body);
+  }
+
+  @Get('git/conflicts')
+  listConflicts(): Promise<ConflictStatus> {
+    return this.sessionService.listConflicts();
+  }
+
+  @Get('git/conflicts/file')
+  getConflictFile(
+    @Query('path') filePath?: string,
+  ): Promise<ConflictFileView> {
+    return this.sessionService.getConflictFile(String(filePath ?? ''));
+  }
+
+  @Post('git/conflicts/resolve')
+  resolveConflict(
+    @Body()
+    body: {
+      path?: string;
+      choice?: 'ours' | 'theirs';
+      blockChoices?: Record<string, ConflictBlockChoice>;
+      content?: string;
+    } = {},
+  ): Promise<{ ok: true; path: string; status: ConflictStatus }> {
+    return this.sessionService.resolveConflict(body);
+  }
+
+  @Post('git/conflicts/continue')
+  continueConflicts(): Promise<{
+    ok: boolean;
+    summary: string;
+    status: ConflictStatus;
+  }> {
+    return this.sessionService.continueConflicts();
+  }
+
+  @Post('git/conflicts/abort')
+  abortConflicts(): Promise<{
+    ok: boolean;
+    summary: string;
+    status: ConflictStatus;
+  }> {
+    return this.sessionService.abortConflictOp();
   }
 
   @Get('tooling')

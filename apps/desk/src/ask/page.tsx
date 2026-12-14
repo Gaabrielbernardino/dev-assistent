@@ -44,6 +44,7 @@ import {
   confirmOrder,
   createOrder,
   createWorkSession,
+  ensureWorkSession,
   resetWorkSessionContext,
   deferOrder,
   deleteWorkSession,
@@ -68,8 +69,10 @@ import {
   cancelAgentBackendLogin,
   undoOrder,
   getOrderChanges,
+  getSessionConflicts,
   type AgentBackendId,
   type AgentBackendStatus,
+  type ConflictStatus,
   type CursorModelInfo,
   type AppSettings,
   type DeskSession,
@@ -119,6 +122,7 @@ import {
 } from "./agent-icons";
 import { BranchPicker } from "./branch-picker";
 import { formatModelSelectionLabel, ModelPicker } from "./model-picker";
+import { ConflictDiffView } from "./conflict-diff-view";
 import { OrderDiffView } from "./order-diff-view";
 import { ProjectFileView } from "./project-file-view";
 import { OrderFilesPanel } from "./order-files-panel";
@@ -157,6 +161,19 @@ function sourceLabel(source: Order["source"] | undefined): string {
 }
 
 const OPEN_PROJECT_TABS_KEY = "desk.openProjectTabs";
+const PROJECT_TAB_MEMORY_KEY = "desk.projectTabMemory";
+
+type ProjectTabMemory = {
+  workSessionId: string | null;
+  orderId: string | null;
+  buildOpen: boolean;
+  buildFocusId: string | null;
+  selectedDiffPath: string | null;
+  conflictOpen: boolean;
+  conflictPath: string | null;
+  selectedProjectFile: string | null;
+  showProjectBootstrap: boolean;
+};
 
 function readOpenProjectTabs(): string[] {
   try {
@@ -175,6 +192,26 @@ function readOpenProjectTabs(): string[] {
 function writeOpenProjectTabs(slugs: string[]) {
   try {
     localStorage.setItem(OPEN_PROJECT_TABS_KEY, JSON.stringify(slugs));
+  } catch {
+    // ignore quota / private mode
+  }
+}
+
+function readProjectTabMemories(): Record<string, ProjectTabMemory> {
+  try {
+    const raw = sessionStorage.getItem(PROJECT_TAB_MEMORY_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return {};
+    return parsed as Record<string, ProjectTabMemory>;
+  } catch {
+    return {};
+  }
+}
+
+function writeProjectTabMemories(map: Record<string, ProjectTabMemory>) {
+  try {
+    sessionStorage.setItem(PROJECT_TAB_MEMORY_KEY, JSON.stringify(map));
   } catch {
     // ignore quota / private mode
   }
@@ -244,8 +281,18 @@ function AskPageContent() {
   const [openProjectTabs, setOpenProjectTabs] = useState<string[]>(() =>
     typeof window !== "undefined" ? readOpenProjectTabs() : [],
   );
+  const projectTabMemoryRef = useRef<Record<string, ProjectTabMemory>>(
+    typeof window !== "undefined" ? readProjectTabMemories() : {},
+  );
   const [showProjectBootstrap, setShowProjectBootstrap] = useState(false);
   const [selectedDiffPath, setSelectedDiffPath] = useState<string | null>(null);
+  const [conflictView, setConflictView] = useState<{
+    open: boolean;
+    path: string | null;
+  }>({ open: false, path: null });
+  const [conflictStatus, setConflictStatus] = useState<ConflictStatus | null>(
+    null,
+  );
   const [selectedProjectFile, setSelectedProjectFile] = useState<string | null>(
     null,
   );
@@ -310,10 +357,22 @@ function AskPageContent() {
     }
   }
 
+  /** Em execução > atenção > fallback (ex.: pedido lembrado da aba). */
+  function pickAutoFocusOrder(
+    queue: Order[],
+    fallback: Order | null = null,
+  ): Order | null {
+    return (
+      queue.find((item) => bucketFor(item) === "running") ??
+      queue.find((item) => bucketFor(item) === "attention") ??
+      fallback
+    );
+  }
+
   async function refreshHistory(scopeOverride?: {
     projectSlug?: string;
     workSessionId?: string;
-  }) {
+  }): Promise<Order[]> {
     // Na mesa (abas), a sessão ativa manda; URL só como fallback.
     const scope =
       scopeOverride ??
@@ -332,10 +391,21 @@ function AskPageContent() {
       const items = await listOrders(
         Object.keys(scope).length > 0 ? scope : undefined,
       );
-      setHistory(items.slice(0, 80));
+      const sliced = items.slice(0, 80);
+      setHistory(sliced);
+      // Mantém o pedido focado alinhado à lista (evita badge “Sem execução” stale).
+      setOrder((current) => {
+        if (!current) return current;
+        const fresh = sliced.find((item) => item.id === current.id);
+        if (!fresh) return current;
+        if (fresh.updatedAt < current.updatedAt) return current;
+        return fresh;
+      });
       void refreshInbox();
+      return sliced;
     } catch {
       // histórico é auxiliar
+      return [];
     } finally {
       setHistoryLoading(false);
     }
@@ -502,6 +572,31 @@ function AskPageContent() {
     }
   }, [order?.id]);
 
+  const sessionsProjectSlugForConflicts = session?.activeProjectSlug ?? null;
+  useEffect(() => {
+    if (!sessionsProjectSlugForConflicts) {
+      setConflictStatus(null);
+      setConflictView({ open: false, path: null });
+      return;
+    }
+    let cancelled = false;
+    async function pollConflicts() {
+      try {
+        const next = await getSessionConflicts();
+        if (cancelled) return;
+        setConflictStatus(next);
+      } catch {
+        if (!cancelled) setConflictStatus(null);
+      }
+    }
+    void pollConflicts();
+    const timer = window.setInterval(() => void pollConflicts(), 8_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [sessionsProjectSlugForConflicts]);
+
   useEffect(() => {
     let cancelled = false;
     void getSettings()
@@ -515,10 +610,9 @@ function AskPageContent() {
   }, []);
 
   useEffect(() => {
-    if (session?.modelSelection) {
-      setModelSelection(session.modelSelection);
-    }
-  }, [session?.modelSelection]);
+    if (!session) return;
+    setModelSelection(session.modelSelection ?? null);
+  }, [session?.modelSelection, session]);
 
   useEffect(() => {
     if (session?.agentProvider) {
@@ -593,7 +687,8 @@ function AskPageContent() {
           if (list.length > 0) {
             await activateWorkSession(list[list.length - 1]!.id);
           } else {
-            await createWorkSession({ projectSlug: projeto });
+            // ensure no servidor evita corrida (Strict Mode / hydrate duplo)
+            await ensureWorkSession(projeto);
           }
         }
         if (!cancelled) {
@@ -708,24 +803,89 @@ function AskPageContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order?.id, order?.status, order?.userAsk]);
 
+  /** Só auto-foca o filho uma vez, após ver a falha no poll — não trava clique no pedido/sessão falhos. */
+  const pendingFailoverFocusRef = useRef<string | null>(null);
+
+  // Poll enquanto o pedido está em voo — inclusive accepted_stub/processing,
+  // senão a UI fica em “Sem execução” até um reload.
   useEffect(() => {
-    if (!order || order.status !== "running") return;
-    const timer = window.setInterval(() => {
-      void getOrder(order.id)
-        .then((next) => {
-          setOrder(next);
-          if (
-            next.status === "done" ||
-            next.status === "failed" ||
-            next.status === "cancelled"
-          ) {
-            void refreshHistory();
-          }
-        })
+    if (!order) return;
+    const orderId = order.id;
+    const inFlight =
+      order.status === "running" ||
+      order.status === "accepted_stub" ||
+      order.executionState === "processing" ||
+      order.executionState === "retrying";
+    if (!inFlight) return;
+
+    let cancelled = false;
+    const applyNext = (next: Order) => {
+      if (cancelled) return;
+      setOrder((prev) => (prev?.id === orderId ? next : prev));
+      setHistory((prev) => {
+        const index = prev.findIndex((item) => item.id === orderId);
+        if (index < 0) return [next, ...prev].slice(0, 80);
+        const current = prev[index]!;
+        if (
+          current.status === next.status &&
+          current.updatedAt === next.updatedAt &&
+          current.executionState === next.executionState
+        ) {
+          return prev;
+        }
+        const copy = [...prev];
+        copy[index] = next;
+        return copy;
+      });
+      if (
+        next.status === "done" ||
+        next.status === "failed" ||
+        next.status === "cancelled"
+      ) {
+        void refreshHistory();
+        if (next.status === "failed") {
+          pendingFailoverFocusRef.current = next.id;
+          void refreshSession();
+        }
+      }
+    };
+
+    const tick = () => {
+      void getOrder(orderId)
+        .then(applyNext)
         .catch(() => undefined);
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [order]);
+    };
+    tick();
+    const timer = window.setInterval(tick, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+    // Só reinicia o poll ao mudar de pedido / fase em voo — não a cada progress tick.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    order?.id,
+    order?.status,
+    order?.executionState === "processing" ||
+      order?.executionState === "retrying",
+  ]);
+
+  // Filho de failover: foca uma vez quando aparecer no histórico.
+  useEffect(() => {
+    const parentId = pendingFailoverFocusRef.current;
+    if (!parentId) return;
+    const child = history.find(
+      (item) =>
+        item.retriedFromOrderId === parentId &&
+        (item.quotaFailover ||
+          item.status === "running" ||
+          item.status === "accepted_stub"),
+    );
+    if (!child) return;
+    pendingFailoverFocusRef.current = null;
+    setOrder(child);
+    void refreshSession();
+  }, [history]);
 
   useEffect(() => {
     const root = queueScrollRef.current;
@@ -734,6 +894,39 @@ function AskPageContent() {
   }, [history.length]);
 
   const sessionsProjectSlug = session?.activeProjectSlug ?? null;
+
+  // Mantém o “lugar” de cada aba (pedido, sessão, views) ao trocar de projeto.
+  useEffect(() => {
+    const slug = sessionsProjectSlug;
+    if (!slug) return;
+    const memory: ProjectTabMemory = {
+      workSessionId: session?.activeWorkSessionId ?? null,
+      orderId: order?.id ?? null,
+      buildOpen,
+      buildFocusId,
+      selectedDiffPath,
+      conflictOpen: conflictView.open,
+      conflictPath: conflictView.path,
+      selectedProjectFile,
+      showProjectBootstrap,
+    };
+    projectTabMemoryRef.current = {
+      ...projectTabMemoryRef.current,
+      [slug]: memory,
+    };
+    writeProjectTabMemories(projectTabMemoryRef.current);
+  }, [
+    sessionsProjectSlug,
+    session?.activeWorkSessionId,
+    order?.id,
+    buildOpen,
+    buildFocusId,
+    selectedDiffPath,
+    conflictView.open,
+    conflictView.path,
+    selectedProjectFile,
+    showProjectBootstrap,
+  ]);
 
   useEffect(() => {
     void refreshWorkSessions(sessionsProjectSlug);
@@ -1413,7 +1606,10 @@ function AskPageContent() {
     utterance: string,
     source: "voice" | "text",
     pendingAttachments: PendingAttachment[] = [],
-    options: { skipBuildDetection?: boolean } = {},
+    options: {
+      skipBuildDetection?: boolean;
+      inheritFromOrderId?: string | null;
+    } = {},
   ) {
     const text = utterance.trim();
     if (!text && pendingAttachments.length === 0) {
@@ -1501,6 +1697,7 @@ function AskPageContent() {
           scope.projectSlug ?? session?.activeProjectSlug ?? null,
         workSessionId:
           scope.workSessionId ?? session?.activeWorkSessionId ?? null,
+        inheritFromOrderId: options.inheritFromOrderId ?? null,
         attachments: pendingAttachments.map((item) => ({
           name: item.name,
           mimeType: item.mimeType,
@@ -1508,10 +1705,21 @@ function AskPageContent() {
         })),
       });
       setOrder(created);
+      // Lista acompanha na hora (não espera o refresh achar o status novo).
+      setHistory((prev) => {
+        const index = prev.findIndex((item) => item.id === created.id);
+        if (index >= 0) {
+          const copy = [...prev];
+          copy[index] = created;
+          return copy;
+        }
+        return [created, ...prev].slice(0, 80);
+      });
       if (created.projectSlug) {
         void refreshWorkSessions(created.projectSlug);
       }
       void refreshHistory();
+      // Chip de modelo/provider pode ter sido alinhado ao pedido pai.
       void refreshSession();
       speech.setTranscript("");
     } catch (err) {
@@ -1777,6 +1985,12 @@ function AskPageContent() {
     modelSelection,
     agentModels,
   );
+  /** Detalhes do pedido: snapshot do run (failover) > chip da mesa. */
+  const orderModelSelection = order?.modelSelection ?? modelSelection;
+  const orderModelFocusLabel = formatModelSelectionLabel(
+    orderModelSelection,
+    agentModels,
+  );
 
   function startNamingSession() {
     if (!sessionsProjectSlug) {
@@ -1815,13 +2029,16 @@ function AskPageContent() {
       await activateWorkSession(created.id);
       await refreshSession();
       await refreshWorkSessions(slug);
-      didInitialAutoFocusRef.current = true;
-      setOrder(null);
       setStageAsk(null);
       skipUrlSyncRef.current = true;
       router.replace(askContextHref(pathname, slug, created.id));
       skipUrlSyncRef.current = false;
-      await refreshHistory({ projectSlug: slug, workSessionId: created.id });
+      const items = await refreshHistory({
+        projectSlug: slug,
+        workSessionId: created.id,
+      });
+      didInitialAutoFocusRef.current = true;
+      setOrder(pickAutoFocusOrder(items));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao criar sessão");
     } finally {
@@ -1829,7 +2046,7 @@ function AskPageContent() {
     }
   }
 
-  /** Mantém o projeto; zera contexto LLM e abre work session limpa. */
+  /** Mantém o projeto; zera contexto LLM e substitui a work session (sem acumular). */
   async function onClearSessionContext() {
     const slug = sessionsProjectSlug || session?.activeProjectSlug;
     if (!slug || !session?.active) {
@@ -1842,16 +2059,30 @@ function AskPageContent() {
       const created = await resetWorkSessionContext();
       await refreshSession();
       await refreshWorkSessions(slug);
-      didInitialAutoFocusRef.current = true;
-      setOrder(null);
       setStageAsk(null);
+      setSelectedDiffPath(null);
+      const remembered = projectTabMemoryRef.current[slug];
+      if (remembered) {
+        const nextMemory = {
+          ...projectTabMemoryRef.current,
+          [slug]: {
+            ...remembered,
+            workSessionId: created.id,
+            orderId: null,
+          },
+        };
+        projectTabMemoryRef.current = nextMemory;
+        writeProjectTabMemories(nextMemory);
+      }
       skipUrlSyncRef.current = true;
       router.replace(askContextHref(pathname, slug, created.id));
       skipUrlSyncRef.current = false;
-      await refreshHistory({
+      const items = await refreshHistory({
         projectSlug: slug,
         workSessionId: created.id,
       });
+      didInitialAutoFocusRef.current = true;
+      setOrder(pickAutoFocusOrder(items));
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Falha ao limpar contexto da sessão",
@@ -1868,8 +2099,6 @@ function AskPageContent() {
       const ws = await activateWorkSession(id);
       const next = await getSession();
       setSession(next);
-      didInitialAutoFocusRef.current = true;
-      setOrder(null);
       const projectSlug =
         ws.projectSlug || next.activeProjectSlug || undefined;
       if (projectSlug) {
@@ -1877,10 +2106,12 @@ function AskPageContent() {
         router.replace(askContextHref(pathname, projectSlug, id));
         skipUrlSyncRef.current = false;
       }
-      await refreshHistory({
+      const items = await refreshHistory({
         ...(projectSlug ? { projectSlug } : {}),
         workSessionId: id,
       });
+      didInitialAutoFocusRef.current = true;
+      setOrder(pickAutoFocusOrder(items));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao trocar sessão");
     } finally {
@@ -1901,32 +2132,85 @@ function AskPageContent() {
 
   async function onSelectProject(slug: string) {
     if (!slug.trim()) return;
+    const target = slug.trim();
+    const previousSlug = session?.activeProjectSlug ?? null;
+
+    // Congela o estado da aba que estamos deixando (antes do switch async).
+    if (previousSlug && previousSlug !== target) {
+      projectTabMemoryRef.current = {
+        ...projectTabMemoryRef.current,
+        [previousSlug]: {
+          workSessionId: session?.activeWorkSessionId ?? null,
+          orderId: order?.id ?? null,
+          buildOpen,
+          buildFocusId,
+          selectedDiffPath,
+          conflictOpen: conflictView.open,
+          conflictPath: conflictView.path,
+          selectedProjectFile,
+          showProjectBootstrap,
+        },
+      };
+      writeProjectTabMemories(projectTabMemoryRef.current);
+    }
+
+    const remembered = projectTabMemoryRef.current[target] ?? null;
     setShowProjectBootstrap(false);
-    ensureProjectTab(slug);
+    ensureProjectTab(target);
     setBusy(true);
     setError(null);
     try {
-      const listed = await listWorkSessions(slug);
+      const listed = await listWorkSessions(target);
       let workSessionId: string;
-      if (listed.length > 0) {
+      const rememberedSessionOk =
+        Boolean(remembered?.workSessionId) &&
+        listed.some((item) => item.id === remembered!.workSessionId);
+      if (rememberedSessionOk) {
+        workSessionId = remembered!.workSessionId!;
+        await activateWorkSession(workSessionId);
+      } else if (listed.length > 0) {
         workSessionId = listed[listed.length - 1]!.id;
         await activateWorkSession(workSessionId);
       } else {
-        const created = await createWorkSession({ projectSlug: slug });
+        const created = await ensureWorkSession(target);
         workSessionId = created.id;
       }
       const next = await getSession();
       setSession(next);
-      await refreshWorkSessions(slug);
-      didInitialAutoFocusRef.current = true;
-      setOrder(null);
+      await refreshWorkSessions(target);
+
+      setBuildOpen(remembered?.buildOpen ?? false);
+      setBuildFocusId(remembered?.buildFocusId ?? null);
+      setSelectedDiffPath(remembered?.selectedDiffPath ?? null);
+      setConflictView({
+        open: remembered?.conflictOpen ?? false,
+        path: remembered?.conflictPath ?? null,
+      });
+      setSelectedProjectFile(remembered?.selectedProjectFile ?? null);
+      setShowProjectBootstrap(remembered?.showProjectBootstrap ?? false);
+
+      let restoredOrder: Order | null = null;
+      if (remembered?.orderId) {
+        try {
+          const fetched = await getOrder(remembered.orderId);
+          if (fetched.projectSlug === target) {
+            restoredOrder = fetched;
+          }
+        } catch {
+          restoredOrder = null;
+        }
+      }
+
       skipUrlSyncRef.current = true;
-      router.replace(askContextHref(pathname, slug, workSessionId));
+      router.replace(askContextHref(pathname, target, workSessionId));
       skipUrlSyncRef.current = false;
-      await refreshHistory({
-        projectSlug: slug,
+      const items = await refreshHistory({
+        projectSlug: target,
         workSessionId,
       });
+      didInitialAutoFocusRef.current = true;
+      // Em execução manda; senão atenção; senão o pedido lembrado da aba.
+      setOrder(pickAutoFocusOrder(items, restoredOrder));
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Falha ao ativar projeto",
@@ -1947,6 +2231,12 @@ function AskPageContent() {
     const remaining = openProjectTabs.filter((item) => item !== slug);
     writeOpenProjectTabs(remaining);
     setOpenProjectTabs(remaining);
+    if (projectTabMemoryRef.current[slug]) {
+      const nextMemory = { ...projectTabMemoryRef.current };
+      delete nextMemory[slug];
+      projectTabMemoryRef.current = nextMemory;
+      writeProjectTabMemories(nextMemory);
+    }
 
     if (session?.activeProjectSlug !== slug) return;
 
@@ -1983,8 +2273,9 @@ function AskPageContent() {
   }
 
   function openProjectBootstrap() {
-    if (deskLocked) return;
-    setOrder(null);
+    // Jobs em outro projeto não bloqueiam abrir/adicionar projeto (trabalho paralelo).
+    // Não zera o pedido: ao fechar o bootstrap a aba volta onde estava.
+    if (busy) return;
     setShowProjectBootstrap(true);
   }
 
@@ -2037,8 +2328,9 @@ function AskPageContent() {
       setSessionToRemove(null);
       await refreshSession();
       await refreshWorkSessions(sessionsProjectSlug);
+      const items = await refreshHistory();
       didInitialAutoFocusRef.current = true;
-      setOrder(null);
+      setOrder(pickAutoFocusOrder(items));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao remover sessão");
       setSessionToRemove(null);
@@ -2601,23 +2893,39 @@ function AskPageContent() {
     }
     if (previousWorkSessionIdRef.current !== currentId) {
       previousWorkSessionIdRef.current = currentId;
-      didInitialAutoFocusRef.current = true;
+      // Libera autofoco → prioriza o pedido em execução da nova sessão.
+      didInitialAutoFocusRef.current = false;
       setOrder(null);
+      setSelectedDiffPath(null);
     }
   }, [session]);
 
+  // Pedido em foco tem que existir na fila visível; senão o painel central
+  // fica com “fantasma” (lista vazia / outra sessão) enquanto o detalhe continua.
+  // Inbox multi-projeto pode focar pedido fora da sessão ativa — não limpa.
   useEffect(() => {
-    if (order || didInitialAutoFocusRef.current) return;
+    if (!order) return;
+    if (historyLoading) return;
+    if (sidebarTab === "inbox") return;
+    if (filteredQueue.some((item) => item.id === order.id)) return;
+    setOrder(null);
+    setSelectedDiffPath(null);
+  }, [filteredQueue, order, historyLoading, sidebarTab]);
+
+  // Sem pedido em foco (troca de sessão / ação / load): em execução > atenção > 1º.
+  useEffect(() => {
+    if (order) return;
+    if (historyLoading) return;
     if (filteredQueue.length === 0) return;
     const preferred =
-      filteredQueue.find((item) => bucketFor(item) === "attention") ??
       filteredQueue.find((item) => bucketFor(item) === "running") ??
-      filteredQueue[0];
+      filteredQueue.find((item) => bucketFor(item) === "attention") ??
+      (!didInitialAutoFocusRef.current ? filteredQueue[0] : null);
     if (preferred) {
       didInitialAutoFocusRef.current = true;
       setOrder(preferred);
     }
-  }, [filteredQueue, order]);
+  }, [filteredQueue, order, historyLoading]);
 
   async function saveTelemetryConsent(accepted: boolean) {
     setTelemetryBusy(true);
@@ -2639,7 +2947,10 @@ function AskPageContent() {
   const deskProject = projects.find(
     (project) => project.slug === session?.activeProjectSlug,
   );
+  // Pedido em execução bloqueia composer/ferramentas do pedido atual —
+  // mas NÃO abas/add de projeto (jobs em paralelo em outros projetos).
   const deskLocked = busy || order?.status === "running";
+  const projectsNavLocked = busy;
   const hasDeskProject = Boolean(
     session?.active && session.activeProjectSlug,
   );
@@ -2694,7 +3005,7 @@ function AskPageContent() {
                     >
                       <button
                         type="button"
-                        disabled={deskLocked}
+                        disabled={projectsNavLocked}
                         onClick={() => void onSelectProject(slug)}
                         title={
                           project?.localPath
@@ -2713,7 +3024,7 @@ function AskPageContent() {
                       </button>
                       <button
                         type="button"
-                        disabled={deskLocked}
+                        disabled={projectsNavLocked}
                         title={`Fechar ${label}`}
                         aria-label={`Fechar ${label}`}
                         onClick={(event) => {
@@ -2732,7 +3043,7 @@ function AskPageContent() {
             </div>
             <button
               type="button"
-              disabled={deskLocked}
+              disabled={projectsNavLocked}
               onClick={openProjectBootstrap}
               title="Abrir ou adicionar projeto"
               aria-label="Abrir ou adicionar projeto"
@@ -2850,6 +3161,11 @@ function AskPageContent() {
                 enabled={deskToolingEnabled}
                 disabled={deskLocked}
                 projectLabel={deskProjectLabel}
+                onOpenConflict={(path) => {
+                  setSelectedDiffPath(null);
+                  setSelectedProjectFile(null);
+                  setConflictView({ open: true, path });
+                }}
               />
               <ProjectToolingPanel
                 enabled={deskToolingEnabled}
@@ -2917,7 +3233,7 @@ function AskPageContent() {
                     onClick={() => {
                       void onClearSessionContext();
                     }}
-                    title="Mantém o projeto e limpa o contexto do LLM (nova sessão de trabalho)"
+                    title="Mantém o projeto, zera o resumo acumulado da sessão e substitui esta aba (sem herdar handoff)"
                     className="rounded-md px-1.5 py-0.5 text-xs font-medium text-fg-muted transition hover:bg-[var(--glass-hover)] hover:text-fg disabled:opacity-50"
                   >
                     Limpar sessão
@@ -3288,13 +3604,23 @@ function AskPageContent() {
                 />
               }
             />
+          ) : conflictView.open && hasDeskProject ? (
+            <ConflictDiffView
+              initialPath={conflictView.path}
+              onClose={() => setConflictView({ open: false, path: null })}
+              onResolved={() => {
+                void getSessionConflicts()
+                  .then(setConflictStatus)
+                  .catch(() => undefined);
+              }}
+            />
           ) : !hasDeskProject || !order || showProjectBootstrap ? (
             <WorkspaceEmptyState
               hasActiveProject={hasDeskProject}
               forceOpenProjects={showProjectBootstrap || !hasDeskProject}
               projects={projects}
               mascotMood={mascotMood}
-              disabled={deskLocked}
+              disabled={projectsNavLocked}
               onReady={onBootstrapProjectReady}
               onSelectExisting={(slug) => onSelectProject(slug)}
               onDeleted={(project) => void onProjectDeleted(project)}
@@ -3307,6 +3633,32 @@ function AskPageContent() {
             />
           ) : (
             <>
+              {(conflictStatus?.files.length ?? 0) > 0 ? (
+                <div className="shrink-0 border-b border-danger/25 bg-danger/10 px-4 py-2.5 sm:px-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm text-danger">
+                      {conflictStatus!.files.length} arquivo(s) em conflito
+                      {conflictStatus!.kind !== "none"
+                        ? ` (${conflictStatus!.kind})`
+                        : ""}
+                      . Escolha local/remote no painel de diffs.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedDiffPath(null);
+                        setConflictView({
+                          open: true,
+                          path: conflictStatus!.files[0]?.path ?? null,
+                        });
+                      }}
+                      className="ui-btn ui-btn-sm border border-danger/30 bg-danger/15 text-danger hover:bg-danger/25"
+                    >
+                      Resolver conflitos
+                    </button>
+                  </div>
+                </div>
+              ) : null}
               {/* Cabeçalho do pedido em foco (fixo, ações sempre visíveis) */}
               <div className="shrink-0 border-b border-line/70 bg-surface/60 px-4 py-3.5 backdrop-blur-xl sm:px-5">
                 <div className="flex w-full flex-wrap items-start justify-between gap-x-4 gap-y-3">
@@ -3596,6 +3948,7 @@ function AskPageContent() {
                             onClick={() =>
                               void submitUtterance(step.utterance, "text", [], {
                                 skipBuildDetection: true,
+                                inheritFromOrderId: order.id,
                               })
                             }
                             title={step.utterance}
@@ -3691,14 +4044,14 @@ function AskPageContent() {
                       <DetailItem label="Modelo">
                         {order.agentProvider === "local" ? (
                           <span className="text-fg-muted">git na mesa</span>
-                        ) : modelFocusLabel ? (
+                        ) : orderModelFocusLabel ? (
                           <span
                             className="inline-flex min-w-0 items-center gap-1.5"
-                            title="Modelo e nível (effort) do agente ativo"
+                            title="Modelo e nível (effort) deste pedido"
                           >
                             {(() => {
                               const modelIcon = modelBrandIconSrc(
-                                modelSelection?.id,
+                                orderModelSelection?.id,
                                 order.agentProvider === "local"
                                   ? null
                                   : (order.agentProvider ?? effectiveProvider),
@@ -3714,7 +4067,9 @@ function AskPageContent() {
                                 />
                               ) : null;
                             })()}
-                            <span className="truncate">{modelFocusLabel}</span>
+                            <span className="truncate">
+                              {orderModelFocusLabel}
+                            </span>
                           </span>
                         ) : (
                           "—"

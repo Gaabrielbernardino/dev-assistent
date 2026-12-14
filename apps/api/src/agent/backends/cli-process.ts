@@ -6,24 +6,28 @@ import { existsSync } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { AgentProgress } from '../agent-progress.js';
 import type { AgentRunInput, AgentRunResult } from '../backend.js';
-import { formatAttachmentsPromptBlock } from '../../orders/order-attachments.js';
-import { agentLimitsInstruction } from '../../orders/effect-summary.js';
-import {
-  extractFollowUps,
-  FOLLOWUPS_PROMPT_HINT,
-} from '../follow-ups.js';
+import { extractFollowUps } from '../follow-ups.js';
+import { buildLayeredAgentPrompt } from '../prompt-layers.js';
 import type { RunTokenUsage } from '../run-usage.js';
 import {
   CLI_HEARTBEAT_EVERY_MS,
   CLI_SILENCE_HINT_MS,
   CLI_STALL_CHECK_EVERY_MS,
   DEFAULT_CLI_PERMISSION_STALL_MS,
+  DEFAULT_CLI_MAX_RUN_MS,
+  cliMaxRunAbortMessage,
   cliPermissionStallMessage,
   cliStallAbortMessage,
+  resolveCliMaxRunMs,
   resolveCliStallAbortMs,
   shouldAbortForStall,
 } from '../stall-watchdog.js';
+import { isCliKeepaliveLine } from './cli-stream-activity.js';
 import { looksLikeCliPermissionWait } from './cli-permissions.js';
+import {
+  FORCE_EXIT_AFTER_KILL_MS,
+  killProcessTree,
+} from './kill-process-tree.js';
 import {
   createUserActionOpener,
   looksLikeInteractiveLogin,
@@ -73,11 +77,7 @@ const active = new Map<string, ActiveCli>();
 function killAllActiveCliChildren(): void {
   for (const [orderId, handle] of active.entries()) {
     handle.cancelled = true;
-    try {
-      handle.child.kill('SIGTERM');
-    } catch {
-      // best-effort
-    }
+    killProcessTree(handle.child.pid, 'SIGTERM');
     active.delete(orderId);
   }
 }
@@ -132,49 +132,34 @@ function headlessCliEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return env;
 }
 
-function limitsLine(intent: string | null): string[] {
-  const line = agentLimitsInstruction(intent);
-  return line ? [line] : [];
-}
-
 export function buildAgentPrompt(input: AgentRunInput): string {
-  const intentHint = input.intent
-    ? `Intenção detectada: ${input.intent}.`
-    : 'Intenção não classificada; interprete o pedido.';
-
-  const prior =
-    input.priorSummaries && input.priorSummaries.length > 0
-      ? [
-          '',
-          'Contexto de pedidos anteriores nesta sessão:',
-          ...input.priorSummaries.map((s, i) => `--- Pedido ${i + 1} ---\n${s}`),
-        ]
-      : [];
-
   const gitFast =
     input.intent === 'commit' ||
     input.intent === 'push' ||
     /\b(commit|commitar|commita|push|sobe|subir)\b/i.test(input.utterance);
 
-  return [
-    `Você é o agente de execução do Dev Assistant no projeto "${input.projectName}".`,
-    intentHint,
-    'Execute o pedido do usuário neste repositório local.',
-    'Ambiente headless: não abra editor interativo; em git commit use sempre -m "mensagem".',
-    'Seja direto: não explore o repo inteiro, não rode test suite (vitest/npm test/pytest) nem lint/build a menos que o usuário peça explicitamente.',
-    gitFast
-      ? 'Pedido de commit/push: faça só git status → git add -A → git commit -m "…" → git push (se pedido). Não rode testes nem leia dezenas de arquivos antes.'
-      : 'Prefira a menor sequência de ferramentas que cumpra o pedido.',
-    ...limitsLine(input.intent),
-    'Se o pedido for login/OAuth (codex login, claude auth, etc.): execute o comando, imprima a URL de autorização assim que existir (texto puro, sem esperar o usuário terminar), e deixe o processo em background até o login concluir. A mesa abre o navegador automaticamente.',
-    'Nunca apague, limpe nem altere a pasta apps/data/ (projetos, sessão, pedidos).',
-    'Ao terminar, devolva um resumo curto do que fez (arquivos tocados e resultado).',
-    FOLLOWUPS_PROMPT_HINT,
-    ...prior,
-    ...formatAttachmentsPromptBlock(input.attachments),
-    '',
-    `Pedido do usuário: ${input.utterance}`,
-  ].join('\n');
+  return buildLayeredAgentPrompt({
+    systemVariant: 'cli',
+    projectName: input.projectName,
+    utterance: input.utterance,
+    intent: input.intent,
+    projectPolicy: input.projectPolicy,
+    sessionContextSummary: input.sessionContextSummary,
+    skillsBlock: input.skillsBlock,
+    mcpsBlock: input.mcpsBlock,
+    priorSummaries: input.priorSummaries,
+    attachments: input.attachments,
+    systemExtras: [
+      'Ambiente headless: não abra editor interativo; em git commit use sempre -m "mensagem".',
+      'Seja direto: não explore o repo inteiro, não rode test suite (vitest/npm test/pytest) nem lint/build a menos que o usuário peça explicitamente.',
+      'Não faça loops longos de espera (sleep/curl em loop até localhost subir). Cheque no máximo 2–3 vezes com timeout curto (≤5s cada); se não responder, reporte o erro e siga — não trave a mesa.',
+      gitFast
+        ? 'Pedido de commit/push: faça só git status → git add -A → git commit -m "…" → git push (se pedido). Não rode testes nem leia dezenas de arquivos antes.'
+        : 'Prefira a menor sequência de ferramentas que cumpra o pedido.',
+      'Se o pedido for login/OAuth (codex login, claude auth, etc.): execute o comando, imprima a URL de autorização assim que existir (texto puro, sem esperar o usuário terminar), e deixe o processo em background até o login concluir. A mesa abre o navegador automaticamente.',
+      'Nunca apague, limpe nem altere a pasta apps/data/ (projetos, sessão, pedidos).',
+    ],
+  });
 }
 
 export async function runCliBackend(
@@ -228,6 +213,7 @@ export async function runCliBackend(
   let waitingUserAction = false;
   let waitingPermission = false;
   let abortedForStall = false;
+  let abortedForMaxRun = false;
   let lastActivityAt = Date.now();
   const stdoutChunks: string[] = [];
   const stderrChunks: string[] = [];
@@ -237,6 +223,9 @@ export async function runCliBackend(
     typeof config.stallAbortMs === 'number' && config.stallAbortMs >= 0
       ? config.stallAbortMs
       : resolveCliStallAbortMs();
+  const maxRunMs = resolveCliMaxRunMs();
+  let settleExit: ((code: number | null) => void) | null = null;
+  let forceExitTimer: ReturnType<typeof setTimeout> | null = null;
 
   const pushProgress = async (progress: AgentProgress) => {
     latestProgress = progress;
@@ -252,11 +241,16 @@ export async function runCliBackend(
   };
 
   const killChild = (signal: NodeJS.Signals = 'SIGTERM') => {
-    try {
-      child.kill(signal);
-    } catch {
-      // ignore
-    }
+    killProcessTree(child.pid, signal);
+  };
+
+  /** Se o kill não emitir `close` (árvore Windows / zombie), força o fim do await. */
+  const scheduleForceExit = () => {
+    if (forceExitTimer) return;
+    forceExitTimer = setTimeout(() => {
+      killChild('SIGKILL');
+      settleExit?.(1);
+    }, FORCE_EXIT_AFTER_KILL_MS);
   };
 
   const noteOpenedUrls = async (urls: string[]) => {
@@ -286,7 +280,7 @@ export async function runCliBackend(
 
   // Heartbeat contínuo: status real mesmo após a 1ª saída (evita “parece travado”).
   const heartbeatTimer = setInterval(() => {
-    if (handle.cancelled || abortedForStall) return;
+    if (handle.cancelled || abortedForStall || abortedForMaxRun) return;
     if (waitingUserAction) return;
     const silentMs = Date.now() - lastActivityAt;
     if (silentMs < CLI_SILENCE_HINT_MS && sawOutput) return;
@@ -316,7 +310,34 @@ export async function runCliBackend(
   }, CLI_HEARTBEAT_EVERY_MS);
 
   const stallTimer = setInterval(() => {
-    if (handle.cancelled || abortedForStall || waitingUserAction) return;
+    if (
+      handle.cancelled ||
+      abortedForStall ||
+      abortedForMaxRun ||
+      waitingUserAction
+    ) {
+      return;
+    }
+
+    if (
+      maxRunMs > 0 &&
+      shouldAbortForStall(startedAt, Date.now(), maxRunMs)
+    ) {
+      abortedForMaxRun = true;
+      handle.cancelled = true;
+      eventCount += 1;
+      void pushProgress({
+        phase: `${config.label}: tempo máximo — interrompendo…`,
+        detail: latestProgress?.detail ?? null,
+        toolName: config.id,
+        lastEventAt: new Date().toISOString(),
+        eventCount,
+      });
+      killChild();
+      scheduleForceExit();
+      return;
+    }
+
     const limit = waitingPermission
       ? Math.min(
           stallAbortMs || DEFAULT_CLI_PERMISSION_STALL_MS,
@@ -338,6 +359,7 @@ export async function runCliBackend(
       eventCount,
     });
     killChild();
+    scheduleForceExit();
   }, CLI_STALL_CHECK_EVERY_MS);
 
   const taskLogPoller = setInterval(() => {
@@ -348,11 +370,20 @@ export async function runCliBackend(
     });
   }, 2_000);
 
+  // Parar na UI: se a árvore não morrer, o await de `close` não pode ficar eterno.
+  const cancelWatch = setInterval(() => {
+    if (!handle.cancelled) return;
+    scheduleForceExit();
+  }, CLI_STALL_CHECK_EVERY_MS);
+
   const onLine = async (stream: 'stdout' | 'stderr', line: string) => {
     const trimmed = line.trim();
     if (!trimmed) return;
     sawOutput = true;
-    markActivity();
+    // Keepalives (rate_limit / system hooks) não renovam o stall.
+    if (!isCliKeepaliveLine(stream, trimmed)) {
+      markActivity();
+    }
     eventCount += 1;
 
     const convMatch = trimmed.match(
@@ -468,7 +499,9 @@ export async function runCliBackend(
       }
       if (buffer.trim() && parts.length === 0) {
         const peek = buffer.trim();
-        markActivity();
+        if (!isCliKeepaliveLine(stream, peek)) {
+          markActivity();
+        }
         eventCount += 1;
         void pushProgress({
           phase: `${config.label} em execução…`,
@@ -491,6 +524,12 @@ export async function runCliBackend(
   attachReader('stderr', child.stderr, stderrChunks);
 
   const exitCode = await new Promise<number | null>((resolve) => {
+    let settled = false;
+    settleExit = (code) => {
+      if (settled) return;
+      settled = true;
+      resolve(code);
+    };
     child.on('error', async (error) => {
       await pushProgress({
         phase: `${config.label} falhou ao iniciar`,
@@ -499,18 +538,31 @@ export async function runCliBackend(
         lastEventAt: new Date().toISOString(),
         eventCount: eventCount + 1,
       });
-      resolve(1);
+      settleExit?.(1);
     });
-    child.on('close', (code) => resolve(code));
+    child.on('close', (code) => settleExit?.(code));
   });
 
   clearInterval(heartbeatTimer);
   clearInterval(stallTimer);
   clearInterval(taskLogPoller);
+  clearInterval(cancelWatch);
+  if (forceExitTimer) clearTimeout(forceExitTimer);
   const cancelled = unregisterActiveCli(orderId);
 
   // Última chance: URL só no resumo final.
   userActions.openFromText(stdoutChunks.join('') + '\n' + stderrChunks.join(''));
+
+  if (abortedForMaxRun) {
+    return {
+      ok: false,
+      stalled: true,
+      summary: cliMaxRunAbortMessage(
+        maxRunMs || DEFAULT_CLI_MAX_RUN_MS,
+        config.label,
+      ),
+    };
+  }
 
   if (abortedForStall) {
     return {
@@ -615,11 +667,14 @@ export async function cancelCliBackend(orderId: string): Promise<boolean> {
   const handle = active.get(orderId);
   if (!handle) return false;
   handle.cancelled = true;
-  try {
-    handle.child.kill('SIGTERM');
-  } catch {
-    // ignore
-  }
+  killProcessTree(handle.child.pid, 'SIGTERM');
+  // Escala para force se o CLI (e Bash filho) não morrerem.
+  const pid = handle.child.pid;
+  setTimeout(() => {
+    const still = active.get(orderId);
+    if (!still || still.child !== handle.child) return;
+    killProcessTree(pid, 'SIGKILL');
+  }, FORCE_EXIT_AFTER_KILL_MS);
   return true;
 }
 

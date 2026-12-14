@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { guardPushArgv } from './git-push-guard.js';
 import { isGitRepo } from './git-undo.js';
 
 const execFileAsync = promisify(execFile);
@@ -204,6 +205,17 @@ export async function runGitArgv(
       code: 1,
       stdout: '',
       stderr: validated.error,
+    };
+  }
+
+  const pushGuard = await guardPushArgv(cwd, validated.argv);
+  if (pushGuard && !pushGuard.ok) {
+    return {
+      ok: false,
+      command,
+      code: 1,
+      stdout: '',
+      stderr: pushGuard.reason,
     };
   }
 

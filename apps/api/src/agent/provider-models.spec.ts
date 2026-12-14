@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   cliModelFlags,
+  cliModelFlagsForCatalog,
   groupModelsByEffort,
   listProviderModels,
   parseAgyModelsOutput,
   parseClaudeModelCatalog,
+  sanitizePreferredSelection,
 } from './provider-models.js';
 
 describe('provider-models', () => {
@@ -139,5 +141,73 @@ Aguardando a sua resposta sobre o que 'models' significa aqui.
       model: null,
       effort: null,
     });
+  });
+
+  it('sanitizePreferredSelection remove effort de modelo sem o param', () => {
+    const models = [
+      { id: 'claude-sonnet-3-5', displayName: 'Claude Sonnet 3.5' },
+      {
+        id: 'gemini-4-neon',
+        displayName: 'Gemini 4 Neon',
+        parameters: [
+          {
+            id: 'effort',
+            values: [
+              { value: 'low' },
+              { value: 'medium' },
+              { value: 'high' },
+            ],
+          },
+        ],
+      },
+    ];
+    expect(
+      sanitizePreferredSelection(
+        {
+          id: 'claude-sonnet-3-5',
+          params: [{ id: 'effort', value: 'high' }],
+        },
+        models,
+      ),
+    ).toEqual({ id: 'claude-sonnet-3-5' });
+    expect(
+      sanitizePreferredSelection(
+        {
+          id: 'gemini-4-neon',
+          params: [{ id: 'effort', value: 'high' }],
+        },
+        models,
+      ),
+    ).toEqual({
+      id: 'gemini-4-neon',
+      params: [{ id: 'effort', value: 'high' }],
+    });
+    expect(
+      sanitizePreferredSelection({ id: 'modelo-fantasma' }, models),
+    ).toBeNull();
+  });
+
+  it('cliModelFlagsForCatalog não manda --effort fora do catálogo', () => {
+    const models = [
+      { id: 'claude-sonnet-3-5', displayName: 'Claude Sonnet 3.5' },
+    ];
+    expect(
+      cliModelFlagsForCatalog(
+        {
+          id: 'claude-sonnet-3-5',
+          params: [{ id: 'effort', value: 'high' }],
+        },
+        models,
+      ),
+    ).toEqual({ model: 'claude-sonnet-3-5', effort: null });
+    expect(
+      cliModelFlagsForCatalog(
+        {
+          id: 'modelo-fantasma',
+          params: [{ id: 'effort', value: 'high' }],
+        },
+        models,
+      ),
+    ).toEqual({ model: 'modelo-fantasma', effort: null });
   });
 });

@@ -1,29 +1,40 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import path from 'node:path';
-import { resolveDataDir } from '../data-dir.js';
+import { Injectable, Optional } from '@nestjs/common';
+import {
+  JsonFileStore,
+  JsonFileStoreFactory,
+} from '../storage/json-file.store.js';
 import type { Project } from './project.types.js';
 
-function dataFilePath(): string {
-  return path.join(resolveDataDir(), 'projects.json');
+function parseProjects(raw: string): Project[] {
+  const parsed = JSON.parse(raw) as Project[];
+  return Array.isArray(parsed) ? parsed : [];
 }
 
+@Injectable()
 export class ProjectsStore {
-  async readAll(): Promise<Project[]> {
-    try {
-      const raw = await readFile(dataFilePath(), 'utf8');
-      const parsed = JSON.parse(raw) as Project[];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch (error) {
-      const err = error as NodeJS.ErrnoException;
-      if (err.code === 'ENOENT') {
-        return [];
-      }
-      throw error;
-    }
+  private readonly file: JsonFileStore<Project[]>;
+
+  constructor(
+    @Optional() factory: JsonFileStoreFactory = new JsonFileStoreFactory(),
+  ) {
+    this.file = factory.create<Project[]>({
+      filename: 'projects.json',
+      defaultValue: () => [],
+      parse: parseProjects,
+    });
   }
 
-  async writeAll(projects: Project[]): Promise<void> {
-    await mkdir(resolveDataDir(), { recursive: true });
-    await writeFile(dataFilePath(), JSON.stringify(projects, null, 2), 'utf8');
+  readAll(): Promise<Project[]> {
+    return this.file.read();
+  }
+
+  writeAll(projects: Project[]): Promise<void> {
+    return this.file.write(projects);
+  }
+
+  update(
+    mutator: (projects: Project[]) => Project[] | Promise<Project[]>,
+  ): Promise<Project[]> {
+    return this.file.update(mutator);
   }
 }

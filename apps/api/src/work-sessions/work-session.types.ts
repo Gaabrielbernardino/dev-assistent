@@ -12,6 +12,11 @@ export type WorkSession = {
    * @deprecated Preferir `providerSessionId`. Mantido espelhado para clientes antigos.
    */
   cursorAgentId: string | null;
+  /**
+   * Resumo acumulado da sessão (continuidade do harness sem Agent.resume).
+   * Atualizado a cada pedido `done`; handoff em create; null após reset.
+   */
+  contextSummary: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -19,4 +24,9 @@ export type WorkSession = {
 export type CreateWorkSessionDto = {
   projectSlug: string;
   title?: string;
+  /**
+   * Se true (default), herda `contextSummary` da sessão ativa do mesmo projeto.
+   * reset-context passa false para zerar de verdade.
+   */
+  inheritContext?: boolean;
 };
