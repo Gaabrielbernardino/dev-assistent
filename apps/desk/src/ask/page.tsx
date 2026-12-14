@@ -160,6 +160,29 @@ function sourceLabel(source: Order["source"] | undefined): string {
   return "texto";
 }
 
+/** Plano em uso real nesta sessão — não conta objetivo órfão com passo “rodando” e pedidos já feitos. */
+function isBuildGoalInActiveUse(goal: BuildGoal, sessionOrders: Order[]): boolean {
+  if (goal.status === "awaiting_plan_confirmation") return true;
+  if (goal.status !== "active") return false;
+  const byId = new Map(sessionOrders.map((order) => [order.id, order]));
+  return goal.steps.some((step) => {
+    if (step.status !== "running" && step.status !== "needs_confirmation") {
+      return false;
+    }
+    if (step.orderIds.length === 0) return true;
+    return step.orderIds.some((id) => {
+      const order = byId.get(id);
+      // Pedido ainda não chegou no histórico (advance / continuidade) — conta como vivo.
+      if (!order) return true;
+      return (
+        order.status === "running" ||
+        order.status === "needs_confirmation" ||
+        order.status === "accepted_stub"
+      );
+    });
+  });
+}
+
 const OPEN_PROJECT_TABS_KEY = "desk.openProjectTabs";
 const PROJECT_TAB_MEMORY_KEY = "desk.projectTabMemory";
 
@@ -272,6 +295,22 @@ function AskPageContent() {
   const [buildLoading, setBuildLoading] = useState(false);
   const { widthPx: historyWidthPx, setWidth: setHistoryWidthPx } =
     useHistoryWidth();
+  const [filesCollapsed, setFilesCollapsed] = useState(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return localStorage.getItem("desk.filesPanelCollapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setFilesPanelCollapsed = (next: boolean) => {
+    setFilesCollapsed(next);
+    try {
+      localStorage.setItem("desk.filesPanelCollapsed", next ? "1" : "0");
+    } catch {
+      // ignore
+    }
+  };
   const [session, setSession] = useState<DeskSession | null>(null);
   const [busy, setBusy] = useState(false);
   const [deskBooting, setDeskBooting] = useState(true);
@@ -500,8 +539,17 @@ function AskPageContent() {
     }
   }
 
-  function onInboxConfirm(item: OrderInboxItem) {
+  /** Foca uma solicitação; se for passo do plano e Construir estiver aberto, mantém a árvore. */
+  function focusOrder(item: Order) {
+    const goalId = item.buildStepRef?.goalId;
+    if (buildOpenRef.current && goalId) {
+      setBuildFocusId(goalId);
+    }
     setOrder(item);
+  }
+
+  function onInboxConfirm(item: OrderInboxItem) {
+    focusOrder(item);
     setSidebarTab("history");
     setConfirmProjectSlug(
       item.projectSlug || session?.activeProjectSlug || "",
@@ -902,7 +950,7 @@ function AskPageContent() {
     );
     if (!child) return;
     pendingFailoverFocusRef.current = null;
-    setOrder(child);
+    focusOrder(child);
     void refreshSession();
   }, [history]);
 
@@ -985,16 +1033,18 @@ function AskPageContent() {
   buildOpenRef.current = buildOpen;
   const buildFocusIdRef = useRef(buildFocusId);
   buildFocusIdRef.current = buildFocusId;
-  /** Evita fechar Construir ao focar solicitação criada pela própria continuidade do plano. */
+  /**
+   * Troca de solicitação (continuidade, advance, autofoco) NÃO fecha o Construir.
+   * Só sai por ação explícita (FAB, “ver solicitação”, nova sessão, etc.).
+   */
   const keepBuildOnOrderFocusRef = useRef(false);
   useEffect(() => {
     if (focusedOrderId && focusedOrderId !== lastFocusedOrderIdRef.current) {
-      const keep =
-        keepBuildOnOrderFocusRef.current ||
-        (buildOpenRef.current && Boolean(order?.buildStepRef));
       keepBuildOnOrderFocusRef.current = false;
-      if (!keep) {
-        setBuildOpen(false);
+      // Mantém o plano focado se a solicitação nova for de um passo do build.
+      const goalId = order?.buildStepRef?.goalId;
+      if (buildOpenRef.current && goalId) {
+        setBuildFocusId(goalId);
       }
       // Diff/lista de arquivos é por solicitação — limpa seleção da solicitação anterior.
       setSelectedDiffPath(null);
@@ -1003,7 +1053,7 @@ function AskPageContent() {
       setProjectFileReturnToDiff(false);
     }
     lastFocusedOrderIdRef.current = focusedOrderId;
-  }, [focusedOrderId, order?.buildStepRef]);
+  }, [focusedOrderId, order?.buildStepRef?.goalId]);
 
   const hasRunningBuildGoal = (buildGoals ?? []).some(
     (goal) => goal.status === "active",
@@ -1530,9 +1580,47 @@ function AskPageContent() {
       setBuildGoals((prev) =>
         (prev ?? []).map((g) => (g.id === updated.id ? updated : g)),
       );
+      if (buildFocusId === updated.id) {
+        setBuildFocusId(null);
+      }
       void refreshHistory();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao cancelar o objetivo");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onBuildCancelAll() {
+    const open = (buildGoals ?? []).filter(
+      (g) =>
+        g.status === "active" || g.status === "awaiting_plan_confirmation",
+    );
+    if (open.length === 0) return;
+    const ok = window.confirm(
+      open.length === 1
+        ? `Cancelar o plano “${open[0]!.title}”?\n\nSolicitações em execução desse objetivo serão interrompidas.`
+        : `Cancelar todos os ${open.length} planos abertos?\n\nSolicitações em execução desses objetivos serão interrompidas.`,
+    );
+    if (!ok) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const updatedList: BuildGoal[] = [];
+      for (const goal of open) {
+        updatedList.push(await cancelBuildGoal(goal.id));
+      }
+      const byId = new Map(updatedList.map((g) => [g.id, g]));
+      setBuildGoals((prev) =>
+        (prev ?? []).map((g) => byId.get(g.id) ?? g),
+      );
+      setBuildFocusId(null);
+      void refreshHistory();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao cancelar os planos",
+      );
+      void refreshBuildGoals(sessionsProjectSlug);
     } finally {
       setBusy(false);
     }
@@ -1580,7 +1668,23 @@ function AskPageContent() {
       keepBuildOnOrderFocusRef.current = true;
       setBuildOpen(true);
       setBuildFocusId(continuation.buildStepRef?.goalId ?? buildFocusId);
-      // Atualiza a solicitação em foco sem sair do Construir (efeito de foco respeita o flag).
+      // Histórico otimista: evita efeito “fantasma” limpar o foco antes do refresh.
+      setHistory((prev) => {
+        const withoutParent = prev.map((item) =>
+          item.id === orderId
+            ? {
+                ...item,
+                status: "done" as const,
+                executionState: "finished" as const,
+                message: "Respostas enviadas — etapa continua.",
+                updatedAt: continuation.createdAt,
+              }
+            : item,
+        );
+        const withoutDup = withoutParent.filter((item) => item.id !== continuation.id);
+        return [continuation, ...withoutDup].slice(0, 80);
+      });
+      // Atualiza a solicitação em foco sem sair do Construir.
       setOrder(continuation);
       lastFocusedOrderIdRef.current = continuation.id;
       void refreshBuildGoals(
@@ -2063,6 +2167,8 @@ function AskPageContent() {
       });
       didInitialAutoFocusRef.current = true;
       setOrder(pickAutoFocusOrder(items));
+      setBuildFocusId(null);
+      setBuildOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao criar sessão");
     } finally {
@@ -2884,6 +2990,25 @@ function AskPageContent() {
     });
   }, [history, searchParams, session]);
 
+  // Objetivo órfão (passo “rodando” sem solicitação viva) → limpa foco → boas-vindas.
+  // Com Construir aberto, não limpa: a troca de etapa deixa um gap em que o pedido
+  // novo ainda não está na fila e derrubar o foco manda o usuário de volta ao Ask/welcome.
+  useEffect(() => {
+    if (!buildFocusId || !buildGoals) return;
+    if (buildOpenRef.current) return;
+    const focused = buildGoals.find((goal) => goal.id === buildFocusId);
+    if (!focused) {
+      setBuildFocusId(null);
+      return;
+    }
+    if (
+      focused.status === "active" &&
+      !isBuildGoalInActiveUse(focused, filteredQueue)
+    ) {
+      setBuildFocusId(null);
+    }
+  }, [buildFocusId, buildGoals, filteredQueue]);
+
   const datedQueue = useMemo(
     () => groupOrdersByDay(filteredQueue),
     [filteredQueue],
@@ -2939,7 +3064,7 @@ function AskPageContent() {
       (!didInitialAutoFocusRef.current ? filteredQueue[0] : null);
     if (preferred) {
       didInitialAutoFocusRef.current = true;
-      setOrder(preferred);
+      focusOrder(preferred);
     }
   }, [filteredQueue, order, historyLoading]);
 
@@ -3221,8 +3346,10 @@ function AskPageContent() {
         className={`relative z-0 grid min-h-0 w-full flex-1 grid-cols-[minmax(0,1fr)] lg:grid-rows-1 ${
           !hasDeskProject
             ? "grid-rows-[minmax(0,1fr)]"
-            : order && !showProjectBootstrap && !buildOpen
-              ? "grid-rows-[minmax(0,0.7fr)_minmax(0,1fr)_minmax(12rem,0.7fr)] lg:grid-cols-[var(--desk-history-w)_minmax(0,1fr)_minmax(220px,18rem)]"
+            : !showProjectBootstrap
+              ? filesCollapsed
+                ? "grid-rows-[minmax(0,0.7fr)_minmax(0,1fr)_auto] lg:grid-cols-[var(--desk-history-w)_minmax(0,1fr)_2.75rem]"
+                : "grid-rows-[minmax(0,0.7fr)_minmax(0,1fr)_minmax(12rem,0.7fr)] lg:grid-cols-[var(--desk-history-w)_minmax(0,1fr)_minmax(220px,18rem)]"
               : "grid-rows-[minmax(0,0.95fr)_minmax(0,1.1fr)] lg:grid-cols-[var(--desk-history-w)_minmax(0,1fr)]"
         }`}
         style={
@@ -3422,7 +3549,7 @@ function AskPageContent() {
                 projects={projects}
                 selectedId={order?.id}
                 busy={busy}
-                onSelect={(item) => setOrder(item)}
+                onSelect={(item) => focusOrder(item)}
                 onConfirm={(item) => onInboxConfirm(item)}
                 onReject={(item) => void onInboxReject(item)}
                 onDefer={(item) => void onInboxDefer(item)}
@@ -3463,7 +3590,7 @@ function AskPageContent() {
                             <li key={item.id}>
                               <button
                                 type="button"
-                                onClick={() => setOrder(item)}
+                                onClick={() => focusOrder(item)}
                                 aria-current={selected || undefined}
                                 className="ui-row px-2.5 py-2"
                               >
@@ -3583,8 +3710,7 @@ function AskPageContent() {
               projectLabel={deskProjectLabel ?? "este projeto"}
               busy={busy}
               onCancel={(goal) => void onBuildCancel(goal)}
-              onOpenOrder={(orderId) => void onBuildOpenOrder(orderId)}
-              onPickExample={(text) => setUtterance(text)}
+              onCancelAll={() => void onBuildCancelAll()}
               onAcceptStageSuggestion={(goal) => {
                 if (!goal.stageSuggestion) return;
                 void (async () => {
@@ -4227,12 +4353,16 @@ function AskPageContent() {
             </>
           )}
         </section>
-        {hasDeskProject && order && !showProjectBootstrap && !buildOpen ? (
+        {hasDeskProject && !showProjectBootstrap ? (
           <OrderFilesPanel
             order={order}
-            projectSlug={sessionsProjectSlug || order.projectSlug}
+            projectSlug={
+              sessionsProjectSlug || order?.projectSlug || deskProject?.slug
+            }
             selectedPath={selectedProjectFile ?? selectedDiffPath}
             refreshKey={filesRefreshKey}
+            collapsed={filesCollapsed}
+            onCollapsedChange={setFilesPanelCollapsed}
             onSelectPath={(path) => {
               if (!path) {
                 setSelectedDiffPath(null);
@@ -4284,6 +4414,16 @@ function AskPageContent() {
                 return;
               }
               setSelectedDiffPath(null);
+              // Retoma só plano em uso real; senão boas-vindas (sem steps órfãos).
+              const resume =
+                (buildGoals ?? []).find(
+                  (g) => g.status === "awaiting_plan_confirmation",
+                ) ??
+                (buildGoals ?? []).find((g) =>
+                  isBuildGoalInActiveUse(g, filteredQueue),
+                ) ??
+                null;
+              setBuildFocusId(resume?.id ?? null);
               setBuildOpen(true);
               void refreshBuildGoals();
             }}

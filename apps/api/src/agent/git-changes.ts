@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFile, rm } from 'node:fs/promises';
+import { copyFile, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -12,6 +12,13 @@ const execFileAsync = promisify(execFile);
 export const MAX_CHANGED_FILES = 500;
 /** Teto do patch de um arquivo enviado para a UI (arquivo completo com -U alto). */
 export const MAX_FILE_DIFF_BYTES = 1024 * 1024;
+/**
+ * Arquivos ignorados (ex.: `.env`) entram no snapshot só até este tamanho —
+ * evita engolir binários grandes; pastas ignoradas (`node_modules/`) ficam de fora.
+ */
+export const MAX_IGNORED_SNAPSHOT_BYTES = 2 * 1024 * 1024;
+/** Quantos paths por `git add -f` (limite de argv no Windows). */
+const IGNORED_ADD_BATCH = 40;
 
 export type ChangedFileStatus =
   | 'added'
@@ -66,8 +73,53 @@ async function git(
 }
 
 /**
- * Árvore git do working tree atual (inclui untracked não ignorados) SEM tocar
- * no index real: usa um index temporário semeado com o index do repositório.
+ * Arquivos ignorados individuais (fora de pastas ignoradas em massa).
+ * `git status --ignored` lista `!! .env` e `!! node_modules/` — só os arquivos
+ * entram no snapshot (senão o painel da solicitação some mudanças em `.env`).
+ */
+async function listIgnoredFilePaths(cwd: string): Promise<string[]> {
+  const result = await git(cwd, [
+    'status',
+    '--porcelain=v1',
+    '-z',
+    '--ignored',
+    '--untracked-files=normal',
+  ]);
+  if (result.code !== 0) return [];
+
+  const paths: string[] = [];
+  for (const token of result.stdout.split('\0')) {
+    if (!token.startsWith('!! ')) continue;
+    const filePath = token.slice(3);
+    // Pastas ignoradas terminam com `/` (node_modules/, dist/, …).
+    if (!filePath || filePath.endsWith('/')) continue;
+    paths.push(filePath);
+  }
+  return paths;
+}
+
+async function filterIgnoredForSnapshot(
+  cwd: string,
+  paths: string[],
+): Promise<string[]> {
+  const kept: string[] = [];
+  for (const filePath of paths) {
+    try {
+      const info = await stat(path.join(cwd, filePath));
+      if (!info.isFile()) continue;
+      if (info.size > MAX_IGNORED_SNAPSHOT_BYTES) continue;
+      kept.push(filePath);
+    } catch {
+      // sumiu entre o status e o stat — ignora
+    }
+  }
+  return kept;
+}
+
+/**
+ * Árvore git do working tree atual (tracked + untracked + arquivos ignorados
+ * individuais, ex. `.env`) SEM tocar no index real: usa um index temporário
+ * semeado com o index do repositório. Pastas ignoradas em massa ficam de fora.
  */
 export async function captureWorktreeTree(
   cwd: string,
@@ -88,6 +140,20 @@ export async function captureWorktreeTree(
     const env = { GIT_INDEX_FILE: tmpIndex };
     const add = await git(cwd, ['add', '-A'], env);
     if (add.code !== 0) return null;
+
+    const ignored = await filterIgnoredForSnapshot(
+      cwd,
+      await listIgnoredFilePaths(cwd),
+    );
+    for (let i = 0; i < ignored.length; i += IGNORED_ADD_BATCH) {
+      const batch = ignored.slice(i, i + IGNORED_ADD_BATCH);
+      const forced = await git(cwd, ['add', '-f', '--', ...batch], env);
+      if (forced.code !== 0) {
+        // Um path problemático não deve derrubar o snapshot inteiro.
+        continue;
+      }
+    }
+
     const tree = await git(cwd, ['write-tree'], env);
     const sha = tree.stdout.trim();
     return tree.code === 0 && sha ? sha : null;

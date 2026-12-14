@@ -2,15 +2,19 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
   Check,
-  CircleAlert,
+  ChevronDown,
+  ChevronRight,
   Code2,
   DraftingCompass,
   Eye,
   FileText,
   FlaskConical,
+  FolderGit2,
   GitBranch,
   LayoutTemplate,
+  LoaderCircle,
   Search,
+  ShieldCheck,
   Undo2,
   type LucideIcon,
 } from "lucide-react";
@@ -18,7 +22,6 @@ import type {
   BuildCapability,
   BuildGoal,
   BuildRecipe,
-  BuildStep,
 } from "@/lib/api";
 import { BuildPlanTree } from "./build-plan-tree";
 
@@ -32,12 +35,6 @@ const CAPABILITY: Record<BuildCapability, { label: string; icon: LucideIcon }> =
   git: { label: "Git", icon: GitBranch },
 };
 
-const EXAMPLES = [
-  "Quero um app de tarefas com login",
-  "Quero uma landing para o meu café",
-  "Quero um painel de vendas com gráficos",
-];
-
 function ago(iso: string): string {
   const diff = Math.max(0, Date.now() - new Date(iso).getTime());
   const min = Math.round(diff / 60_000);
@@ -46,10 +43,6 @@ function ago(iso: string): string {
   const h = Math.round(min / 60);
   if (h < 24) return `${h} h`;
   return `${Math.round(h / 24)} d`;
-}
-
-function isOpen(goal: BuildGoal) {
-  return goal.status === "awaiting_plan_confirmation" || goal.status === "active";
 }
 
 function summaryLine(goal: BuildGoal): string {
@@ -134,130 +127,9 @@ function ActionCard({
   );
 }
 
-function InsetBox({
-  icon,
-  label,
-  children,
-  footnote,
-}: {
-  icon: ReactNode;
-  label: string;
-  children: ReactNode;
-  footnote?: string | null;
-}) {
+function isCancellablePlan(goal: BuildGoal): boolean {
   return (
-    <div className="rounded-xl border border-line bg-surface/70 px-3.5 py-3">
-      <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-fg-muted">
-        {icon}
-        {label}
-      </p>
-      {children}
-      {footnote ? (
-        <p className="mt-2.5 text-xs leading-relaxed text-fg-muted">{footnote}</p>
-      ) : null}
-    </div>
-  );
-}
-
-function StepCards({
-  goal,
-  busy,
-  onOpenOrder,
-}: {
-  goal: BuildGoal;
-  busy?: boolean;
-  onOpenOrder: (orderId: string) => void;
-}) {
-  const actionable = goal.steps.filter(
-    (s) =>
-      s.status === "needs_confirmation" ||
-      s.status === "failed" ||
-      s.status === "running",
-  );
-  // C24: passos que compartilham o mesma solicitação (alto impacto agrupado) viram um card.
-  const cards: BuildStep[][] = [];
-  const seenOrders = new Set<string>();
-  for (const s of actionable) {
-    const orderId = s.orderIds.at(-1);
-    if (orderId) {
-      if (seenOrders.has(orderId)) continue;
-      seenOrders.add(orderId);
-      cards.push(actionable.filter((other) => other.orderIds.at(-1) === orderId));
-    } else {
-      cards.push([s]);
-    }
-  }
-  return (
-    <>
-      {cards.map((group) => {
-        const s = group[0];
-        const orderId = s.orderIds.at(-1);
-        const crumb: Record<string, [string, "warning" | "danger" | "accent"]> = {
-          needs_confirmation: ["precisa do seu ok", "warning"],
-          failed: ["falhou", "danger"],
-          running: ["rodando agora", "accent"],
-        };
-        const [label, tone] = crumb[s.status];
-        const title =
-          group.length > 1
-            ? `Passos ${group.map((item) => item.index).join(" · ")} · alto impacto`
-            : `Passo ${s.index} · ${s.title}`;
-        return (
-          <ActionCard
-            key={orderId ?? s.id}
-            icon={<StepIcon capability={s.capability} />}
-            title={title}
-            meta={ago(goal.updatedAt)}
-            crumb={[goal.projectSlug, label]}
-            crumbTone={tone}
-            actions={
-              orderId ? (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onOpenOrder(orderId)}
-                  className={`ui-btn ui-btn-sm ${
-                    s.status === "running" ? "ui-btn-secondary" : "ui-btn-primary"
-                  }`}
-                >
-                  {s.status === "needs_confirmation"
-                    ? "Revisar e confirmar"
-                    : s.status === "failed"
-                      ? "Ver falha"
-                      : "Acompanhar"}
-                  <ArrowUpRight size={14} aria-hidden />
-                </button>
-              ) : null
-            }
-          >
-            <InsetBox
-              icon={<CircleAlert size={13} aria-hidden />}
-              label="O que vai acontecer"
-              footnote={
-                group.length > 1
-                  ? "Recusar cancela o grupo inteiro."
-                  : s.limitsSummary
-              }
-            >
-              {group.length > 1 ? (
-                <ol className="space-y-1.5">
-                  {group.map((item) => (
-                    <li key={item.id} className="flex gap-2.5 text-sm leading-snug">
-                      <span className="w-4 shrink-0 text-right tabular-nums text-fg-muted">
-                        {item.index}
-                      </span>
-                      <span className="text-fg">{item.effectSummary}</span>
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p className="text-sm leading-relaxed text-fg">{s.effectSummary}</p>
-              )}
-            </InsetBox>
-          </ActionCard>
-        );
-      })}
-    </>
+    goal.status === "active" || goal.status === "awaiting_plan_confirmation"
   );
 }
 
@@ -269,8 +141,7 @@ export function BuildView({
   busy,
   composer,
   onCancel,
-  onOpenOrder,
-  onPickExample,
+  onCancelAll,
   onAcceptStageSuggestion,
   recipes,
   onApplyRecipe,
@@ -285,8 +156,8 @@ export function BuildView({
   busy?: boolean;
   composer: ReactNode;
   onCancel: (goal: BuildGoal) => void;
-  onOpenOrder: (orderId: string) => void;
-  onPickExample: (text: string) => void;
+  /** Cancela todos os planos abertos (ativos / aguardando confirmação). */
+  onCancelAll?: () => void;
   onAcceptStageSuggestion?: (goal: BuildGoal) => void;
   /** Solicitação digitado; plano só depois da escolha de metodologia no composer. */
   pendingBuildUtterance?: string | null;
@@ -304,14 +175,17 @@ export function BuildView({
     if (pendingBuildUtterance) setShowStart(true);
   }, [pendingBuildUtterance]);
   const all = goals ?? [];
+  // Só mostra etapas com foco explícito (plano novo / retomado) — não auto-abre objetivo órfão.
   const goal =
     pendingBuildUtterance || showStart
       ? null
       : (all.find((g) => g.id === selectedId) ??
         all.find((g) => g.id === focusGoalId) ??
-        all.find(isOpen) ??
         null);
+  const welcomeOnly = !goal && !pendingBuildUtterance;
   const others = all.filter((g) => g.id !== goal?.id).slice(0, 6);
+  const openPlans = all.filter(isCancellablePlan);
+  const canCancelAll = Boolean(onCancelAll) && openPlans.length > 0;
 
   function openGoal(id: string) {
     setShowStart(false);
@@ -327,53 +201,47 @@ export function BuildView({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto">
         {!goal ? (
-          <div className="mx-auto flex w-full max-w-5xl flex-col px-8 pb-40 pt-14 sm:px-12 lg:px-16 animate-[rise_420ms_cubic-bezier(0.16,1,0.3,1)_both]">
-            <header className="min-w-0 max-w-3xl">
+          <div className="mx-auto flex w-full max-w-7xl flex-col px-8 pb-6 pt-[clamp(1.25rem,5vh,3.5rem)] sm:px-12 lg:px-16 motion-safe:animate-[rise_420ms_cubic-bezier(0.16,1,0.3,1)_both]">
+            <header className="min-w-0">
               {pendingBuildUtterance ? (
                 <>
-                  <p className="text-xs text-fg-muted">
-                    Solicitação em {projectLabel} — resposta no campo abaixo
-                  </p>
-                  <h1 className="mt-2 text-[2rem] font-light leading-[1.1] tracking-[-0.03em] text-fg text-balance sm:text-[2.35rem]">
+                  <ProjectChip label={projectLabel} />
+                  <h1 className="mt-4 text-2xl font-medium leading-tight tracking-[-0.02em] text-fg text-balance sm:text-[1.75rem]">
                     {pendingBuildUtterance}
                   </h1>
+                  <p
+                    role="status"
+                    className="mt-3 flex items-center gap-2 text-sm text-fg-muted"
+                  >
+                    <span aria-hidden className="relative flex h-2 w-2">
+                      <span className="absolute inline-flex h-full w-full rounded-full bg-accent/60 motion-safe:animate-ping" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
+                    </span>
+                    Aguardando sua escolha de como organizar as etapas — responda
+                    no campo abaixo.
+                  </p>
                 </>
               ) : (
                 <>
-                  <h1 className="text-[2.5rem] font-light leading-[1.05] tracking-[-0.03em] text-fg text-balance sm:text-[2.85rem]">
-                    O que vamos construir
-                    <span className="block text-fg-muted">
-                      em {projectLabel}?
+                  <ProjectChip label={projectLabel} />
+                  <h1 className="mt-4 text-3xl font-semibold leading-[1.1] tracking-[-0.03em] text-fg text-balance sm:text-[2.25rem]">
+                    {welcomeOnly ? "Bem-vindo" : "O que vamos construir"}
+                    <span className="block font-normal text-fg-muted">
+                      {welcomeOnly ? `a ${projectLabel}` : `em ${projectLabel}?`}
                     </span>
                   </h1>
-                  <p className="mt-4 max-w-[52ch] text-[15px] leading-relaxed text-fg-muted">
-                    Descreva o resultado no campo abaixo. Eu pergunto ali mesmo
-                    como organizar as etapas antes de montar o plano.
+                  <p className="mt-3 max-w-[58ch] text-sm leading-relaxed text-fg-muted sm:text-[15px]">
+                    {welcomeOnly
+                      ? "Descreva o que quer construir no campo abaixo ou parta de um modelo."
+                      : "Descreva o resultado no campo abaixo ou parta de um modelo. Antes de montar o plano, eu pergunto como organizar as etapas."}
                   </p>
+                  <HowItWorks />
                 </>
               )}
             </header>
 
-            {!pendingBuildUtterance ? (
-              loading && !goals ? (
-                <p className="mt-10 text-xs text-fg-muted">Carregando…</p>
-              ) : (
-                <div className="mt-8 space-y-3">
-                  <ul className="flex flex-wrap gap-2" aria-label="Exemplos">
-                    {EXAMPLES.map((text) => (
-                      <li key={text}>
-                        <button
-                          type="button"
-                          onClick={() => onPickExample(text)}
-                          className="rounded-full border border-line bg-transparent px-3.5 py-1.5 text-left text-[13px] leading-snug text-fg-muted transition-[color,border-color,background-color] hover:border-line-strong hover:bg-surface hover:text-fg"
-                        >
-                          {text}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )
+            {!pendingBuildUtterance && loading && !goals && recipes.length === 0 ? (
+              <RecipeSkeleton />
             ) : null}
 
             {!pendingBuildUtterance ? (
@@ -384,174 +252,375 @@ export function BuildView({
               />
             ) : null}
 
+            {canCancelAll && !pendingBuildUtterance ? (
+              <div className="mt-8 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onCancelAll?.()}
+                  className="ui-btn ui-btn-ghost ui-btn-sm text-danger hover:text-danger"
+                >
+                  Cancelar todos os planos
+                  {openPlans.length > 1 ? ` (${openPlans.length})` : ""}
+                </button>
+                <span className="text-xs text-fg-muted">
+                  Encerra objetivos ativos e planos aguardando confirmação neste
+                  projeto.
+                </span>
+              </div>
+            ) : null}
+
             {!pendingBuildUtterance && others.length > 0 ? (
               <PastGoals goals={others} onSelect={openGoal} />
             ) : null}
           </div>
         ) : (
-          <div
-            className={`mx-auto grid w-full max-w-5xl gap-x-10 gap-y-6 px-8 pb-36 pt-8 sm:px-12 lg:px-16 ${
-              goal.status === "awaiting_plan_confirmation"
-                ? ""
-                : "lg:grid-cols-[minmax(0,1fr)_minmax(18rem,22rem)]"
-            }`}
-          >
-            <div className="min-w-0 lg:col-span-full">
-              <div className="mb-4 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={backToStart}
-                  className="ui-btn ui-btn-ghost ui-btn-sm"
-                >
-                  ← Novo objetivo
-                </button>
-                {goal.recipeId ? (
-                  <span className="rounded-full border border-line bg-surface/60 px-2.5 py-0.5 text-[11px] text-fg-muted">
-                    Receita · {goal.recipeId}
-                  </span>
-                ) : null}
-              </div>
-
-              <h1 className="text-lg font-medium leading-snug tracking-[-0.02em] text-fg text-balance sm:text-xl">
+          <div className="mx-auto grid w-full max-w-7xl gap-y-3 px-8 pb-6 pt-4 sm:px-12 lg:px-16">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 lg:col-span-full">
+              <button
+                type="button"
+                onClick={backToStart}
+                className="ui-btn ui-btn-ghost ui-btn-sm"
+              >
+                ← Novo objetivo
+              </button>
+              {goal.recipeId ? (
+                <span className="rounded-full border border-line bg-surface/60 px-2.5 py-0.5 text-[11px] text-fg-muted">
+                  Receita · {goal.recipeId}
+                </span>
+              ) : null}
+              <h1 className="min-w-0 flex-1 truncate text-sm font-medium tracking-[-0.02em] text-fg sm:text-base">
                 {goal.title}
                 <span className="font-normal text-fg-muted">
                   {" "}
                   · {goal.projectSlug}
                 </span>
               </h1>
-              <p className="mt-1.5 max-w-[56ch] text-[13px] leading-relaxed text-fg-muted">
+              <p className="w-full text-xs leading-snug text-fg-muted sm:w-auto sm:shrink-0">
                 {goal.status === "awaiting_plan_confirmation"
                   ? `${summaryLine(goal)} Responda no campo abaixo.`
                   : summaryLine(goal)}
               </p>
             </div>
 
-            <div className="min-w-0">
-              <BuildPlanTree goal={goal} onOpenOrder={onOpenOrder} />
+            <div className="min-w-0 lg:col-span-full">
+              <BuildPlanTree goal={goal} />
             </div>
 
-            {goal.status !== "awaiting_plan_confirmation" ? (
-              <aside className="min-w-0 space-y-4 lg:sticky lg:top-6 lg:self-start">
-                {goal.status === "active" ? (
-                  <>
-                    <StepCards
-                      goal={goal}
-                      busy={busy}
-                      onOpenOrder={onOpenOrder}
-                    />
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => onCancel(goal)}
-                        className="ui-btn ui-btn-ghost ui-btn-sm"
-                      >
-                        Cancelar objetivo
-                      </button>
-                    </div>
-                  </>
-                ) : null}
-
-                {goal.status === "active" &&
-                goal.stageSuggestion &&
-                onAcceptStageSuggestion ? (
-                  <ActionCard
-                    icon={
-                      <span
-                        aria-hidden
-                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface text-fg shadow-card"
-                      >
-                        <DraftingCompass size={14} strokeWidth={1.75} />
-                      </span>
-                    }
-                    title={`Avançar para ${goal.stageSuggestion.label}?`}
-                    crumb={[goal.projectSlug, "sugestão de etapa"]}
-                    crumbTone="accent"
-                    actions={
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => onAcceptStageSuggestion(goal)}
-                        className="ui-btn ui-btn-primary ui-btn-sm"
-                      >
-                        Sim, ir para {goal.stageSuggestion.label}
-                      </button>
-                    }
+            {goal.status === "active" ||
+            goal.status === "awaiting_plan_confirmation" ||
+            canCancelAll ? (
+              <div className="flex flex-wrap justify-end gap-2 lg:col-span-full">
+                {canCancelAll ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onCancelAll?.()}
+                    className="ui-btn ui-btn-ghost ui-btn-sm text-danger hover:text-danger"
                   >
-                    <p className="text-sm leading-relaxed text-fg-muted">
-                      {goal.stageSuggestion.reason}
-                    </p>
-                  </ActionCard>
+                    Cancelar todos os planos
+                    {openPlans.length > 1 ? ` (${openPlans.length})` : ""}
+                  </button>
                 ) : null}
-
-                {goal.status === "completed" ? (
-                  <ActionCard
-                    icon={
-                      <span
-                        aria-hidden
-                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-success/40 bg-success/10 text-success"
-                      >
-                        <Check size={14} />
-                      </span>
-                    }
-                    title="Objetivo concluído"
-                    meta={ago(goal.updatedAt)}
-                    crumb={[goal.projectSlug, "todos os passos feitos"]}
-                    crumbTone="success"
-                    actions={
-                      <button
-                        type="button"
-                        onClick={backToStart}
-                        className="ui-btn ui-btn-secondary ui-btn-sm"
-                      >
-                        Novo objetivo
-                      </button>
-                    }
+                {goal.status === "active" ||
+                goal.status === "awaiting_plan_confirmation" ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onCancel(goal)}
+                    className="ui-btn ui-btn-ghost ui-btn-sm"
                   >
-                    <p className="text-sm leading-relaxed text-fg-muted">
-                      Revise as mudanças antes de fazer commit: nada foi enviado
-                      ao repositório remoto.
-                    </p>
-                  </ActionCard>
+                    Cancelar objetivo
+                  </button>
                 ) : null}
+              </div>
+            ) : null}
 
-                {goal.status === "cancelled" ? (
-                  <ActionCard
-                    icon={
-                      <span
-                        aria-hidden
-                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface text-fg-muted shadow-card"
-                      >
-                        <Undo2 size={14} strokeWidth={1.75} />
-                      </span>
-                    }
-                    title="Objetivo cancelado"
-                    meta={ago(goal.updatedAt)}
-                    crumb={[goal.projectSlug, "nada mais vai rodar"]}
-                    crumbTone="muted"
-                    actions={
-                      <button
-                        type="button"
-                        onClick={backToStart}
-                        className="ui-btn ui-btn-primary ui-btn-sm"
-                      >
-                        Novo objetivo
-                      </button>
-                    }
-                  >
-                    <p className="text-sm leading-relaxed text-fg-muted">
-                      Este plano não avança. Comece outro objetivo ou escolha uma
-                      receita.
-                    </p>
-                  </ActionCard>
-                ) : null}
-              </aside>
+            {goal.status === "active" &&
+            goal.stageSuggestion &&
+            onAcceptStageSuggestion ? (
+              <div className="lg:col-span-full lg:max-w-md lg:justify-self-end">
+                <ActionCard
+                  icon={
+                    <span
+                      aria-hidden
+                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface text-fg shadow-card"
+                    >
+                      <DraftingCompass size={14} strokeWidth={1.75} />
+                    </span>
+                  }
+                  title={`Avançar para ${goal.stageSuggestion.label}?`}
+                  crumb={[goal.projectSlug, "sugestão de etapa"]}
+                  crumbTone="accent"
+                  actions={
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onAcceptStageSuggestion(goal)}
+                      className="ui-btn ui-btn-primary ui-btn-sm"
+                    >
+                      Sim, ir para {goal.stageSuggestion.label}
+                    </button>
+                  }
+                >
+                  <p className="text-sm leading-relaxed text-fg-muted">
+                    {goal.stageSuggestion.reason}
+                  </p>
+                </ActionCard>
+              </div>
+            ) : null}
+
+            {goal.status === "completed" ? (
+              <div className="lg:col-span-full lg:max-w-md">
+                <ActionCard
+                  icon={
+                    <span
+                      aria-hidden
+                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-success/40 bg-success/10 text-success"
+                    >
+                      <Check size={14} />
+                    </span>
+                  }
+                  title="Objetivo concluído"
+                  meta={ago(goal.updatedAt)}
+                  crumb={[goal.projectSlug, "todos os passos feitos"]}
+                  crumbTone="success"
+                  actions={
+                    <button
+                      type="button"
+                      onClick={backToStart}
+                      className="ui-btn ui-btn-secondary ui-btn-sm"
+                    >
+                      Novo objetivo
+                    </button>
+                  }
+                >
+                  <p className="text-sm leading-relaxed text-fg-muted">
+                    Revise as mudanças antes de fazer commit: nada foi enviado
+                    ao repositório remoto.
+                  </p>
+                </ActionCard>
+              </div>
+            ) : null}
+
+            {goal.status === "cancelled" ? (
+              <div className="lg:col-span-full lg:max-w-md">
+                <ActionCard
+                  icon={
+                    <span
+                      aria-hidden
+                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface text-fg-muted shadow-card"
+                    >
+                      <Undo2 size={14} strokeWidth={1.75} />
+                    </span>
+                  }
+                  title="Objetivo cancelado"
+                  meta={ago(goal.updatedAt)}
+                  crumb={[goal.projectSlug, "nada mais vai rodar"]}
+                  crumbTone="muted"
+                  actions={
+                    <button
+                      type="button"
+                      onClick={backToStart}
+                      className="ui-btn ui-btn-primary ui-btn-sm"
+                    >
+                      Novo objetivo
+                    </button>
+                  }
+                >
+                  <p className="text-sm leading-relaxed text-fg-muted">
+                    Este plano não avança. Comece outro objetivo ou escolha uma
+                    receita.
+                  </p>
+                </ActionCard>
+              </div>
             ) : null}
           </div>
         )}
       </div>
       {composer}
     </div>
+  );
+}
+
+/** Com grid de 3 cols há espaço; só colapsa se passar de ~2 linhas. */
+const RECIPES_COLLAPSED = 9;
+const RECIPES_FILTER_THRESHOLD = 9;
+
+function ProjectChip({ label }: { label: string }) {
+  return (
+    <span
+      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-line bg-surface/50 py-1 pl-2 pr-2.5 text-xs text-fg-muted"
+      title={label}
+    >
+      <FolderGit2 size={13} strokeWidth={1.75} aria-hidden />
+      <span className="truncate font-medium text-fg">{label}</span>
+      <span aria-hidden className="h-1 w-1 rounded-full bg-success" />
+      <span className="shrink-0">mesa pronta</span>
+    </span>
+  );
+}
+
+/** Fluxo em 3 passos: deixa explícito que nada roda antes do “sim”. */
+function HowItWorks() {
+  const steps = [
+    { n: 1, title: "Descreva", body: "Texto, anexo ou modelo" },
+    { n: 2, title: "Revise o plano", body: "Etapas antes de rodar" },
+    { n: 3, title: "Confirme", body: "Só começa após o seu sim" },
+  ];
+  return (
+    <ol
+      aria-label="Como funciona"
+      className="mt-4 grid gap-2 sm:grid-cols-3 sm:gap-3"
+    >
+      {steps.map((step) => (
+        <li key={step.n} className="flex items-center gap-2.5 text-left">
+          <span
+            aria-hidden
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line bg-subtle font-mono text-[11px] font-semibold text-fg-muted"
+          >
+            {step.n}
+          </span>
+          <span className="min-w-0 leading-tight">
+            <span className="block text-[13px] font-medium text-fg">
+              {step.title}
+            </span>
+            <span className="block truncate text-xs text-fg-muted">
+              {step.body}
+            </span>
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function SectionHeading({
+  id,
+  children,
+  count,
+  aside,
+}: {
+  id: string;
+  children: ReactNode;
+  count?: number;
+  aside?: ReactNode;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <h2
+        id={id}
+        className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.06em] text-fg-muted"
+      >
+        {children}
+        {count != null ? (
+          <span className="rounded-full bg-subtle px-1.5 py-px text-[10px] font-semibold tabular-nums normal-case tracking-normal">
+            {count}
+          </span>
+        ) : null}
+      </h2>
+      {aside}
+    </div>
+  );
+}
+
+function RecipeSkeleton() {
+  return (
+    <div
+      className="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+      role="status"
+      aria-label="Carregando modelos"
+    >
+      {[0, 1, 2, 3].map((i) => (
+        <div
+          key={i}
+          className="h-[7.5rem] rounded-xl border border-line bg-surface/30 motion-safe:animate-pulse"
+        />
+      ))}
+    </div>
+  );
+}
+
+function RecipeCard({
+  recipe,
+  disabled,
+  applying,
+  onApply,
+}: {
+  recipe: BuildRecipe;
+  disabled?: boolean;
+  applying: boolean;
+  onApply: () => void;
+}) {
+  const capabilities = Array.from(
+    new Set(recipe.steps.map((s) => s.capability)),
+  ).slice(0, 4);
+  const total = recipe.steps.length;
+  const highImpact = recipe.steps.some((s) => s.highImpact);
+  const lead = capabilities[0] ?? "code";
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-busy={applying || undefined}
+      onClick={onApply}
+      title={recipe.description}
+      className="group flex h-full w-full flex-col gap-3 rounded-xl border border-line bg-surface/40 p-4 text-left transition-[background-color,border-color,transform] hover:border-line-strong hover:bg-surface focus-visible:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 enabled:active:scale-[0.995] disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <span className="flex items-start gap-3">
+        <StepIcon capability={lead} />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2">
+            <span className="truncate text-sm font-medium leading-snug text-fg">
+              {recipe.title}
+            </span>
+            {recipe.origin === "methodology" ? (
+              <span className="shrink-0 rounded-full border border-line px-1.5 py-px text-[10px] font-medium text-fg-muted">
+                Metodologia
+              </span>
+            ) : null}
+          </span>
+          <span className="mt-1 line-clamp-2 block text-[13px] leading-relaxed text-fg-muted">
+            {recipe.description}
+          </span>
+        </span>
+        <span
+          aria-hidden
+          className="mt-0.5 shrink-0 text-fg-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+          style={applying ? { opacity: 1 } : undefined}
+        >
+          {applying ? (
+            <LoaderCircle size={15} className="motion-safe:animate-spin" />
+          ) : (
+            <ArrowUpRight size={15} />
+          )}
+        </span>
+      </span>
+      <span className="mt-auto flex items-center gap-2 border-t border-line pt-2.5 text-[11px] text-fg-muted">
+        <span className="tabular-nums">
+          {total} {total === 1 ? "passo" : "passos"}
+        </span>
+        <span aria-hidden className="h-0.5 w-0.5 rounded-full bg-fg-muted/60" />
+        <span className="flex items-center gap-1.5">
+          {capabilities.map((cap) => {
+            const { icon: Icon, label } = CAPABILITY[cap];
+            return (
+              <span key={cap} title={label} className="flex items-center">
+                <Icon size={12} strokeWidth={1.75} aria-hidden />
+                <span className="sr-only">{label}</span>
+              </span>
+            );
+          })}
+        </span>
+        {highImpact ? (
+          <span className="ml-auto flex items-center gap-1 text-warning">
+            <ShieldCheck size={12} aria-hidden />
+            Pede seu ok
+          </span>
+        ) : null}
+      </span>
+    </button>
   );
 }
 
@@ -565,53 +634,108 @@ function RecipeList({
   onApply: (recipeId: string) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
+  const [query, setQuery] = useState("");
+  const [applyingId, setApplyingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!busy) setApplyingId(null);
+  }, [busy]);
+
   if (recipes.length === 0) return null;
-  const visible = showAll ? recipes : recipes.slice(0, 3);
-  const hidden = Math.max(0, recipes.length - visible.length);
+
+  const filterable = recipes.length > RECIPES_FILTER_THRESHOLD;
+  const needle = query.trim().toLowerCase();
+  const matches = needle
+    ? recipes.filter((r) =>
+        [r.title, r.description, ...r.speakableAliases]
+          .join(" ")
+          .toLowerCase()
+          .includes(needle),
+      )
+    : recipes;
+  // Ao buscar, mostra tudo o que casou; sem busca, respeita o colapso.
+  const expanded = showAll || Boolean(needle);
+  const visible = expanded ? matches : matches.slice(0, RECIPES_COLLAPSED);
+  const hidden = matches.length - visible.length;
 
   return (
-    <section className="mt-14" aria-labelledby="build-recipes">
-      <h2
+    <section className="mt-6" aria-labelledby="build-recipes">
+      <SectionHeading
         id="build-recipes"
-        className="text-xs font-medium uppercase tracking-[0.06em] text-fg-muted"
+        count={recipes.length}
+        aside={
+          filterable ? (
+            <label className="relative block w-44 sm:w-52">
+              <span className="sr-only">Filtrar modelos</span>
+              <Search
+                size={13}
+                aria-hidden
+                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-muted"
+              />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && query) {
+                    event.stopPropagation();
+                    setQuery("");
+                  }
+                }}
+                placeholder="Filtrar modelos"
+                className="ui-field !h-8 !rounded-lg !pl-8 !pr-2 !text-xs"
+              />
+            </label>
+          ) : null
+        }
       >
         Modelos
-      </h2>
-      <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {visible.map((recipe) => (
-          <li key={recipe.id}>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onApply(recipe.id)}
-              title={recipe.description}
-              className="flex h-full w-full flex-col items-start gap-2.5 rounded-[var(--glass-radius-sm)] border border-line bg-surface/40 px-4 py-4 text-left transition-[background-color,border-color] hover:border-line-strong hover:bg-surface disabled:opacity-45"
-            >
-              <StepIcon capability={recipe.steps[0]?.capability ?? "code"} />
-              <span className="text-sm leading-snug text-fg">{recipe.title}</span>
-              <span className="line-clamp-2 text-[13px] leading-relaxed text-fg-muted">
-                {recipe.description}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {hidden > 0 ? (
+      </SectionHeading>
+
+      {visible.length > 0 ? (
+        <ul className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {visible.map((recipe) => (
+            <li key={recipe.id}>
+              <RecipeCard
+                recipe={recipe}
+                disabled={busy}
+                applying={Boolean(busy) && applyingId === recipe.id}
+                onApply={() => {
+                  setApplyingId(recipe.id);
+                  onApply(recipe.id);
+                }}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-4 text-sm text-fg-muted" role="status">
+          Nenhum modelo para “{query.trim()}”.{" "}
+          <button
+            type="button"
+            onClick={() => setQuery("")}
+            className="text-fg underline underline-offset-2 hover:no-underline"
+          >
+            Limpar filtro
+          </button>
+        </p>
+      )}
+
+      {!needle && recipes.length > RECIPES_COLLAPSED ? (
         <button
           type="button"
-          onClick={() => setShowAll(true)}
-          className="mt-3 text-xs text-fg-muted transition-colors hover:text-fg"
+          aria-expanded={showAll}
+          onClick={() => setShowAll((v) => !v)}
+          className="ui-btn ui-btn-ghost ui-btn-sm mt-2 -ml-2"
         >
-          Mais {hidden} {hidden === 1 ? "modelo" : "modelos"}
-        </button>
-      ) : null}
-      {showAll && recipes.length > 3 ? (
-        <button
-          type="button"
-          onClick={() => setShowAll(false)}
-          className="mt-3 text-xs text-fg-muted transition-colors hover:text-fg"
-        >
-          Mostrar menos
+          <ChevronDown
+            size={14}
+            aria-hidden
+            className={`transition-transform ${showAll ? "rotate-180" : ""}`}
+          />
+          {showAll
+            ? "Mostrar menos"
+            : `Ver mais ${hidden} ${hidden === 1 ? "modelo" : "modelos"}`}
         </button>
       ) : null}
     </section>
@@ -625,36 +749,51 @@ function PastGoals({
   goals: BuildGoal[];
   onSelect: (id: string) => void;
 }) {
-  const label: Record<BuildGoal["status"], string> = {
-    awaiting_plan_confirmation: "aguardando ok",
-    active: "em andamento",
-    completed: "concluído",
-    cancelled: "cancelado",
+  const status: Record<BuildGoal["status"], { label: string; dot: string }> = {
+    awaiting_plan_confirmation: { label: "aguardando ok", dot: "bg-warning" },
+    active: { label: "em andamento", dot: "bg-accent" },
+    completed: { label: "concluído", dot: "bg-success" },
+    cancelled: { label: "cancelado", dot: "bg-fg-muted" },
   };
-  // Só reabrir planos que ainda valem a pena ver; cancelados recentes poluem.
-  const useful = goals.filter((g) => g.status !== "cancelled").slice(0, 4);
+  // Cancelados e ativos órfãos (sem passo vivo) não entram em Recentes.
+  const useful = goals
+    .filter((g) => {
+      if (g.status === "cancelled") return false;
+      if (g.status !== "active") return true;
+      return g.steps.some(
+        (s) =>
+          s.status === "pending" ||
+          s.status === "running" ||
+          s.status === "needs_confirmation",
+      );
+    })
+    .slice(0, 4);
   if (useful.length === 0) return null;
 
   return (
-    <section className="mt-12" aria-labelledby="build-recents">
-      <h2
-        id="build-recents"
-        className="text-xs font-medium uppercase tracking-[0.06em] text-fg-muted"
-      >
-        Recentes
-      </h2>
-      <ul className="mt-2 space-y-0.5">
+    <section className="mt-10" aria-labelledby="build-recents">
+      <SectionHeading id="build-recents">Recentes</SectionHeading>
+      <ul className="mt-2 divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface/30">
         {useful.map((g) => (
           <li key={g.id}>
             <button
               type="button"
               onClick={() => onSelect(g.id)}
-              className="flex w-full items-center justify-between gap-3 rounded-md px-1 py-1.5 text-left text-[13px] transition-colors hover:bg-surface"
+              className="group flex w-full items-center gap-3 px-3.5 py-2.5 text-left text-[13px] transition-colors hover:bg-surface focus-visible:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50"
             >
-              <span className="min-w-0 truncate text-fg">{g.title}</span>
-              <span className="shrink-0 text-xs text-fg-muted">
-                {label[g.status]} · {ago(g.updatedAt)}
+              <span
+                aria-hidden
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${status[g.status].dot}`}
+              />
+              <span className="min-w-0 flex-1 truncate text-fg">{g.title}</span>
+              <span className="shrink-0 text-xs tabular-nums text-fg-muted">
+                {status[g.status].label} · {ago(g.updatedAt)}
               </span>
+              <ChevronRight
+                size={14}
+                aria-hidden
+                className="shrink-0 text-fg-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+              />
             </button>
           </li>
         ))}

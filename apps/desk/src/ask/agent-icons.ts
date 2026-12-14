@@ -40,7 +40,7 @@ function defaultModelIconForProvider(
     case "codex":
       return publicAsset("agent-icons/openai.svg");
     case "claude-code":
-      return publicAsset("agent-icons/claude-color.svg");
+      return publicAsset("agent-icons/claudecode-color.svg");
     case "antigravity":
       return publicAsset("agent-icons/gemini-color.svg");
     case "cursor":
@@ -73,7 +73,7 @@ export function modelBrandIconSrc(
     id.includes("sonnet") ||
     id.includes("haiku")
   ) {
-    return publicAsset("agent-icons/claude-color.svg");
+    return publicAsset("agent-icons/claudecode-color.svg");
   }
   if (
     id.includes("gpt") ||

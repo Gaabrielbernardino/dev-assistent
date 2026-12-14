@@ -251,7 +251,7 @@ export function FloatingComposer({
     <div
       className={
         variant === "centered"
-          ? "shrink-0 py-3 pl-4 pr-20 sm:px-20"
+          ? "shrink-0 py-3 pl-8 pr-20 sm:px-12 lg:px-16"
           : "shrink-0 border-t border-line/60 bg-sidebar/80 px-3 py-3 backdrop-blur-xl sm:px-4"
       }
     >

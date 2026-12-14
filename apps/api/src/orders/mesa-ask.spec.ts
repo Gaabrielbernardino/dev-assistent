@@ -58,6 +58,35 @@ describe('parseMesaAsk', () => {
     expect(ask?.items.length).toBeGreaterThan(0);
   });
 
+  it('não inventa Ask quando o agente pede resposta sem pergunta concreta', () => {
+    expect(
+      parseMesaAsk(
+        'Preciso que você confirme para eu continuar a etapa. Responda quando puder.',
+      ),
+    ).toBeNull();
+  });
+
+  it('ignora bloco mesa-ask com prompts vazios ou placeholder', () => {
+    const empty = [
+      ':::mesa-ask',
+      JSON.stringify({
+        kind: 'questions',
+        title: 'Perguntas',
+        items: [
+          { id: 'q1', prompt: '' },
+          { id: 'q2', prompt: '?' },
+          {
+            id: 'q3',
+            prompt:
+              'O agente pediu sua resposta para continuar esta etapa. O que você decide?',
+          },
+        ],
+      }),
+      ':::',
+    ].join('\n');
+    expect(parseMesaAsk(empty)).toBeNull();
+  });
+
   it('ignora relatório longo sem bloco', () => {
     const wall = `${'x'.repeat(3000)}?`;
     expect(parseMesaAsk(wall)).toBeNull();
@@ -68,15 +97,18 @@ describe('parseMesaAsk', () => {
     expect(stripMesaAskBlock(text)).toBe('Resumo útil');
   });
 
-  it('formatAskAnswers lista respostas', () => {
+  it('formatAskAnswers lista respostas e preserva contexto', () => {
     const text = formatAskAnswers({
       ask: {
         kind: 'definitions',
         title: 'Definições',
+        summary: 'Etapa Conceito — alinhar nome.',
         items: [{ id: 'name', prompt: 'Nome do produto?', allowCustom: true }],
       },
       answers: [{ itemId: 'name', value: 'Mesa' }],
     });
+    expect(text).toContain('Contexto da pergunta original:');
+    expect(text).toContain('Etapa Conceito — alinhar nome.');
     expect(text).toContain('Nome do produto? → Mesa');
     expect(text).toContain(':::mesa-ask');
   });

@@ -31,8 +31,22 @@ export type MesaAsk = {
 
 const BLOCK_RE = /:::mesa-ask\s*([\s\S]*?):::/i;
 
+/** Prompt inventado pelo fallback antigo — não deve abrir Ask. */
+const GENERIC_ASK_PROMPT_RE =
+  /^o agente pediu sua resposta para continuar esta etapa/i;
+
 function asString(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value.trim() : fallback;
+}
+
+/** Pergunta utilizável: texto real, não vazio/só pontuação/placeholder. */
+function isMeaningfulPrompt(prompt: string): boolean {
+  const text = prompt.trim();
+  if (!text) return false;
+  if (GENERIC_ASK_PROMPT_RE.test(text)) return false;
+  // Exige letras/números de verdade (rejeita "?", "...", "—").
+  const substance = text.replace(/[^\p{L}\p{N}]+/gu, '');
+  return substance.length >= 3;
 }
 
 function parseOptions(raw: unknown): MesaAskOption[] | undefined {
@@ -61,7 +75,7 @@ function parseItems(raw: unknown): MesaAskItem[] {
     const prompt = asString(
       row.prompt ?? row.question ?? row.label ?? row.title,
     );
-    if (!prompt) return;
+    if (!isMeaningfulPrompt(prompt)) return;
     items.push({
       id: asString(row.id) || `q-${i + 1}`,
       prompt,
@@ -100,10 +114,13 @@ export function parseMesaAsk(summary: string | null | undefined): MesaAsk | null
           : 'Perguntas para você');
     let items = parseItems(parsed.items ?? parsed.questions);
     if (kind === 'gate' && items.length === 0) {
+      const gatePrompt = asString(parsed.summary);
       items = [
         {
           id: 'approve',
-          prompt: asString(parsed.summary) || 'Posso avançar para a próxima etapa?',
+          prompt: isMeaningfulPrompt(gatePrompt)
+            ? gatePrompt
+            : 'Posso avançar para a próxima etapa?',
           options: [
             { id: 'yes', label: 'Aprovar e avançar', recommended: true },
             { id: 'revise', label: 'Pedir revisão antes' },
@@ -147,22 +164,17 @@ function inferLooseAsk(text: string): MesaAsk | null {
     .map((line) => line.trim())
     .filter((line) => line.endsWith('?') || /^\d+[\).]/.test(line))
     .slice(0, 6);
-  if (questionLines.length === 0 && !asks) return null;
-  const items: MesaAskItem[] =
-    questionLines.length > 0
-      ? questionLines.map((prompt, i) => ({
-          id: `q-${i + 1}`,
-          prompt: prompt.replace(/^\d+[\).]\s*/, ''),
-          allowCustom: true,
-        }))
-      : [
-          {
-            id: 'q-1',
-            prompt:
-              'O agente pediu sua resposta para continuar esta etapa. O que você decide?',
-            allowCustom: true,
-          },
-        ];
+  // Sem linha de pergunta concreta → não inventar Ask genérico
+  // (isso abria a mesa pedindo resposta a "nada").
+  if (questionLines.length === 0) return null;
+  const items: MesaAskItem[] = questionLines
+    .map((prompt, i) => ({
+      id: `q-${i + 1}`,
+      prompt: prompt.replace(/^\d+[\).]\s*/, ''),
+      allowCustom: true,
+    }))
+    .filter((item) => isMeaningfulPrompt(item.prompt));
+  if (items.length === 0) return null;
   const kind: MesaAsk['kind'] = /\bdefini[cç][aã]o|definir\b/i.test(lower)
     ? 'definitions'
     : /\baprov|port[aã]o|avan[cç]ar\b/i.test(lower)
@@ -192,6 +204,11 @@ export function formatAskAnswers(input: {
   const lines = [
     `Respostas do usuário para “${input.ask.title}” (${input.ask.kind}):`,
   ];
+  const summary = input.ask.summary?.trim();
+  if (summary) {
+    lines.push('', 'Contexto da pergunta original:', summary);
+  }
+  lines.push('', 'Respostas:');
   for (const item of input.ask.items) {
     const answer = input.answers.find((a) => a.itemId === item.id);
     const value = answer?.value?.trim();

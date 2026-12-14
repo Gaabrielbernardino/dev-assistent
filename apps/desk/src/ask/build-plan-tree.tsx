@@ -1,17 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  CheckCircle2,
-  Circle,
-  CircleAlert,
-  CircleDotDashed,
-  CircleX,
-} from "lucide-react";
-import {
-  AnimatePresence,
-  LayoutGroup,
-  motion,
-  useReducedMotion,
-} from "framer-motion";
 import type {
   AgentBackendId,
   BuildCapability,
@@ -20,6 +7,16 @@ import type {
   BuildStep,
   BuildStepStatus,
 } from "@/lib/api";
+import {
+  STAGE_LUCIDE_ICONS,
+  type LucideIconPayload,
+} from "./lucide-icon-data";
+import {
+  WorkTreeWheel,
+  WORK_TREE_ICONS,
+  type WorkTreeItem,
+  type WorkTreeStatus,
+} from "./work-tree-wheel";
 
 type PlanStatus =
   | "completed"
@@ -74,6 +71,67 @@ const PROVIDER_LABEL: Record<AgentBackendId, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
 };
+
+function resolveTint(status: PlanStatus): string {
+  if (typeof document === "undefined") {
+    const fallback: Record<PlanStatus, string> = {
+      completed: "#3dd68c",
+      "in-progress": "#70b8ff",
+      pending: "#a8adb6",
+      "need-help": "#ffca16",
+      failed: "#ff9592",
+    };
+    return fallback[status];
+  }
+  const root = document.documentElement;
+  const s = getComputedStyle(root);
+  const v = (name: string, fb: string) => s.getPropertyValue(name).trim() || fb;
+  switch (status) {
+    case "completed":
+      return v("--success", "#3dd68c");
+    case "in-progress":
+      return v("--accent", "#70b8ff");
+    case "need-help":
+      return v("--warning", "#ffca16");
+    case "failed":
+      return v("--danger", "#ff9592");
+    default:
+      return v("--fg-muted", "#a8adb6");
+  }
+}
+
+function toWheelStatus(status: PlanStatus): WorkTreeStatus {
+  if (status === "in-progress") return "running";
+  if (status === "completed") return "completed";
+  if (status === "need-help") return "need-help";
+  if (status === "failed") return "failed";
+  return "pending";
+}
+
+function stageIconForTitle(title: string, index: number): LucideIconPayload {
+  const t = title
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  if (/conce|ideia|idea/.test(t)) return STAGE_LUCIDE_ICONS[0];
+  if (/defin/.test(t)) return STAGE_LUCIDE_ICONS[1];
+  if (/regra/.test(t)) return STAGE_LUCIDE_ICONS[2];
+  if (/pensa|pesquisa/.test(t)) return STAGE_LUCIDE_ICONS[3];
+  if (/negocio|mvp/.test(t)) return STAGE_LUCIDE_ICONS[4];
+  if (/implem|codigo|code/.test(t)) return STAGE_LUCIDE_ICONS[5];
+  if (/teste/.test(t)) return STAGE_LUCIDE_ICONS[6];
+  if (/produ|deploy|lanc/.test(t)) return STAGE_LUCIDE_ICONS[7];
+  if (/pos|pos-/.test(t)) return STAGE_LUCIDE_ICONS[8];
+  return STAGE_LUCIDE_ICONS[index % STAGE_LUCIDE_ICONS.length];
+}
+
+function statusIcon(status: WorkTreeStatus, stageIcon: LucideIconPayload) {
+  if (status === "completed") return WORK_TREE_ICONS.done;
+  if (status === "failed") return WORK_TREE_ICONS.fail;
+  if (status === "need-help") return WORK_TREE_ICONS.help;
+  if (status === "running") return WORK_TREE_ICONS.running;
+  return stageIcon;
+}
 
 function stepToPlanStatus(status: BuildStepStatus): PlanStatus {
   switch (status) {
@@ -139,7 +197,7 @@ export function goalToPlanTasks(goal: BuildGoal): PlanTask[] {
       const prev = goal.steps[index - 1];
       return {
         id: step.id,
-        title: `${step.index}. ${step.title}`,
+        title: step.title,
         description: step.effectSummary || step.instruction,
         status: stepToPlanStatus(step.status),
         dependencies: prev ? [String(prev.index)] : [],
@@ -188,7 +246,7 @@ export function goalToPlanTasks(goal: BuildGoal): PlanTask[] {
     const prev = orphans[index - 1];
     tasks.push({
       id: step.id,
-      title: `${step.index}. ${step.title}`,
+      title: step.title,
       description: step.effectSummary || step.instruction,
       status: stepToPlanStatus(step.status),
       dependencies: prev ? [prev.id] : [],
@@ -212,387 +270,81 @@ export function goalToPlanTasks(goal: BuildGoal): PlanTask[] {
   return tasks;
 }
 
-function StatusIcon({
-  status,
-  size = 18,
-}: {
-  status: PlanStatus;
-  size?: number;
-}) {
-  if (status === "completed") {
-    return <CheckCircle2 size={size} className="text-success" aria-hidden />;
-  }
-  if (status === "in-progress") {
-    return <CircleDotDashed size={size} className="text-accent" aria-hidden />;
-  }
-  if (status === "need-help") {
-    return <CircleAlert size={size} className="text-warning" aria-hidden />;
-  }
-  if (status === "failed") {
-    return <CircleX size={size} className="text-danger" aria-hidden />;
-  }
-  return <Circle size={size} className="text-fg-muted" aria-hidden />;
+function pickFocusIndex(tasks: PlanTask[]): number {
+  const live = tasks.findIndex(
+    (t) =>
+      t.status === "in-progress" ||
+      t.status === "need-help" ||
+      t.subtasks.some(
+        (s) => s.status === "in-progress" || s.status === "need-help",
+      ),
+  );
+  if (live >= 0) return live;
+  const pending = tasks.findIndex((t) => t.status === "pending");
+  if (pending >= 0) return pending;
+  return 0;
 }
 
-function statusBadgeClass(status: PlanStatus): string {
-  switch (status) {
-    case "completed":
-      return "bg-success/15 text-success";
-    case "in-progress":
-      return "bg-accent/15 text-accent";
-    case "need-help":
-      return "bg-warning/15 text-warning";
-    case "failed":
-      return "bg-danger/15 text-danger";
-    default:
-      return "bg-surface text-fg-muted border border-line";
-  }
+function shortTitle(title: string, max = 18): string {
+  const t = title.trim();
+  if (t.length <= max) return t;
+  return `${t.slice(0, max - 1)}…`;
 }
 
-function dependencyLabel(
-  depId: string,
-  tasks: PlanTask[],
-): string {
-  const found = tasks.find((t) => t.id === depId);
-  if (found) {
-    const num = found.title.match(/^\d+/)?.[0];
-    return num ?? String(tasks.indexOf(found) + 1);
-  }
-  return depId;
-}
-
-export function BuildPlanTree({
-  goal,
-  onOpenOrder,
-}: {
-  goal: BuildGoal;
-  onOpenOrder: (orderId: string) => void;
-}) {
+export function BuildPlanTree({ goal }: { goal: BuildGoal }) {
   const tasks = useMemo(() => goalToPlanTasks(goal), [goal]);
-  const prefersReducedMotion = useReducedMotion();
-
-  const [expandedTasks, setExpandedTasks] = useState<string[]>([]);
-  const [expandedSubtasks, setExpandedSubtasks] = useState<
-    Record<string, boolean>
-  >({});
+  const [activeIndex, setActiveIndex] = useState(() => pickFocusIndex(tasks));
 
   useEffect(() => {
-    const next = goalToPlanTasks(goal);
-    if (goal.status === "awaiting_plan_confirmation") {
-      // Revisão do plano: abre todas as etapas com sub-planos.
-      setExpandedTasks(next.filter((t) => t.subtasks.length > 0).map((t) => t.id));
-    } else {
-      const active = next.find(
-        (t) =>
-          t.status === "in-progress" ||
-          t.status === "need-help" ||
-          t.subtasks.some(
-            (s) => s.status === "in-progress" || s.status === "need-help",
-          ),
-      );
-      setExpandedTasks(active ? [active.id] : next[0] ? [next[0].id] : []);
-    }
-    setExpandedSubtasks({});
+    setActiveIndex(pickFocusIndex(goalToPlanTasks(goal)));
   }, [goal]);
 
-  const ease = [0.2, 0.65, 0.3, 0.9] as const;
+  const wheelItems: WorkTreeItem[] = useMemo(
+    () =>
+      tasks.map((task, index) => {
+        const status = toWheelStatus(task.status);
+        const stageIcon = stageIconForTitle(task.title, index);
+        return {
+          label: task.title,
+          status,
+          icon: statusIcon(status, stageIcon),
+          tint: resolveTint(task.status),
+        };
+      }),
+    [tasks],
+  );
 
-  function toggleTask(taskId: string) {
-    setExpandedTasks((prev) =>
-      prev.includes(taskId)
-        ? prev.filter((id) => id !== taskId)
-        : [...prev, taskId],
-    );
-  }
-
-  function toggleSubtask(taskId: string, subtaskId: string) {
-    const key = `${taskId}-${subtaskId}`;
-    setExpandedSubtasks((prev) => ({ ...prev, [key]: !prev[key] }));
-  }
-
-  function openIfPossible(orderId: string | null) {
-    if (orderId) onOpenOrder(orderId);
-  }
-
+  const focused = tasks[activeIndex] ?? tasks[0] ?? null;
   const doneCount = tasks.filter((t) => t.status === "completed").length;
+  const reviewing = goal.status === "awaiting_plan_confirmation";
 
   return (
-    <section className="mt-2" aria-label="Plano">
-      <div className="mb-3 flex items-baseline justify-between gap-2">
-        <h2 className="text-sm font-medium tracking-[-0.01em] text-fg">
-          Etapas
-        </h2>
-        <span className="text-xs tabular-nums text-fg-muted">
-          {doneCount} de {tasks.length}
-        </span>
+    <section className="flex min-h-0 flex-col" aria-label="Plano">
+      <div className="overflow-hidden rounded-[var(--glass-radius)] border border-line bg-surface/40 shadow-card">
+        {tasks.length > 0 ? (
+          <WorkTreeWheel
+            items={wheelItems}
+            active={activeIndex}
+            onActiveChange={setActiveIndex}
+            autoplay={false}
+            hubLabel={goal.projectSlug}
+            eyebrow="ÁRVORE DE TRABALHO"
+            title={focused ? shortTitle(focused.title, 28) : goal.title}
+            subtitle={
+              reviewing
+                ? `Revise o plano · ${doneCount}/${tasks.length} · nada roda até confirmar`
+                : focused
+                  ? `${STATUS_LABEL[focused.status]} · ${doneCount}/${tasks.length} feitos`
+                  : undefined
+            }
+            className="mx-auto aspect-[939/698] w-full max-w-4xl max-h-[min(58vh,32rem)] min-h-[18rem]"
+          />
+        ) : (
+          <p className="px-4 py-8 text-center text-sm text-fg-muted">
+            Nenhuma etapa neste plano.
+          </p>
+        )}
       </div>
-
-      <motion.div
-        className="overflow-hidden rounded-[var(--glass-radius)] border border-line bg-surface/50 shadow-card"
-        initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.28, ease }}
-      >
-        <LayoutGroup>
-          <ul className="p-2 sm:p-3">
-            {tasks.map((task, index) => {
-              const isExpanded = expandedTasks.includes(task.id);
-              const isCompleted = task.status === "completed";
-
-              return (
-                <motion.li
-                  key={task.id}
-                  className={index !== 0 ? "mt-0.5 border-t border-line/60 pt-0.5" : ""}
-                  layout
-                >
-                  <div className="group flex items-center rounded-md px-2 py-1.5 transition-colors hover:bg-surface">
-                    <button
-                      type="button"
-                      className="mr-2 flex shrink-0 items-center justify-center"
-                      aria-label={STATUS_LABEL[task.status]}
-                      onClick={() => openIfPossible(task.orderId)}
-                    >
-                      <AnimatePresence mode="wait">
-                        <motion.span
-                          key={task.status}
-                          initial={
-                            prefersReducedMotion
-                              ? false
-                              : { opacity: 0, scale: 0.85 }
-                          }
-                          animate={{ opacity: 1, scale: 1 }}
-                          exit={{ opacity: 0, scale: 0.85 }}
-                          transition={{ duration: 0.18, ease }}
-                          className="flex"
-                        >
-                          <StatusIcon status={task.status} size={18} />
-                        </motion.span>
-                      </AnimatePresence>
-                    </button>
-
-                    <button
-                      type="button"
-                      className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
-                      onClick={() => toggleTask(task.id)}
-                      aria-expanded={isExpanded}
-                    >
-                      <span
-                        className={`min-w-0 flex-1 truncate text-sm ${
-                          isCompleted
-                            ? "text-fg-muted line-through"
-                            : "text-fg"
-                        }`}
-                      >
-                        {task.title}
-                      </span>
-
-                      <span className="flex shrink-0 items-center gap-1.5">
-                        {task.dependencies.length > 0 ? (
-                          <span className="flex gap-1">
-                            {task.dependencies.map((dep) => (
-                              <span
-                                key={dep}
-                                title={`Depende de ${dependencyLabel(dep, tasks)}`}
-                                className="rounded border border-line bg-subtle px-1.5 py-0.5 text-[10px] font-medium text-fg-muted"
-                              >
-                                {dependencyLabel(dep, tasks)}
-                              </span>
-                            ))}
-                          </span>
-                        ) : null}
-                        <motion.span
-                          key={task.status}
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${statusBadgeClass(task.status)}`}
-                          initial={
-                            prefersReducedMotion ? false : { scale: 0.94 }
-                          }
-                          animate={{ scale: 1 }}
-                          transition={{ duration: 0.2, ease }}
-                        >
-                          {STATUS_LABEL[task.status]}
-                        </motion.span>
-                      </span>
-                    </button>
-                  </div>
-
-                  <AnimatePresence initial={false}>
-                    {isExpanded && task.subtasks.length > 0 ? (
-                      <motion.div
-                        className="relative overflow-hidden"
-                        initial={
-                          prefersReducedMotion
-                            ? { opacity: 1 }
-                            : { opacity: 0, height: 0 }
-                        }
-                        animate={{ opacity: 1, height: "auto" }}
-                        exit={
-                          prefersReducedMotion
-                            ? { opacity: 0 }
-                            : { opacity: 0, height: 0 }
-                        }
-                        transition={{ duration: 0.22, ease }}
-                      >
-                        <div
-                          aria-hidden
-                          className="absolute bottom-1 left-[18px] top-0 border-l border-dashed border-line"
-                        />
-                        <ul className="mb-1.5 ml-2 mr-1 mt-0.5 space-y-0.5">
-                          {task.subtasks.map((subtask, subIndex) => {
-                            const key = `${task.id}-${subtask.id}`;
-                            const open = Boolean(expandedSubtasks[key]);
-                            return (
-                              <motion.li
-                                key={subtask.id}
-                                className="pl-6"
-                                initial={
-                                  prefersReducedMotion
-                                    ? false
-                                    : { opacity: 0, x: -6 }
-                                }
-                                animate={{ opacity: 1, x: 0 }}
-                                transition={{
-                                  duration: 0.2,
-                                  delay: prefersReducedMotion
-                                    ? 0
-                                    : subIndex * 0.04,
-                                  ease,
-                                }}
-                              >
-                                <div className="flex items-start rounded-md p-1 transition-colors hover:bg-surface">
-                                  <button
-                                    type="button"
-                                    className="mr-2 mt-0.5 flex shrink-0"
-                                    aria-label={STATUS_LABEL[subtask.status]}
-                                    onClick={() =>
-                                      openIfPossible(subtask.orderId)
-                                    }
-                                  >
-                                    <StatusIcon
-                                      status={subtask.status}
-                                      size={14}
-                                    />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="min-w-0 flex-1 text-left"
-                                    onClick={() =>
-                                      toggleSubtask(task.id, subtask.id)
-                                    }
-                                    aria-expanded={open}
-                                  >
-                                    <span
-                                      className={`block text-[13px] leading-snug ${
-                                        subtask.status === "completed"
-                                          ? "text-fg-muted line-through"
-                                          : "text-fg"
-                                      }`}
-                                    >
-                                      {subtask.title}
-                                    </span>
-                                  </button>
-                                </div>
-
-                                <AnimatePresence initial={false}>
-                                  {open ? (
-                                    <motion.div
-                                      className="ml-1.5 overflow-hidden border-l border-dashed border-line pl-5"
-                                      initial={
-                                        prefersReducedMotion
-                                          ? { opacity: 1 }
-                                          : { opacity: 0, height: 0 }
-                                      }
-                                      animate={{ opacity: 1, height: "auto" }}
-                                      exit={
-                                        prefersReducedMotion
-                                          ? { opacity: 0 }
-                                          : { opacity: 0, height: 0 }
-                                      }
-                                      transition={{ duration: 0.2, ease }}
-                                    >
-                                      <p className="py-1.5 text-xs leading-relaxed text-fg-muted">
-                                        {subtask.description}
-                                      </p>
-                                      {subtask.limitsSummary ? (
-                                        <p className="pb-1 text-[11px] leading-relaxed text-fg-muted">
-                                          {subtask.limitsSummary}
-                                        </p>
-                                      ) : null}
-                                      {subtask.tools.length > 0 ? (
-                                        <div className="mb-1.5 flex flex-wrap gap-1">
-                                          {subtask.tools.map((tool) => (
-                                            <span
-                                              key={tool}
-                                              className="rounded border border-line bg-subtle px-1.5 py-0.5 text-[10px] font-medium text-fg-muted"
-                                            >
-                                              {tool}
-                                            </span>
-                                          ))}
-                                        </div>
-                                      ) : null}
-                                      {subtask.orderId ? (
-                                        <button
-                                          type="button"
-                                          className="mb-1.5 text-[11px] font-medium text-accent hover:underline"
-                                          onClick={() =>
-                                            onOpenOrder(subtask.orderId!)
-                                          }
-                                        >
-                                          Abrir solicitação
-                                        </button>
-                                      ) : null}
-                                    </motion.div>
-                                  ) : null}
-                                </AnimatePresence>
-                              </motion.li>
-                            );
-                          })}
-                        </ul>
-                      </motion.div>
-                    ) : null}
-                  </AnimatePresence>
-
-                  {/* Passo raiz sem subtasks: detalhe no expand */}
-                  <AnimatePresence initial={false}>
-                    {isExpanded &&
-                    task.subtasks.length === 0 &&
-                    task.kind === "step" ? (
-                      <motion.div
-                        className="mx-2 mb-2 overflow-hidden rounded-md border border-line bg-subtle/40 px-3 py-2"
-                        initial={
-                          prefersReducedMotion
-                            ? { opacity: 1 }
-                            : { opacity: 0, height: 0 }
-                        }
-                        animate={{ opacity: 1, height: "auto" }}
-                        exit={
-                          prefersReducedMotion
-                            ? { opacity: 0 }
-                            : { opacity: 0, height: 0 }
-                        }
-                        transition={{ duration: 0.2, ease }}
-                      >
-                        <p className="text-xs leading-relaxed text-fg-muted">
-                          {task.description}
-                        </p>
-                        {task.orderId ? (
-                          <button
-                            type="button"
-                            className="mt-1.5 text-[11px] font-medium text-accent hover:underline"
-                            onClick={() => onOpenOrder(task.orderId!)}
-                          >
-                            Abrir solicitação
-                          </button>
-                        ) : null}
-                      </motion.div>
-                    ) : null}
-                  </AnimatePresence>
-                </motion.li>
-              );
-            })}
-          </ul>
-        </LayoutGroup>
-      </motion.div>
     </section>
   );
 }
-
