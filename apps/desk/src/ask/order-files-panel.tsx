@@ -195,19 +195,24 @@ export function OrderFilesPanel({
     () => toTreeFiles(files, writingPaths),
     [files, writingPaths],
   );
+  /** Prévia ao vivo: só write/edit/delete — leituras não entram na árvore. */
   const liveTreeFiles = useMemo<TreeChangedFile[]>(
     () =>
-      touched.map((file) => ({
-        path: normalizePath(file.path),
-        status: "modified" as const,
-        additions: 0,
-        deletions: 0,
-        writing: file.writing,
-      })),
+      touched
+        .filter((file) => file.writing)
+        .map((file) => ({
+          path: normalizePath(file.path),
+          status: "modified" as const,
+          additions: 0,
+          deletions: 0,
+          writing: true,
+        })),
     [touched],
   );
   const showLiveTouched =
-    order?.status === "running" && files.length === 0 && touched.length > 0;
+    order?.status === "running" &&
+    files.length === 0 &&
+    liveTreeFiles.length > 0;
 
   function pickOrder(path: string) {
     if (!onSelectPath) return;
@@ -437,7 +442,7 @@ export function OrderFilesPanel({
                 <p className="max-w-[14rem] text-[11px] leading-relaxed text-fg-muted">
                   {changes?.reason ||
                     (order.status === "running"
-                      ? "Quando o agente tocar o worktree, a lista aparece aqui."
+                      ? "Quando o agente editar, adicionar ou remover arquivos, a lista aparece aqui."
                       : "Esta solicitação ainda não deixou alterações rastreadas.")}
                 </p>
               </div>

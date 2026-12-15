@@ -360,6 +360,17 @@ export function createOrder(input: {
   });
 }
 
+/** Baixa URL pública via API (anexo do @ web no composer). */
+export function fetchUrlAttachment(url: string) {
+  return request<CreateOrderAttachment & { size: number; url: string }>(
+    "/orders/attachments/from-url",
+    {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    },
+  );
+}
+
 export type BuildCapability =
   | "code"
   | "review"

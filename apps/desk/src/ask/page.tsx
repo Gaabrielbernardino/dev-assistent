@@ -3655,6 +3655,9 @@ function AskPageContent() {
               busy={deskLocked}
               ask={deskComposerAsk}
               onAskHint={onDeskAskHint}
+              projectSlug={
+                sessionsProjectSlug || order?.projectSlug || null
+              }
               onOpenProjectFile={
                 sessionsProjectSlug || order?.projectSlug
                   ? openProjectFile
@@ -3764,6 +3767,7 @@ function AskPageContent() {
                   busy={deskLocked}
                   ask={deskComposerAsk}
                   onAskHint={onDeskAskHint}
+                  projectSlug={sessionsProjectSlug || null}
                   onOpenProjectFile={
                     sessionsProjectSlug ? openProjectFile : undefined
                   }

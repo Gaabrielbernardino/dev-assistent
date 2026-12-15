@@ -9,6 +9,7 @@ import {
 import type {
   AnswerAskDto,
   ConfirmOrderDto,
+  CreateOrderAttachmentDto,
   CreateOrderDto,
   DeferOrderDto,
   FileDiff,
@@ -18,6 +19,7 @@ import type {
 } from './order.types.js';
 import type { AuditTrailExport } from './audit-export.js';
 import type { ReliabilityMetrics } from '../metrics/reliability.js';
+import { fetchUrlAsAttachment } from './fetch-url-attachment.js';
 import { OrdersService } from './orders.service.js';
 
 @Controller('orders')
@@ -94,6 +96,17 @@ export class OrdersController {
       to: to?.trim() || null,
       projectSlug: projectSlug?.trim() || null,
     });
+  }
+
+  /**
+   * Baixa uma URL pública e devolve payload de anexo (base64).
+   * Usado pelo @ no composer da mesa (anexo da web).
+   */
+  @Post('attachments/from-url')
+  attachmentFromUrl(
+    @Body() body: { url?: string },
+  ): Promise<CreateOrderAttachmentDto & { size: number; url: string }> {
+    return fetchUrlAsAttachment(body?.url ?? '');
   }
 
   @Get(':id')

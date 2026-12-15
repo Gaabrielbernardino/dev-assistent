@@ -57,11 +57,14 @@ export function classifyActivity(
     return "boot";
   }
   if (
-    /respondendo|escrevendo|editando/i.test(phase) ||
+    /respondendo|escrevendo|editando|removendo/i.test(phase) ||
     tool === "write" ||
     tool === "edit" ||
     tool === "notebookedit" ||
-    tool === "strreplace"
+    tool === "strreplace" ||
+    tool === "search_replace" ||
+    tool === "delete_file" ||
+    tool === "delete"
   ) {
     return "writing";
   }
@@ -140,15 +143,51 @@ export const MAX_ACTIVITY_ENTRIES = 30;
 
 const FILE_DETAIL_RE =
   /(?:^|[\s·])((?:[\w.@~-]+[\\/])+[\w.@~-]+\.[a-z0-9]{1,8}|[\w.-]+\.[a-z0-9]{1,8})$/i;
+/** Detail de heartbeat/status — não é path (ex.: "último arquivo/ferramenta há 21s"). */
+const NON_PATH_DETAIL_RE =
+  /ainda sem|sem novos|aguardando|aprovação|headless|interrompendo|último sinal|modelo \/ indexação|último arquivo\/ferramenta|pode demorar/i;
 const WRITE_TOOLS = new Set([
   "write",
   "edit",
   "notebookedit",
   "strreplace",
   "search_replace",
+  "delete_file",
+  "delete",
+]);
+const READ_TOOLS = new Set([
+  "read",
+  "read_file",
+  "grep",
+  "glob",
+  "glob_file_search",
+  "list_dir",
+  "ls",
+  "codebase_search",
 ]);
 
-/** Arquivos tocados (lidos/editados) a partir do log real de atividade. */
+function pathFromActivityDetail(detail: string): string | null {
+  const trimmed = detail.trim();
+  if (!trimmed || trimmed.length > 180) return null;
+  if (NON_PATH_DETAIL_RE.test(trimmed)) return null;
+  if (/[{}"']/.test(trimmed)) return null;
+  const fromDetail = FILE_DETAIL_RE.exec(trimmed)?.[1] ?? "";
+  if (fromDetail) return fromDetail;
+  // Só aceita o detail inteiro se parecer um path real (tem extensão).
+  if (
+    (trimmed.includes("/") || trimmed.includes("\\")) &&
+    /\.[a-z0-9]{1,8}$/i.test(trimmed) &&
+    !/\s/.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
+/**
+ * Arquivos citados no log de atividade.
+ * `writing: true` = edit/write/delete; leituras ficam com `writing: false`.
+ */
 export function touchedFilesFromActivity(
   log: ActivityEntry[],
   limit = 8,
@@ -158,17 +197,20 @@ export function touchedFilesFromActivity(
     const entry = log[i];
     if (!entry) continue;
     const detail = entry.detail?.trim() ?? "";
-    const fromDetail = FILE_DETAIL_RE.exec(detail)?.[1] ?? "";
-    const path =
-      fromDetail ||
-      (detail.includes("/") || detail.includes("\\") ? detail : "");
-    if (!path || path.length > 180) continue;
-    if (/[{}"']/.test(path)) continue;
+    const path = pathFromActivityDetail(detail);
+    if (!path) continue;
     const tool = (entry.toolName ?? "").toLowerCase();
+    // Leituras explícitas nunca contam como escrita no painel de arquivos.
+    if (READ_TOOLS.has(tool) || /lendo arquivo/i.test(entry.phase)) {
+      const prev = seen.get(path);
+      if (prev === undefined) seen.set(path, false);
+      if (seen.size >= limit * 2) break;
+      continue;
+    }
     const writing =
       entry.kind === "writing" ||
       WRITE_TOOLS.has(tool) ||
-      /editando|escrevendo/i.test(entry.phase);
+      /editando|escrevendo|removendo/i.test(entry.phase);
     const prev = seen.get(path);
     if (prev === undefined || (!prev && writing)) {
       seen.set(path, writing);
