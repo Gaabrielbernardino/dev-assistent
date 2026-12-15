@@ -37,7 +37,7 @@ function resolveDeskIndex() {
   if (IS_PACKAGED) {
     return path.join(ROOT, 'desk', 'index.html');
   }
-  return path.join(ROOT, 'apps', 'desk', 'dist', 'index.html');
+  return path.join(__dirname, 'desk', 'dist', 'index.html');
 }
 
 const DESK_DIST = resolveDeskIndex();
@@ -512,13 +512,22 @@ async function startServices() {
     if (deskUp) {
       log('lifecycle', `Desk Vite already on :${DESK_PORT} — skip spawn`);
     } else {
+      const deskRoot = path.join(__dirname, 'desk');
       const viteCli = path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
       spawnManaged(
         'desk',
         process.execPath,
-        [viteCli, '--host', '127.0.0.1', '--port', String(DESK_PORT)],
+        [
+          viteCli,
+          '--config',
+          path.join(deskRoot, 'vite.config.ts'),
+          '--host',
+          '127.0.0.1',
+          '--port',
+          String(DESK_PORT),
+        ],
         {
-          cwd: path.join(ROOT, 'apps', 'desk'),
+          cwd: __dirname,
           env: {
             ...sharedEnv,
             ELECTRON_RUN_AS_NODE: '1',
@@ -572,7 +581,7 @@ async function createWindow() {
   if (USE_DESK_DIST) {
     if (!fs.existsSync(DESK_DIST)) {
       throw new Error(
-        `Desk build missing: ${DESK_DIST}. Run npm run build --prefix apps/desk.`,
+        `Desk build missing: ${DESK_DIST}. Run npm run build:ui -w apps/desktop.`,
       );
     }
     await win.loadFile(DESK_DIST);

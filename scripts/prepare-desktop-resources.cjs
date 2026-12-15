@@ -6,7 +6,7 @@
  *   resources/api/           → dist Nest + deps de produção
  *   resources/orchestrator/  → binário PyInstaller (se existir)
  *
- * Pré-requisitos: npm run build -w apps/api && npm run build --prefix apps/desk
+ * Pré-requisitos: npm run build -w apps/api && npm run build:ui -w apps/desktop
  * Orquestrador: npm run build:orchestrator (opcional em dev; obrigatório no release)
  */
 
@@ -16,7 +16,7 @@ const { execSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'apps', 'desktop', 'resources');
-const deskDist = path.join(ROOT, 'apps', 'desk', 'dist');
+const deskDist = path.join(ROOT, 'apps', 'desktop', 'desk', 'dist');
 const apiDist = path.join(ROOT, 'apps', 'api', 'dist');
 const apiPkg = path.join(ROOT, 'apps', 'api', 'package.json');
 
@@ -35,7 +35,7 @@ function mustExist(p, hint) {
   }
 }
 
-mustExist(deskDist, 'Run: npm run build --prefix apps/desk');
+mustExist(deskDist, 'Run: npm run build:ui -w apps/desktop');
 mustExist(apiDist, 'Run: npm run build -w apps/api');
 mustExist(apiPkg, 'apps/api/package.json required');
 

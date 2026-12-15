@@ -19,9 +19,7 @@ const rootPkgPath = path.join(ROOT, 'package.json');
 
 const targets = [
   'apps/desktop/package.json',
-  'apps/desk/package.json',
   'apps/api/package.json',
-  'apps/web/package.json',
 ];
 
 const args = process.argv.slice(2);

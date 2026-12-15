@@ -2,20 +2,39 @@
   "name": "desktop",
   "version": "0.0.4",
   "private": true,
-  "description": "Electron shell for Dev Assistant (lifecycle + native bridge)",
+  "description": "Electron shell + mesa UI for Dev Assistant",
   "author": "Dev Assistant",
   "main": "main.cjs",
   "scripts": {
     "prestart": "node ensure-electron.cjs",
     "start": "electron .",
     "dev": "electron .",
+    "dev:ui": "vite --config desk/vite.config.ts --host 127.0.0.1 --port 5173",
+    "build:ui": "vite build --config desk/vite.config.ts",
+    "preview:ui": "vite preview --config desk/vite.config.ts --host 127.0.0.1 --port 5173",
     "dist": "electron-builder --win --x64 --config electron-builder.yml",
     "dist:dir": "electron-builder --win --x64 --dir --config electron-builder.yml",
     "dist:mac": "electron-builder --mac --config electron-builder.yml",
     "dist:mac:dir": "electron-builder --mac --dir --config electron-builder.yml"
   },
+  "dependencies": {
+    "@paper-design/shaders": "^0.0.84",
+    "framer-motion": "^15.0.2",
+    "lucide-react": "^1.90.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^5.0.0",
     "electron": "39.8.10",
-    "electron-builder": "26.18.0"
+    "electron-builder": "26.18.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.0",
+    "vite": "^7.0.0"
   }
 }

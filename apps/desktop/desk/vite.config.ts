@@ -1,13 +1,17 @@
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
+const rootDir = path.dirname(fileURLToPath(import.meta.url));
+
 export default defineConfig({
+  root: rootDir,
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "src"),
+      "@": path.resolve(rootDir, "src"),
     },
   },
   server: {
@@ -21,4 +25,8 @@ export default defineConfig({
     strictPort: true,
   },
   base: "./",
+  build: {
+    outDir: path.resolve(rootDir, "dist"),
+    emptyOutDir: true,
+  },
 });

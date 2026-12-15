@@ -9,9 +9,9 @@ describe('claude-result', () => {
   it('encurta caminhos longos', () => {
     expect(
       shortClaudePath(
-        'C:\\Users\\gabri\\OneDrive\\Desktop\\dev-assistent\\apps\\web\\src\\app\\page.tsx',
+        'C:\\Users\\gabri\\OneDrive\\Desktop\\dev-assistent\\apps\\desktop\\desk\\src\\ask\\page.tsx',
       ),
-    ).toBe('src/app/page.tsx');
+    ).toBe('src/ask/page.tsx');
   });
 
   it('mapeia tool_use Read/Edit/Write com arquivo', () => {
@@ -26,7 +26,7 @@ describe('claude-result', () => {
               name: 'Read',
               input: {
                 file_path:
-                  'C:/Users/gabri/OneDrive/Desktop/dev-assistent/apps/web/src/app/page.tsx',
+                  'C:/Users/gabri/OneDrive/Desktop/dev-assistent/apps/desktop/desk/src/ask/page.tsx',
               },
             },
           ],

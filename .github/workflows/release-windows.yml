@@ -42,8 +42,8 @@ jobs:
           npx tsc -p tsconfig.build.json --pretty false
           npx nest build
 
-      - name: Build desk
-        run: npm run build --prefix apps/desk
+      - name: Build desk UI
+        run: npm run build:ui -w apps/desktop
 
       - name: Create orchestrator venv + PyInstaller
         shell: bash

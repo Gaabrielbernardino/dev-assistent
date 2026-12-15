@@ -1,6 +1,6 @@
 # Dev Assistant
 
-Assistente de mesa por voz que controla agentes de código em vários projetos.
+Assistente de mesa que controla agentes de código em vários projetos.
 
 Documentação do produto: [`docs/projeto/PROJETO.md`](docs/projeto/PROJETO.md) · regras do agente: [`AGENTS.md`](AGENTS.md)
 
@@ -8,9 +8,11 @@ Documentação do produto: [`docs/projeto/PROJETO.md`](docs/projeto/PROJETO.md) 
 
 | App | Path | Porta | Stack |
 |---|---|---|---|
-| Web | `apps/web` | 3000 | Next.js |
+| Desktop | `apps/desktop` | — | Electron + mesa Vite (`desk/`) |
 | API | `apps/api` | 3001 | NestJS |
 | Orchestrator | `apps/orchestrator` | 8000 | FastAPI |
+
+Landing de marketing: fora deste repositório.
 
 ## Setup
 
@@ -22,15 +24,17 @@ pip install -r apps/orchestrator/requirements.txt
 cp .env.example .env
 ```
 
-## Dev (3 terminais)
+## Dev
 
 ```bash
-npm run dev:web
+npm run dev:desktop
+# sobe API (build) + Electron; o shell sobe o Vite da mesa em :5173
+# ou, em terminais separados:
+npm run dev:ui
 npm run dev:api
 npm run dev:orchestrator
 ```
 
 Health checks:
-- http://127.0.0.1:3000
 - http://127.0.0.1:3001/health
 - http://127.0.0.1:8000/health
