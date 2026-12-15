@@ -280,6 +280,37 @@ function probeHttp(url, timeoutMs = 1500) {
   });
 }
 
+/**
+ * Distinguishes our API from a foreign server squatting on the port
+ * (e.g. another dev server on :3001 answering HTML — common on macOS).
+ * Returns 'api' | 'foreign' | 'none'.
+ */
+function probeApiIdentity(port, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    const req = http.get(`http://127.0.0.1:${port}/health`, (res) => {
+      let raw = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => {
+        if (raw.length < 4096) raw += chunk;
+      });
+      res.on('end', () => {
+        try {
+          const body = JSON.parse(raw);
+          resolve(body && body.service === 'api' ? 'api' : 'foreign');
+        } catch {
+          resolve('foreign');
+        }
+      });
+      res.on('error', () => resolve('foreign'));
+    });
+    req.on('error', () => resolve('none'));
+    req.setTimeout(timeoutMs, () => {
+      req.destroy();
+      resolve('none');
+    });
+  });
+}
+
 /** Best-effort: free a TCP listen port before respawning (Windows + Unix). */
 function killProcessOnPort(port) {
   return new Promise((resolve) => {
@@ -291,11 +322,12 @@ function killProcessOnPort(port) {
       );
       return;
     }
-    exec(
-      `sh -c 'fuser -k ${port}/tcp 2>/dev/null || true'`,
-      { timeout: 5000 },
-      () => setTimeout(resolve, 400),
-    );
+    // macOS rarely ships `fuser`; `lsof` is the reliable listener lookup.
+    const unixKill =
+      process.platform === 'darwin'
+        ? `sh -c 'pids=$(lsof -tiTCP:${port} -sTCP:LISTEN 2>/dev/null); [ -n "$pids" ] && kill -9 $pids 2>/dev/null; true'`
+        : `sh -c 'fuser -k ${port}/tcp 2>/dev/null || { pids=$(lsof -tiTCP:${port} -sTCP:LISTEN 2>/dev/null); [ -n "$pids" ] && kill -9 $pids 2>/dev/null; }; true'`;
+    exec(unixKill, { timeout: 5000 }, () => setTimeout(resolve, 400));
   });
 }
 
@@ -338,6 +370,58 @@ function waitForHttp(url, timeoutMs) {
   });
 }
 
+/**
+ * Waits until :port is our Nest API (JSON /health with service=api).
+ * Rejects if a foreign HTML/dev server keeps answering — that used to slip
+ * through waitForHttp and surface as "Unexpected token '<' ... DOCTYPE".
+ */
+function waitForApi(port, timeoutMs) {
+  const started = Date.now();
+  return new Promise((resolve, reject) => {
+    let inFlight = false;
+    let settled = false;
+    const done = (err) => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err);
+      else resolve(undefined);
+    };
+    const attempt = async () => {
+      if (settled || inFlight) return;
+      if (Date.now() - started > timeoutMs) {
+        done(
+          new Error(
+            `Timeout waiting for API on :${port}. Confirme que nada mais usa essa porta (outro Vite/Next etc.).`,
+          ),
+        );
+        return;
+      }
+      inFlight = true;
+      try {
+        const identity = await probeApiIdentity(port, 3000);
+        inFlight = false;
+        if (identity === 'api') {
+          done(undefined);
+          return;
+        }
+        if (identity === 'foreign') {
+          done(
+            new Error(
+              `A porta ${port} respondeu HTML/JSON que não é a API do Dev Assistant. Feche o outro programa nessa porta ou use API_PORT=<porta> e abra o app de novo.`,
+            ),
+          );
+          return;
+        }
+        setTimeout(attempt, 800);
+      } catch {
+        inFlight = false;
+        setTimeout(attempt, 800);
+      }
+    };
+    void attempt();
+  });
+}
+
 async function startServices() {
   if (SKIP_SPAWN) {
     log('lifecycle', 'DESKTOP_SKIP_SPAWN=1 — using already-running services');
@@ -359,7 +443,22 @@ async function startServices() {
     VITE_API_URL: `http://127.0.0.1:${API_PORT}`,
   };
 
-  const apiHealth = await probeHttp(`http://127.0.0.1:${API_PORT}/health`);
+  let apiIdentity = await probeApiIdentity(API_PORT);
+  if (apiIdentity === 'foreign') {
+    // Common on macOS: leftover Vite/Next on :3001 answering index.html.
+    log(
+      'lifecycle',
+      `Foreign process on :${API_PORT} (not our API) — freeing port`,
+    );
+    await killProcessOnPort(API_PORT);
+    apiIdentity = await probeApiIdentity(API_PORT);
+    if (apiIdentity === 'foreign') {
+      throw new Error(
+        `A porta ${API_PORT} já está em uso por outro programa (não é a API do Dev Assistant). Feche-o ou defina outra porta com API_PORT=<porta> e abra o app de novo.`,
+      );
+    }
+  }
+  const apiHealth = apiIdentity === 'api';
   const apiSessionOk = apiHealth
     ? await probeHttp(`http://127.0.0.1:${API_PORT}/session`, 3500)
     : false;
@@ -371,6 +470,9 @@ async function startServices() {
         'lifecycle',
         `API on :${API_PORT} unhealthy (/session hang) — replacing process`,
       );
+      await killProcessOnPort(API_PORT);
+    } else if (!apiHealth) {
+      // Ensure listen slot is free before bind (zombie listener, etc.).
       await killProcessOnPort(API_PORT);
     }
     const { entry: apiEntry, cwd: apiCwd } = resolveApiLayout();
@@ -627,7 +729,7 @@ app.whenReady().then(async () => {
       `packaged=${IS_PACKAGED} root=${ROOT} useDeskDist=${USE_DESK_DIST} version=${app.getVersion()} userData=${userData}`,
     );
     await startServices();
-    await waitForHttp(`http://127.0.0.1:${API_PORT}/health`, HEALTH_TIMEOUT_MS);
+    await waitForApi(API_PORT, HEALTH_TIMEOUT_MS);
     // Orquestrador: espera curta; se falhar, a mesa ainda abre (pedido pode degradar).
     try {
       await waitForHttp(`http://127.0.0.1:${ORCH_PORT}/health`, 20_000);

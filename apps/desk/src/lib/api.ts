@@ -1,6 +1,13 @@
-const API_URL =
-  (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") ??
-  "http://127.0.0.1:3001";
+function resolveApiUrl(): string {
+  const fromEnv = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
+  if (fromEnv) return fromEnv.replace(/\/$/, "");
+  return "http://127.0.0.1:3001";
+}
+
+const API_URL = resolveApiUrl();
+
+const API_HTML_HINT =
+  "A mesa recebeu HTML em vez da API (porta da API ocupada por outro app, ou API fora do ar). Feche outros Vite/Next na porta 3001 e reabra o Dev Assistant.";
 
 export type AgentBackendId =
   | "cursor"
@@ -22,6 +29,28 @@ export type Project = {
   createdAt: string;
 };
 
+function looksLikeHtml(raw: string): boolean {
+  const head = raw.trimStart().slice(0, 64).toLowerCase();
+  return head.startsWith("<!doctype") || head.startsWith("<html");
+}
+
+async function readJsonBody<T>(response: Response): Promise<T> {
+  const raw = await response.text();
+  if (!raw) {
+    return undefined as T;
+  }
+  if (looksLikeHtml(raw)) {
+    throw new Error(API_HTML_HINT);
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new Error(
+      `Resposta inválida da API (${response.status}). ${API_HTML_HINT}`,
+    );
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, {
     ...init,
@@ -35,13 +64,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     let message = `Erro ${response.status}`;
     try {
-      const body = (await response.json()) as { message?: string | string[] };
-      if (Array.isArray(body.message)) {
+      const body = await readJsonBody<{ message?: string | string[] }>(response);
+      if (Array.isArray(body?.message)) {
         message = body.message.join(", ");
-      } else if (body.message) {
+      } else if (body?.message) {
         message = body.message;
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.message.includes("HTML")) {
+        throw err;
+      }
       // keep default
     }
     throw new Error(message);
@@ -51,7 +83,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     return undefined as T;
   }
 
-  return (await response.json()) as T;
+  return readJsonBody<T>(response);
 }
 
 export function listProjects() {

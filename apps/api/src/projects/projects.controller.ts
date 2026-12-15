@@ -30,6 +30,22 @@ export class ProjectsController {
     return this.projectsService.list();
   }
 
+  @Post()
+  create(@Body() body: CreateProjectDto): Promise<Project> {
+    return this.projectsService.create(body);
+  }
+
+  /** Rotas estáticas antes de :id — evita conflito com parâmetros. */
+  @Post('blank')
+  createBlank(@Body() body: CreateBlankProjectDto): Promise<Project> {
+    return this.projectsService.createBlank(body);
+  }
+
+  @Post('clone')
+  clone(@Body() body: CloneProjectDto): Promise<Project> {
+    return this.projectsService.cloneFromRemote(body);
+  }
+
   /** Árvore de arquivos do projeto (caminhos relativos). */
   @Get(':id/tree')
   listTree(@Param('id') id: string): Promise<{
@@ -63,21 +79,6 @@ export class ProjectsController {
     @Body() body: WriteProjectFileDto,
   ): Promise<{ path: string; size: number }> {
     return this.projectsService.writeProjectFile(id, body ?? { path: '', content: '' });
-  }
-
-  @Post()
-  create(@Body() body: CreateProjectDto): Promise<Project> {
-    return this.projectsService.create(body);
-  }
-
-  @Post('blank')
-  createBlank(@Body() body: CreateBlankProjectDto): Promise<Project> {
-    return this.projectsService.createBlank(body);
-  }
-
-  @Post('clone')
-  clone(@Body() body: CloneProjectDto): Promise<Project> {
-    return this.projectsService.cloneFromRemote(body);
   }
 
   @Get(':id')
