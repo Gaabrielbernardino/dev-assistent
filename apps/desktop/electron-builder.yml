@@ -41,4 +41,20 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: Dev Assistant
+mac:
+  category: public.app-category.developer-tools
+  icon: build/icon.png
+  # Sem assinatura/notarização neste corte (beta/interno). Gatekeeper avisa.
+  identity: null
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+  artifactName: Dev-Assistant-${version}-mac-${arch}.${ext}
+dmg:
+  title: Dev Assistant ${version}
+  writeUpdateInfo: false
 publish: null

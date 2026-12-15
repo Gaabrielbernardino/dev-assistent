@@ -7,6 +7,11 @@ e este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-15
+
+### Added
+- Pipeline de release macOS (DMG arm64 + x64) no CI em tag `v*` — sem notarização Apple neste beta
+
 ## [0.0.2] - 2026-12-14
 
 ### Fixed
@@ -27,6 +32,7 @@ Primeira release numerada deste repositório (versionamento reiniciado em `0.0.1
 - Painel Arquivos (Solicitação): lista só editados/adicionados/removidos
 - Spawns de CLI sem flash de prompt; ajustes Cursor/Codex
 
-[Unreleased]: https://github.com/Gaabrielbernardino/dev-assistent/compare/v0.0.2...HEAD
+[Unreleased]: https://github.com/Gaabrielbernardino/dev-assistent/compare/v0.0.3...HEAD
+[0.0.3]: https://github.com/Gaabrielbernardino/dev-assistent/releases/tag/v0.0.3
 [0.0.2]: https://github.com/Gaabrielbernardino/dev-assistent/releases/tag/v0.0.2
 [0.0.1]: https://github.com/Gaabrielbernardino/dev-assistent/releases/tag/v0.0.1

@@ -6,7 +6,15 @@ const path = require('node:path');
 
 exports.default = async function afterPack(context) {
   const src = path.join(__dirname, 'resources', 'api', 'node_modules');
-  const dest = path.join(context.appOutDir, 'resources', 'api', 'node_modules');
+  // macOS: Contents/Resources; Windows/Linux: resources/
+  const resourcesName =
+    context.electronPlatformName === 'darwin' ? 'Resources' : 'resources';
+  const dest = path.join(
+    context.appOutDir,
+    resourcesName,
+    'api',
+    'node_modules',
+  );
   if (!fs.existsSync(src)) {
     throw new Error(`[afterPack] missing API node_modules at ${src}`);
   }
@@ -19,5 +27,19 @@ exports.default = async function afterPack(context) {
   );
   if (!expressOk) {
     throw new Error('[afterPack] express not found after copy');
+  }
+
+  // Binário do orch precisa de +x no macOS/Linux (copyFile às vezes perde o bit).
+  if (context.electronPlatformName === 'darwin' || context.electronPlatformName === 'linux') {
+    const orchBin = path.join(
+      context.appOutDir,
+      resourcesName,
+      'orchestrator',
+      'orchestrator',
+    );
+    if (fs.existsSync(orchBin)) {
+      fs.chmodSync(orchBin, 0o755);
+      console.log(`[afterPack] chmod +x ${orchBin}`);
+    }
   }
 };

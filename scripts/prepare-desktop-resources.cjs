@@ -88,7 +88,11 @@ const orchBin = fs.existsSync(orchWin)
 
 if (orchBin) {
   const destName = path.basename(orchBin);
-  fs.copyFileSync(orchBin, path.join(orchDir, destName));
+  const destPath = path.join(orchDir, destName);
+  fs.copyFileSync(orchBin, destPath);
+  if (process.platform !== 'win32') {
+    fs.chmodSync(destPath, 0o755);
+  }
   console.log(`[prepare] orchestrator → resources/orchestrator/${destName}`);
 } else {
   console.warn(

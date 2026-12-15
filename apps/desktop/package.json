@@ -1,6 +1,6 @@
 {
   "name": "desktop",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "description": "Electron shell for Dev Assistant (lifecycle + native bridge)",
   "author": "Dev Assistant",
@@ -10,7 +10,9 @@
     "start": "electron .",
     "dev": "electron .",
     "dist": "electron-builder --win --x64 --config electron-builder.yml",
-    "dist:dir": "electron-builder --win --x64 --dir --config electron-builder.yml"
+    "dist:dir": "electron-builder --win --x64 --dir --config electron-builder.yml",
+    "dist:mac": "electron-builder --mac --config electron-builder.yml",
+    "dist:mac:dir": "electron-builder --mac --dir --config electron-builder.yml"
   },
   "devDependencies": {
     "electron": "39.8.10",
