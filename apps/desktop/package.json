@@ -1,6 +1,6 @@
 {
   "name": "desktop",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "description": "Electron shell for Dev Assistant (lifecycle + native bridge)",
   "author": "Dev Assistant",

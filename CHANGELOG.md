@@ -7,6 +7,11 @@ e este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-15
+
+### Fixed
+- CI macOS: runners `macos-13`/`macos-14` → `macos-15` (arm64) + `macos-15-intel` (x64); `macos-13` aposentado deixava o job Intel na fila eterna
+
 ## [0.0.3] - 2026-12-15
 
 ### Added
@@ -32,7 +37,8 @@ Primeira release numerada deste repositório (versionamento reiniciado em `0.0.1
 - Painel Arquivos (Solicitação): lista só editados/adicionados/removidos
 - Spawns de CLI sem flash de prompt; ajustes Cursor/Codex
 
-[Unreleased]: https://github.com/Gaabrielbernardino/dev-assistent/compare/v0.0.3...HEAD
+[Unreleased]: https://github.com/Gaabrielbernardino/dev-assistent/compare/v0.0.4...HEAD
+[0.0.4]: https://github.com/Gaabrielbernardino/dev-assistent/releases/tag/v0.0.4
 [0.0.3]: https://github.com/Gaabrielbernardino/dev-assistent/releases/tag/v0.0.3
 [0.0.2]: https://github.com/Gaabrielbernardino/dev-assistent/releases/tag/v0.0.2
 [0.0.1]: https://github.com/Gaabrielbernardino/dev-assistent/releases/tag/v0.0.1
