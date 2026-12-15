@@ -36,7 +36,11 @@ jobs:
           node scripts/version-sync.cjs "$TAG"
 
       - name: Build API
-        run: npm run build -w apps/api
+        working-directory: apps/api
+        run: |
+          npx nest --version
+          npx tsc -p tsconfig.build.json --pretty false
+          npx nest build
 
       - name: Build desk
         run: npm run build --prefix apps/desk
