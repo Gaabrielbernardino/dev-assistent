@@ -4,6 +4,9 @@ dist/
 build/
 !apps/desktop/build/
 !apps/desktop/build/**
+# Fonte Nest do Modo Construir (não confundir com artefato `build/`).
+!apps/api/src/build/
+!apps/api/src/build/**
 coverage/
 .env
 .env.local
