@@ -12,6 +12,8 @@ jobs:
   build-macos:
     strategy:
       fail-fast: false
+      # Evita dois macOS na fila ao mesmo tempo (arm64 costuma estourar capacidade).
+      max-parallel: 1
       matrix:
         include:
           # macos-13 foi aposentado (2025-12); Intel = macos-15-intel.
@@ -20,6 +22,7 @@ jobs:
           - runner: macos-15-intel
             arch: x64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v4

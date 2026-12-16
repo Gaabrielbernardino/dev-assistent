@@ -51,9 +51,10 @@ nsis:
   installerSidebar: build/installerSidebar.bmp
   uninstallerSidebar: build/installerSidebar.bmp
   include: build/installer.nsh
+  # Códigos locale do electron-builder (não os nomes MUI: PortugueseBR/English).
   installerLanguages:
-    - PortugueseBR
-    - English
+    - pt_BR
+    - en_US
   displayLanguageSelector: false
   runAfterFinish: true
   deleteAppDataOnUninstall: false
