@@ -126,7 +126,11 @@ export type ComposerAsk = {
 };
 
 type FloatingComposerProps = {
+  /** Texto inicial / empurrado pelo pai (hint, reset). Digitar NÃO passa pelo pai. */
   value: string;
+  /** Muda a cada empurrão do pai, mesmo com o mesmo texto (ex.: limpar). */
+  valueRev?: number;
+  /** Rascunho persistido ao desmontar (troca de superfície), nunca a cada tecla. */
   onChange: (value: string) => void;
   onSubmit: (payload: {
     text: string;
@@ -146,8 +150,9 @@ type FloatingComposerProps = {
 };
 
 export function FloatingComposer({
-  value,
-  onChange,
+  value: externalValue,
+  valueRev = 0,
+  onChange: persistDraft,
   onSubmit,
   busy = false,
   placeholder,
@@ -158,6 +163,25 @@ export function FloatingComposer({
   variant = "dock",
 }: FloatingComposerProps) {
   const fileInputId = useId();
+  // O texto vive aqui: digitar re-renderiza só o composer, não a página inteira.
+  const [value, setValue] = useState(externalValue);
+  const onChange = setValue;
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const persistDraftRef = useRef(persistDraft);
+  persistDraftRef.current = persistDraft;
+  const lastRevRef = useRef(valueRev);
+  useEffect(() => {
+    if (lastRevRef.current === valueRev) return;
+    lastRevRef.current = valueRev;
+    setValue(externalValue);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- só empurrões novos do pai
+  }, [valueRev]);
+  useEffect(() => {
+    return () => {
+      persistDraftRef.current(valueRef.current);
+    };
+  }, []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);

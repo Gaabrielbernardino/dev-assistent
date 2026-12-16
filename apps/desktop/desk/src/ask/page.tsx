@@ -1,5 +1,34 @@
-import { AnimatedMascot, type MascotMood } from "./animated-mascot";
-import { headerStatus } from "./agent-activity";
+import { DeskDialogs } from "./desk-dialogs";
+import { DeskHeader } from "./desk-header";
+import { DeskHistoryList } from "./desk-history-list";
+import { DeskSurfaceSwitch } from "./desk-surface-switch";
+import { OrderDetailView } from "./order-detail-view";
+import { SessionsBar } from "./sessions-bar";
+import {
+  canRetryOrder,
+  computeMascotMood,
+  computeStageHint,
+  countHistoryBuckets,
+  filterQueueForContext,
+  statusDotClassFor,
+} from "./desk-derived";
+import { useAgentLogin } from "./use-agent-login";
+import { useAppSettings } from "./use-app-settings";
+import { useConflictStatus } from "./use-conflict-status";
+import { useOpenProjectTabs } from "./use-open-project-tabs";
+import { useOrderPolling } from "./use-order-polling";
+import { useSessionUrlSync } from "./use-session-url-sync";
+import { useCanUndo, useCopyAgentSummary } from "./use-order-affordances";
+import { useStableCallback } from "./use-stable-callback";
+import {
+  isBuildGoalInActiveUse,
+  normalizeOpenProjectFiles,
+  orderNeedsCommitMessage,
+  readProjectTabMemories,
+  writeOpenProjectTabs,
+  writeProjectTabMemories,
+  type ProjectTabMemory,
+} from "./desk-helpers";
 import {
   usePathname,
   useRouter,
@@ -7,6 +36,7 @@ import {
 } from "@/lib/navigation";
 import {
   Suspense,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -50,8 +80,6 @@ import {
   deleteWorkSession,
   getOrder,
   getOrdersInbox,
-  getSettings,
-  updateSettings,
   getSession,
   listAgentBackends,
   listAgentModels,
@@ -63,19 +91,12 @@ import {
   setSessionBranch,
   setSessionModel,
   setSessionProvider,
-  startAgentBackendLogin,
-  getAgentBackendLogin,
-  submitAgentBackendLoginCode,
-  cancelAgentBackendLogin,
   undoOrder,
-  getOrderChanges,
   refreshOrderChanges,
   getSessionConflicts,
   type AgentBackendId,
   type AgentBackendStatus,
-  type ConflictStatus,
   type CursorModelInfo,
-  type AppSettings,
   type DeskSession,
   type ModelSelection,
   type Order,
@@ -85,26 +106,11 @@ import {
   type WorkSession,
 } from "@/lib/api";
 import {
-  AgentMarkdown,
-  markdownPlainText,
-} from "@/components/AgentMarkdown";
-import { AuthCodeDialog } from "@/components/AuthCodeDialog";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { DecisionDialog } from "@/components/DecisionDialog";
-import { EffectLine, effectWithCommitMessage } from "@/components/EffectLine";
-import { TelemetryConsentDialog } from "@/components/TelemetryConsentDialog";
-import { BrandLogo } from "@/components/BrandLogo";
-import { ThemeToggle } from "@/components/ThemeToggle";
-import { WindowChrome } from "@/components/WindowChrome";
-import {
   bucketFor,
   groupOrdersByDay,
-  intentLabel,
-  shortTime,
 } from "./ask-labels";
 import {
   askContextHref,
-  askContextQueryMatches,
   orderContextFromAsk,
   readAskContextQuery,
 } from "./ask-context-url";
@@ -114,12 +120,8 @@ import {
   showNativeDecisionPrompt,
 } from "@/lib/native-decision";
 import {
-  brandIconClassName,
-  modelBrandIconSrc,
-  providerIconSrc,
-} from "./agent-icons";
-import { BranchPicker } from "./branch-picker";
-import { formatModelSelectionLabel, ModelPicker } from "./model-picker";
+  formatModelSelectionLabel,
+} from "./model-picker";
 import { ConflictDiffView } from "./conflict-diff-view";
 import { OrderDiffView } from "./order-diff-view";
 import {
@@ -127,19 +129,8 @@ import {
   type ProjectFileTab,
 } from "./project-file-tabs";
 import { OrderFilesPanel } from "./order-files-panel";
-import { ProviderPicker } from "./provider-picker";
 import { WorkspaceEmptyState } from "./workspace-empty-state";
-import { AccountUsageMenu } from "./account-usage-panel";
-import { AgentUsagePanel } from "./agent-usage-ui";
-import { GitTerminalPanel } from "./git-terminal-panel";
-import { ProjectToolingPanel } from "./project-tooling-panel";
-import {
-  AgentRunningPanel,
-  OrderOutcomeHint,
-  StatusPill,
-} from "./order-status-ui";
 import { HistoryResizeHandle } from "./history-resize-handle";
-import { PendingInbox } from "./pending-inbox";
 import { BuildView } from "./build-panel";
 import { ChatThread } from "./chat-thread";
 import {
@@ -147,7 +138,6 @@ import {
   writeDeskSurface,
   type DeskSurface,
 } from "./desk-surface";
-import { StatusOrb } from "./panel-thinking-orbs";
 import { useHistoryWidth } from "./use-history-width";
 import {
   FloatingComposer,
@@ -156,114 +146,7 @@ import {
 } from "./floating-composer";
 import {
   AskDeskSkeleton,
-  LoadingLabel,
-  SkeletonListRows,
-  SkeletonPill,
 } from "./loading-ui";
-
-function sourceLabel(source: Order["source"] | undefined): string {
-  if (source === "voice") return "voz";
-  if (source === "device") return "dispositivo";
-  return "texto";
-}
-
-/** Plano em uso real nesta sessão — não conta objetivo órfão com passo “rodando” e pedidos já feitos. */
-function isBuildGoalInActiveUse(goal: BuildGoal, sessionOrders: Order[]): boolean {
-  if (goal.status === "awaiting_plan_confirmation") return true;
-  if (goal.status !== "active") return false;
-  const byId = new Map(sessionOrders.map((order) => [order.id, order]));
-  return goal.steps.some((step) => {
-    if (step.status !== "running" && step.status !== "needs_confirmation") {
-      return false;
-    }
-    if (step.orderIds.length === 0) return true;
-    return step.orderIds.some((id) => {
-      const order = byId.get(id);
-      // Pedido ainda não chegou no histórico (advance / continuidade) — conta como vivo.
-      if (!order) return true;
-      return (
-        order.status === "running" ||
-        order.status === "needs_confirmation" ||
-        order.status === "accepted_stub"
-      );
-    });
-  });
-}
-
-const OPEN_PROJECT_TABS_KEY = "desk.openProjectTabs";
-const PROJECT_TAB_MEMORY_KEY = "desk.projectTabMemory";
-
-type ProjectTabMemory = {
-  workSessionId: string | null;
-  orderId: string | null;
-  buildOpen: boolean;
-  buildFocusId: string | null;
-  selectedDiffPath: string | null;
-  conflictOpen: boolean;
-  conflictPath: string | null;
-  selectedProjectFile: string | null;
-  openProjectFiles: string[];
-  showProjectBootstrap: boolean;
-};
-
-function normalizeOpenProjectFiles(
-  paths: unknown,
-  active: string | null,
-): string[] {
-  const list = Array.isArray(paths)
-    ? paths.filter(
-        (item): item is string =>
-          typeof item === "string" && Boolean(item.trim()),
-      )
-    : [];
-  const normalized = list.map((item) => item.replace(/\\/g, "/"));
-  if (active && !normalized.includes(active)) {
-    return [...normalized, active];
-  }
-  return normalized;
-}
-
-function readOpenProjectTabs(): string[] {
-  try {
-    const raw = localStorage.getItem(OPEN_PROJECT_TABS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
-      .map((item) => item.trim());
-  } catch {
-    return [];
-  }
-}
-
-function writeOpenProjectTabs(slugs: string[]) {
-  try {
-    localStorage.setItem(OPEN_PROJECT_TABS_KEY, JSON.stringify(slugs));
-  } catch {
-    // ignore quota / private mode
-  }
-}
-
-function readProjectTabMemories(): Record<string, ProjectTabMemory> {
-  try {
-    const raw = sessionStorage.getItem(PROJECT_TAB_MEMORY_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object") return {};
-    return parsed as Record<string, ProjectTabMemory>;
-  } catch {
-    return {};
-  }
-}
-
-function writeProjectTabMemories(map: Record<string, ProjectTabMemory>) {
-  try {
-    sessionStorage.setItem(PROJECT_TAB_MEMORY_KEY, JSON.stringify(map));
-  } catch {
-    // ignore quota / private mode
-  }
-}
 
 function AskPageContent() {
   const router = useRouter();
@@ -271,8 +154,18 @@ function AskPageContent() {
   const searchParams = useSearchParams();
   const contextQueryKey = searchParams.toString();
   const skipUrlSyncRef = useRef(false);
-  const loginCancelledByUserRef = useRef(false);
-  const [utterance, setUtterance] = useState("");
+  // Texto do composer vive no próprio composer (digitar não re-renderiza a página).
+  // Aqui só guardamos empurrões programáticos (hint, reset) e o rascunho ao trocar de superfície.
+  const [composerDraft, setComposerDraft] = useState({ text: "", rev: 0 });
+  const utterance = composerDraft.text;
+  const setUtterance = useCallback((text: string) => {
+    setComposerDraft((prev) => ({ text, rev: prev.rev + 1 }));
+  }, []);
+  const persistComposerDraft = useCallback((text: string) => {
+    setComposerDraft((prev) =>
+      prev.text === text ? prev : { text, rev: prev.rev + 1 },
+    );
+  }, []);
   const [order, setOrder] = useState<Order | null>(null);
   const [history, setHistory] = useState<Order[]>([]);
   const [inbox, setInbox] = useState<OrderInbox | null>(null);
@@ -345,8 +238,9 @@ function AskPageContent() {
   const [historyLoading, setHistoryLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [openProjectTabs, setOpenProjectTabs] = useState<string[]>(() =>
-    typeof window !== "undefined" ? readOpenProjectTabs() : [],
+  const { openProjectTabs, setOpenProjectTabs } = useOpenProjectTabs(
+    session?.activeProjectSlug,
+    projects,
   );
   const projectTabMemoryRef = useRef<Record<string, ProjectTabMemory>>(
     typeof window !== "undefined" ? readProjectTabMemories() : {},
@@ -355,13 +249,8 @@ function AskPageContent() {
   const [selectedDiffPath, setSelectedDiffPath] = useState<string | null>(null);
   /** Invalida lista/diff após save manual na mesa. */
   const [filesRefreshKey, setFilesRefreshKey] = useState(0);
-  const [conflictView, setConflictView] = useState<{
-    open: boolean;
-    path: string | null;
-  }>({ open: false, path: null });
-  const [conflictStatus, setConflictStatus] = useState<ConflictStatus | null>(
-    null,
-  );
+  const { conflictView, setConflictView, conflictStatus, setConflictStatus } =
+    useConflictStatus(session?.activeProjectSlug ?? null);
   const [openProjectFiles, setOpenProjectFiles] = useState<ProjectFileTab[]>(
     [],
   );
@@ -372,22 +261,14 @@ function AskPageContent() {
   const [confirmProjectSlug, setConfirmProjectSlug] = useState("");
   const [confirmCommitMessage, setConfirmCommitMessage] = useState("");
   const [decisionDialogOpen, setDecisionDialogOpen] = useState(false);
-  const [telemetryBusy, setTelemetryBusy] = useState(false);
   const decisionPromptOrderIdRef = useRef<string | null>(null);
-  const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
-  const [appSettingsLoaded, setAppSettingsLoaded] = useState(false);
+  const { appSettings, appSettingsLoaded, telemetryBusy, saveTelemetryConsent } =
+    useAppSettings(setError);
   const [namingSession, setNamingSession] = useState(false);
   const [sessionToRemove, setSessionToRemove] = useState<{
     id: string;
     title: string;
   } | null>(null);
-  const [loginAuthPrompt, setLoginAuthPrompt] = useState<{
-    id: AgentBackendId;
-    label: string;
-  } | null>(null);
-  const [authCode, setAuthCode] = useState("");
-  const [authCodeBusy, setAuthCodeBusy] = useState(false);
-  const [authCodeError, setAuthCodeError] = useState<string | null>(null);
   const [newSessionTitle, setNewSessionTitle] = useState("");
   const [agentModels, setAgentModels] = useState<CursorModelInfo[]>([]);
   const [modelSelection, setModelSelection] = useState<ModelSelection | null>(
@@ -401,12 +282,8 @@ function AskPageContent() {
   );
   const [defaultAgentProvider, setDefaultAgentProvider] =
     useState<AgentBackendId>("cursor");
-  const [summaryCopied, setSummaryCopied] = useState(false);
   const queueScrollRef = useRef<HTMLDivElement | null>(null);
   const newSessionInputRef = useRef<HTMLInputElement | null>(null);
-  const summaryCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
 
   async function refreshInbox() {
     try {
@@ -669,46 +546,6 @@ function AskPageContent() {
     }
   }, [order?.id]);
 
-  const sessionsProjectSlugForConflicts = session?.activeProjectSlug ?? null;
-  useEffect(() => {
-    if (!sessionsProjectSlugForConflicts) {
-      setConflictStatus(null);
-      setConflictView({ open: false, path: null });
-      return;
-    }
-    let cancelled = false;
-    async function pollConflicts() {
-      try {
-        const next = await getSessionConflicts();
-        if (cancelled) return;
-        setConflictStatus(next);
-      } catch {
-        if (!cancelled) setConflictStatus(null);
-      }
-    }
-    void pollConflicts();
-    const timer = window.setInterval(() => void pollConflicts(), 8_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [sessionsProjectSlugForConflicts]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void getSettings()
-      .then((next) => {
-        if (!cancelled) setAppSettings(next);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) setAppSettingsLoaded(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   useEffect(() => {
     if (!session) return;
     setModelSelection(session.modelSelection ?? null);
@@ -724,26 +561,6 @@ function AskPageContent() {
     }
   }, [session?.agentProvider, session, defaultAgentProvider]);
 
-  // Abas de projeto: ativa sempre entra na faixa; remove slugs órfãos.
-  useEffect(() => {
-    const active = session?.activeProjectSlug?.trim() || null;
-    const known = new Set(projects.map((project) => project.slug));
-    setOpenProjectTabs((prev) => {
-      let next = prev.filter((slug) => known.size === 0 || known.has(slug));
-      if (active && !next.includes(active)) {
-        next = [...next, active];
-      }
-      if (
-        next.length === prev.length &&
-        next.every((slug, i) => slug === prev[i])
-      ) {
-        return prev;
-      }
-      writeOpenProjectTabs(next);
-      return next;
-    });
-  }, [session?.activeProjectSlug, projects]);
-
   useEffect(() => {
     void refreshHistory();
   }, [
@@ -752,111 +569,17 @@ function AskPageContent() {
     session?.activeWorkSessionId,
   ]);
 
-  useEffect(() => {
-    const { projeto, sessao } = readAskContextQuery(searchParams);
-    if (!projeto && !sessao) return;
-
-    let cancelled = false;
-    (async () => {
-      skipUrlSyncRef.current = true;
-      try {
-        const desk = await getSession();
-        if (sessao) {
-          if (
-            desk.activeWorkSessionId === sessao &&
-            desk.active &&
-            (!projeto || desk.activeProjectSlug === projeto)
-          ) {
-            if (!cancelled) setSession(desk);
-            return;
-          }
-          const ws = await activateWorkSession(sessao);
-          if (projeto && ws.projectSlug !== projeto && !cancelled) {
-            setError("A sessão da URL não pertence a esse projeto.");
-          }
-        } else if (projeto) {
-          if (
-            desk.active &&
-            desk.activeProjectSlug === projeto &&
-            desk.activeWorkSessionId
-          ) {
-            if (!cancelled) setSession(desk);
-            return;
-          }
-          const list = await listWorkSessions(projeto);
-          if (list.length > 0) {
-            await activateWorkSession(list[list.length - 1]!.id);
-          } else {
-            // ensure no servidor evita corrida (Strict Mode / hydrate duplo)
-            await ensureWorkSession(projeto);
-          }
-        }
-        if (!cancelled) {
-          const next = await getSession();
-          setSession(next);
-          void refreshWorkSessions(next.activeProjectSlug ?? projeto);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(
-            err instanceof Error ? err.message : "Contexto da URL inválido",
-          );
-        }
-      } finally {
-        skipUrlSyncRef.current = false;
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [contextQueryKey, searchParams]);
-
-  useEffect(() => {
-    if (skipUrlSyncRef.current) return;
-
-    const { projeto: qProjeto, sessao: qSessao } =
-      readAskContextQuery(searchParams);
-    const hasQuery = Boolean(qProjeto || qSessao);
-
-    if (
-      !session?.active ||
-      !session.activeProjectSlug ||
-      !session.activeWorkSessionId
-    ) {
-      if (hasQuery) {
-        router.replace(pathname, { scroll: false });
-      }
-      return;
-    }
-
-    if (
-      askContextQueryMatches(
-        searchParams,
-        session.activeProjectSlug,
-        session.activeWorkSessionId,
-      )
-    ) {
-      return;
-    }
-
-    router.replace(
-      askContextHref(
-        pathname,
-        session.activeProjectSlug,
-        session.activeWorkSessionId,
-      ),
-      { scroll: false },
-    );
-  }, [
-    session?.active,
-    session?.activeProjectSlug,
-    session?.activeWorkSessionId,
-    pathname,
-    router,
+  useSessionUrlSync({
+    session,
     searchParams,
     contextQueryKey,
-  ]);
+    pathname,
+    router,
+    skipUrlSyncRef,
+    setSession,
+    setError,
+    refreshWorkSessions,
+  });
 
   useEffect(() => {
     if (!order || order.status !== "needs_confirmation" || order.userAsk) {
@@ -918,121 +641,18 @@ function AskPageContent() {
     appSettings?.nativeDecisionPopup,
   ]);
 
-  /** Só auto-foca o filho uma vez, após ver a falha no poll — não trava clique na solicitação/sessão falhos. */
-  const pendingFailoverFocusRef = useRef<string | null>(null);
-
-  // Poll enquanto a solicitação está em voo — inclusive accepted_stub/processing,
-  // senão a UI fica em “Sem execução” até um reload.
-  // No Chat, prioriza a Order `running` da sessão (stream na bolha).
-  const chatRunningId =
-    deskSurface === "chat"
-      ? (history.find((item) => {
-          const fromUrl = readAskContextQuery(searchParams);
-          const workSessionId = session?.active
-            ? (session.activeWorkSessionId ?? undefined)
-            : (fromUrl.sessao ?? session?.activeWorkSessionId ?? undefined);
-          if (
-            workSessionId &&
-            item.workSessionId &&
-            item.workSessionId !== workSessionId
-          ) {
-            return false;
-          }
-          return item.status === "running";
-        })?.id ?? null)
-      : null;
-
-  useEffect(() => {
-    const pollTarget =
-      (chatRunningId
-        ? history.find((item) => item.id === chatRunningId)
-        : null) ?? order;
-    if (!pollTarget) return;
-    const orderId = pollTarget.id;
-    const inFlight =
-      pollTarget.status === "running" ||
-      pollTarget.status === "accepted_stub" ||
-      pollTarget.executionState === "processing" ||
-      pollTarget.executionState === "retrying";
-    if (!inFlight) return;
-
-    let cancelled = false;
-    const applyNext = (next: Order) => {
-      if (cancelled) return;
-      setOrder((prev) => (prev?.id === orderId ? next : prev));
-      setHistory((prev) => {
-        const index = prev.findIndex((item) => item.id === orderId);
-        if (index < 0) return [next, ...prev].slice(0, 80);
-        const current = prev[index]!;
-        if (
-          current.status === next.status &&
-          current.updatedAt === next.updatedAt &&
-          current.executionState === next.executionState &&
-          current.agentProgress?.eventCount ===
-            next.agentProgress?.eventCount &&
-          current.agentProgress?.assistantText ===
-            next.agentProgress?.assistantText
-        ) {
-          return prev;
-        }
-        const copy = [...prev];
-        copy[index] = next;
-        return copy;
-      });
-      if (
-        next.status === "done" ||
-        next.status === "failed" ||
-        next.status === "cancelled"
-      ) {
-        void refreshHistory();
-        if (next.status === "failed") {
-          pendingFailoverFocusRef.current = next.id;
-          void refreshSession();
-        }
-      }
-    };
-
-    const tick = () => {
-      void getOrder(orderId)
-        .then(applyNext)
-        .catch(() => undefined);
-    };
-    tick();
-    // Chat + running: poll mais rápido para o stream de assistantText.
-    const intervalMs =
-      deskSurface === "chat" && pollTarget.status === "running" ? 400 : 1500;
-    const timer = window.setInterval(tick, intervalMs);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-    // Só reinicia o poll ao mudar de solicitação / fase em voo — não a cada progress tick.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    order?.id,
-    order?.status,
-    chatRunningId,
+  useOrderPolling({
+    order,
+    history,
+    session,
+    searchParams,
     deskSurface,
-    order?.executionState === "processing" ||
-      order?.executionState === "retrying",
-  ]);
-
-  // Filho de failover: foca uma vez quando aparecer no histórico.
-  useEffect(() => {
-    const parentId = pendingFailoverFocusRef.current;
-    if (!parentId) return;
-    const child = history.find(
-      (item) =>
-        item.retriedFromOrderId === parentId &&
-        (item.quotaFailover ||
-          item.status === "running" ||
-          item.status === "accepted_stub"),
-    );
-    if (!child) return;
-    pendingFailoverFocusRef.current = null;
-    focusOrder(child);
-    void refreshSession();
-  }, [history]);
+    setOrder,
+    setHistory,
+    refreshHistory,
+    refreshSession,
+    focusOrder,
+  });
 
   useEffect(() => {
     const root = queueScrollRef.current;
@@ -1973,161 +1593,20 @@ function AskPageContent() {
     }
   }
 
-  async function onAgentLogin(
-    backend: AgentBackendStatus,
-    opts?: { popup?: Window | null },
-  ) {
-    const action = backend.loginAction;
-    if (!action || action.kind !== "cli-login") return;
-    const popup = opts?.popup ?? null;
-
-    let openedInUi = false;
-    const openCapturedUrl = (url: string | null) => {
-      if (!url || openedInUi) return;
-      openedInUi = true;
-      try {
-        if (popup && !popup.closed) {
-          popup.location.href = url;
-          return;
-        }
-      } catch {
-        // ignore
-      }
-      window.open(url, "_blank", "noopener,noreferrer");
-    };
-
-    await onProviderChange(backend.id);
-    loginCancelledByUserRef.current = false;
-    setLoginAuthPrompt(null);
-    setAuthCode("");
-    setAuthCodeError(null);
-    const started = await startAgentBackendLogin(backend.id);
-    if (started.login.phase === "failed") {
-      try {
-        popup?.close();
-      } catch {
-        // ignore
-      }
-      throw new Error(started.login.detail || "Falha ao iniciar login");
-    }
-    openCapturedUrl(started.login.openedUrl);
-    if (
-      started.login.needsAuthCode ||
-      started.login.phase === "awaiting_code" ||
-      backend.id === "claude-code"
-    ) {
-      setLoginAuthPrompt({ id: backend.id, label: started.login.label });
-    }
-
-    // Antigravity: login é numa janela do `agy` (sem URL pra mesa).
-    if (backend.id === "antigravity") {
-      const deadline = Date.now() + 15 * 60_000;
-      while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 2500));
-        const fresh = await listAgentBackends({ fresh: true });
-        setAgentBackends(fresh.backends);
-        if (fresh.backends.find((item) => item.id === backend.id)?.ready) {
-          try {
-            popup?.close();
-          } catch {
-            // ignore
-          }
-          setLoginAuthPrompt(null);
-          return;
-        }
-      }
-      throw new Error(
-        "Login Antigravity ainda não confirmado — conclua no agy e clique Atualizar.",
-      );
-    }
-
-    // Claude / Codex / Cursor: acompanha OAuth até o CLI terminar.
-    const deadline = Date.now() + 15 * 60_000;
-    while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 1500));
-      const { login } = await getAgentBackendLogin(backend.id);
-      openCapturedUrl(login.openedUrl);
-      if (
-        login.needsAuthCode ||
-        login.phase === "awaiting_code"
-      ) {
-        setLoginAuthPrompt({ id: backend.id, label: login.label });
-      }
-      if (login.phase === "succeeded") {
-        setLoginAuthPrompt(null);
-        setAuthCode("");
-        await refreshAgentBackends({ fresh: true });
-        try {
-          popup?.close();
-        } catch {
-          // ignore
-        }
-        return;
-      }
-      if (login.phase === "failed" || login.phase === "cancelled") {
-        setLoginAuthPrompt(null);
-        if (
-          login.phase === "cancelled" &&
-          loginCancelledByUserRef.current
-        ) {
-          return;
-        }
-        throw new Error(login.detail || "Login não concluído");
-      }
-      const fresh = await listAgentBackends({ fresh: true });
-      setAgentBackends(fresh.backends);
-      if (fresh.backends.find((item) => item.id === backend.id)?.ready) {
-        setLoginAuthPrompt(null);
-        setAuthCode("");
-        try {
-          popup?.close();
-        } catch {
-          // ignore
-        }
-        return;
-      }
-    }
-    setLoginAuthPrompt(null);
-    throw new Error("Login expirou — tente de novo.");
-  }
-
-  async function onSubmitLoginAuthCode() {
-    if (!loginAuthPrompt) return;
-    const code = authCode.trim();
-    if (!code) {
-      setAuthCodeError("Cole o código da página de autenticação.");
-      return;
-    }
-    setAuthCodeBusy(true);
-    setAuthCodeError(null);
-    try {
-      await submitAgentBackendLoginCode(loginAuthPrompt.id, code);
-      setAuthCode("");
-      // Mantém o diálogo aberto até o poll confirmar sucesso;
-      // só esconde o erro/busy.
-    } catch (err) {
-      setAuthCodeError(
-        err instanceof Error ? err.message : "Falha ao enviar código",
-      );
-    } finally {
-      setAuthCodeBusy(false);
-    }
-  }
-
-  async function onCancelLoginAuthCode() {
-    if (!loginAuthPrompt) return;
-    const id = loginAuthPrompt.id;
-    loginCancelledByUserRef.current = true;
-    setLoginAuthPrompt(null);
-    setAuthCode("");
-    setAuthCodeError(null);
-    try {
-      await cancelAgentBackendLogin(id);
-    } catch {
-      // ignore
-    }
-    await refreshAgentBackends();
-  }
+  const {
+    loginAuthPrompt,
+    authCode,
+    authCodeBusy,
+    authCodeError,
+    setAuthCode,
+    onAgentLogin,
+    onSubmitLoginAuthCode,
+    onCancelLoginAuthCode,
+  } = useAgentLogin({
+    setAgentBackends,
+    refreshAgentBackends,
+    selectProvider: onProviderChange,
+  });
 
   const effectiveProvider =
     agentProvider ?? session?.agentProvider ?? defaultAgentProvider;
@@ -2653,13 +2132,6 @@ function AskPageContent() {
 
 
 
-  function orderNeedsCommitMessage(current: Order | null | undefined) {
-    if (!current) return false;
-    // A API propõe a mensagem sempre que a mesa vai rodar o commit; sem
-    // `commitMessage` não há o que exigir (ex.: commit feito pelo agente).
-    return Boolean(current.commitMessage?.trim());
-  }
-
   function resolveConfirmProject(current: Order) {
     const slug =
       confirmProjectSlug ||
@@ -2989,154 +2461,23 @@ function AskPageContent() {
     }
   }
 
-  async function copyAgentSummary() {
-    const text = order?.agentSummary?.trim();
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      setSummaryCopied(true);
-      if (summaryCopyTimerRef.current) {
-        clearTimeout(summaryCopyTimerRef.current);
-      }
-      summaryCopyTimerRef.current = setTimeout(() => {
-        setSummaryCopied(false);
-        summaryCopyTimerRef.current = null;
-      }, 1800);
-    } catch {
-      setError("Não foi possível copiar a resposta");
-    }
-  }
+  const canUndo = useCanUndo(order, latestDoneOrderIdForSession);
+  const { summaryCopied, copyAgentSummary } = useCopyAgentSummary(
+    order,
+    setError,
+  );
 
-  useEffect(() => {
-    setSummaryCopied(false);
-    if (summaryCopyTimerRef.current) {
-      clearTimeout(summaryCopyTimerRef.current);
-      summaryCopyTimerRef.current = null;
-    }
-  }, [order?.id, order?.agentSummary]);
+  const canRetry = canRetryOrder(order);
 
-  useEffect(() => {
-    return () => {
-      if (summaryCopyTimerRef.current) {
-        clearTimeout(summaryCopyTimerRef.current);
-      }
-    };
-  }, []);
+  const stageHint = useMemo(() => computeStageHint(busy, order), [busy, order]);
 
-  const undoCandidateId =
-    order?.undoBaseline &&
-    order.status === "done" &&
-    order.id === latestDoneOrderIdForSession
-      ? order.id
-      : null;
-  const [undoHasChanges, setUndoHasChanges] = useState<{
-    id: string;
-    has: boolean;
-  } | null>(null);
-  useEffect(() => {
-    if (!undoCandidateId) return;
-    let cancelled = false;
-    getOrderChanges(undoCandidateId)
-      .then((c) => {
-        if (!cancelled)
-          setUndoHasChanges({
-            id: undoCandidateId,
-            has: c.available && c.total > 0,
-          });
-      })
-      .catch(() => {
-        if (!cancelled) setUndoHasChanges({ id: undoCandidateId, has: false });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [undoCandidateId]);
+  const mascotMood = computeMascotMood(busy, order);
 
-  const canUndo =
-    Boolean(undoCandidateId) &&
-    undoHasChanges?.id === undoCandidateId &&
-    undoHasChanges.has;
-
-  const canRetry =
-    Boolean(order) &&
-    (order!.status === "failed" ||
-      order!.status === "error" ||
-      order!.status === "cancelled" ||
-      order!.status === "rejected");
-
-  const stageHint = useMemo(() => {
-    if (busy) {
-      return "Agente ocupado — processando sua solicitação…";
-    }
-    if (order?.status === "running") {
-      // Só a fase/status do agente — nunca `detail` (arquivos, JSON bruto).
-      return headerStatus(order.agentProgress);
-    }
-    if (order?.status === "needs_confirmation") {
-      return (
-        order.confirmationPrompt?.trim() ||
-        "Agente aguardando sua confirmação para seguir."
-      );
-    }
-    if (order?.status === "failed" || order?.status === "error") {
-      return (
-        order.agentSummary?.trim() ||
-        order.message?.trim() ||
-        "Agente falhou — tente de novo ou ajuste a solicitação."
-      );
-    }
-    if (order?.status === "cancelled") {
-      return (
-        order.agentSummary?.trim() ||
-        "Agente parado — pronto para uma nova solicitação."
-      );
-    }
-    if (order?.status === "rejected") {
-      return "Solicitação recusada — agente pronto para outra solicitação.";
-    }
-    if (order?.status === "undone") {
-      return "Alterações desfeitas — agente pronto.";
-    }
-    if (order?.status === "done") {
-      return "Agente pronto — solicitação concluída.";
-    }
-    if (!order) {
-      return "Agente pronto — digite ou anexe um arquivo.";
-    }
-    return "Agente pronto.";
-  }, [busy, order]);
-
-  const mascotMood: MascotMood = (() => {
-    if (busy || order?.status === "running") return "working";
-    if (order?.status === "needs_confirmation") return "attention";
-    if (order?.status === "failed" || order?.status === "error") return "error";
-    if (order?.status === "done") return "done";
-    return "idle";
-  })();
-
-  const filteredQueue = useMemo(() => {
-    // Sessão ativa (troca de aba) tem prioridade sobre ?projeto=&sessao= atrasado.
-    const fromUrl = readAskContextQuery(searchParams);
-    const projectSlug = session?.active
-      ? (session.activeProjectSlug ?? undefined)
-      : (fromUrl.projeto ?? session?.activeProjectSlug ?? undefined);
-    const workSessionId = session?.active
-      ? (session.activeWorkSessionId ?? undefined)
-      : (fromUrl.sessao ?? session?.activeWorkSessionId ?? undefined);
-    return history.filter((item) => {
-      if (projectSlug && item.projectSlug !== projectSlug) {
-        return false;
-      }
-      if (
-        workSessionId &&
-        item.workSessionId &&
-        item.workSessionId !== workSessionId
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [history, searchParams, session]);
+  const filteredQueue = useMemo(
+    () =>
+      filterQueueForContext(history, readAskContextQuery(searchParams), session),
+    [history, searchParams, session],
+  );
 
   // Objetivo órfão (passo “rodando” sem solicitação viva) → limpa foco → boas-vindas.
   // Com Construir aberto, não limpa: a troca de etapa deixa um gap em que o pedido
@@ -3161,13 +2502,6 @@ function AskPageContent() {
     () => groupOrdersByDay(filteredQueue),
     [filteredQueue],
   );
-
-  const attentionCount = history.filter(
-    (item) => bucketFor(item) === "attention",
-  ).length;
-  const runningCount = history.filter(
-    (item) => bucketFor(item) === "running",
-  ).length;
 
   const didInitialAutoFocusRef = useRef(false);
   const previousWorkSessionIdRef = useRef<string | null | undefined>(undefined);
@@ -3216,23 +2550,6 @@ function AskPageContent() {
     }
   }, [filteredQueue, order, historyLoading]);
 
-  async function saveTelemetryConsent(accepted: boolean) {
-    setTelemetryBusy(true);
-    try {
-      const next = await updateSettings({
-        telemetryConsent: accepted ? "accepted" : "declined",
-        telemetryEnabled: accepted,
-      });
-      setAppSettings(next);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Falha ao salvar privacidade",
-      );
-    } finally {
-      setTelemetryBusy(false);
-    }
-  }
-
   const deskProject = projects.find(
     (project) => project.slug === session?.activeProjectSlug,
   );
@@ -3247,249 +2564,207 @@ function AskPageContent() {
     hasDeskProject && deskProject?.localPath,
   );
   const deskProjectLabel = deskProject?.name ?? session?.activeProjectSlug;
-  const statusDotClass =
-    mascotMood === "working"
-      ? "bg-accent run-pulse"
-      : mascotMood === "listening"
-        ? "bg-accent"
-        : mascotMood === "attention"
-          ? "bg-warning"
-          : mascotMood === "error"
-            ? "bg-danger"
-            : "bg-success";
+  const statusDotClass = statusDotClassFor(mascotMood);
+
+  const { attention: attentionCount, running: runningCount } = useMemo(
+    () => countHistoryBuckets(history),
+    [history],
+  );
+
+  const hasPendingBuildPlan = useMemo(
+    () =>
+      (buildGoals ?? []).some((g) => g.status === "awaiting_plan_confirmation"),
+    [buildGoals],
+  );
+  const stageAskProgress = useMemo(
+    () =>
+      stageAsk
+        ? {
+            orderId: stageAsk.orderId,
+            step: stageAsk.step,
+            total: stageAsk.ask.items.length,
+          }
+        : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [stageAsk?.orderId, stageAsk?.step, stageAsk?.ask.items.length],
+  );
+
+  // Handlers estáveis: componentes memo não re-renderizam a cada render da página.
+  const onOpenConflict = useStableCallback((path: string) => {
+    setSelectedDiffPath(null);
+    setSelectedProjectFile(null); // mantém openProjectFiles
+    setConflictView({ open: true, path });
+  });
+  const onResolveConflicts = useStableCallback(() => {
+    setSelectedDiffPath(null);
+    setConflictView({
+      open: true,
+      path: conflictStatus?.files[0]?.path ?? null,
+    });
+  });
+  const onSelectSurface = useStableCallback((id: DeskSurface) => {
+    setBuildOpen(false);
+    setDeskSurface(id);
+    writeDeskSurface(id);
+  });
+  const onToggleBuild = useStableCallback(() => {
+    if (buildOpen) {
+      setBuildOpen(false);
+      return;
+    }
+    setSelectedDiffPath(null);
+    // Retoma só plano em uso real; senão boas-vindas (sem steps órfãos).
+    const resume =
+      (buildGoals ?? []).find(
+        (g) => g.status === "awaiting_plan_confirmation",
+      ) ??
+      (buildGoals ?? []).find((g) =>
+        isBuildGoalInActiveUse(g, filteredQueue),
+      ) ??
+      null;
+    setBuildFocusId(resume?.id ?? null);
+    setBuildOpen(true);
+    void refreshBuildGoals();
+  });
+  const onFollowUp = useStableCallback((text: string, orderId: string) => {
+    void submitUtterance(text, "text", [], {
+      skipBuildDetection: true,
+      inheritFromOrderId: orderId,
+    });
+  });
+  const onOpenProjectFileSimple = useStableCallback((path: string) => {
+    openProjectFile(path);
+  });
+  const onConfirmDecision = useStableCallback(() => {
+    void onConfirm();
+  });
+  const onRefreshBackends = useStableCallback(() =>
+    refreshAgentBackends({ fresh: true }),
+  );
+  const onProviderChangeStable = useStableCallback((next: AgentBackendId) => {
+    void onProviderChange(next);
+  });
+  const onModelChangeStable = useStableCallback((next: ModelSelection) => {
+    void onModelChange(next);
+  });
+  const onSelectProjectStable = useStableCallback((slug: string) => {
+    void onSelectProject(slug);
+  });
+  const onCloseProjectTabStable = useStableCallback((slug: string) => {
+    void onCloseProjectTab(slug);
+  });
+  const onBranchChangeStable = useStableCallback((branch: string) => {
+    void onBranchChange(branch);
+  });
+  const onAgentLoginStable = useStableCallback(
+    (backend: AgentBackendStatus, opts?: { popup?: Window | null }) =>
+      onAgentLogin(backend, opts),
+  );
+  const openProjectBootstrapStable = useStableCallback(openProjectBootstrap);
+  const onClearInboxStable = useStableCallback(() => {
+    void onClearInbox();
+  });
+  const onInboxRejectStable = useStableCallback((item: OrderInboxItem) => {
+    void onInboxReject(item);
+  });
+  const onInboxDeferStable = useStableCallback((item: OrderInboxItem) => {
+    void onInboxDefer(item);
+  });
+  const onInboxRetryStable = useStableCallback((item: OrderInboxItem) => {
+    void onInboxRetry(item);
+  });
+  const onInboxConfirmStable = useStableCallback(onInboxConfirm);
+  const focusOrderStable = useStableCallback(focusOrder);
+  const onClearSessionContextStable = useStableCallback(() => {
+    void onClearSessionContext();
+  });
+  const onSelectWorkSessionStable = useStableCallback((id: string) => {
+    void onSelectWorkSession(id);
+  });
+  const onRemoveWorkSessionStable = useStableCallback(
+    (id: string, title: string) => onRemoveWorkSession(id, title),
+  );
+  const startNamingSessionStable = useStableCallback(startNamingSession);
+  const cancelNamingSessionStable = useStableCallback(cancelNamingSession);
+  const confirmNewWorkSessionStable = useStableCallback(() => {
+    void confirmNewWorkSession();
+  });
+  const onStopStable = useStableCallback(() => {
+    void onStop();
+  });
+  const onRetryStable = useStableCallback(() => {
+    void onRetry();
+  });
+  const onUndoStable = useStableCallback(() => {
+    void onUndo();
+  });
+  const onRejectStable = useStableCallback(() => {
+    void onReject();
+  });
+  const reopenDecisionPromptStable = useStableCallback(() => {
+    void reopenDecisionPrompt();
+  });
+  const onTelemetryConsentStable = useStableCallback((accepted: boolean) => {
+    void saveTelemetryConsent(accepted);
+  });
+  const onConfirmWithAlternativeStable = useStableCallback(
+    (selectedAlternative?: string | null) => {
+      void onConfirm(selectedAlternative);
+    },
+  );
+  const dismissDecisionStable = useStableCallback(() =>
+    setDecisionDialogOpen(false),
+  );
+  const confirmRemoveWorkSessionStable = useStableCallback(() => {
+    void confirmRemoveWorkSession();
+  });
+  const cancelRemoveWorkSessionStable = useStableCallback(() =>
+    setSessionToRemove(null),
+  );
+  const onSubmitLoginAuthCodeStable = useStableCallback(() => {
+    void onSubmitLoginAuthCode();
+  });
+  const onCancelLoginAuthCodeStable = useStableCallback(() => {
+    void onCancelLoginAuthCode();
+  });
+  const copyAgentSummaryStable = useStableCallback(() => {
+    void copyAgentSummary();
+  });
 
   return (
     <main className="flex h-dvh max-h-dvh flex-col overflow-hidden bg-transparent text-fg">
       {/* Title bar personalizada (Electron frameless) + abas de projeto */}
-      <header className="relative z-50 shrink-0 border-b border-line/70 bg-surface/75 backdrop-blur-xl">
-        <div className="desk-titlebar desk-titlebar-row flex h-10 items-center gap-2 px-2 sm:px-3">
-          <div className="desk-no-drag flex shrink-0 items-center">
-            <BrandLogo className="h-7 w-8" />
-          </div>
-
-          <div className="desk-no-drag flex min-w-0 flex-1 items-center gap-1.5">
-            <div
-              role="tablist"
-              aria-label="Projetos abertos"
-              className="flex min-w-0 items-center gap-1 overflow-x-auto"
-            >
-              {deskBooting ? (
-                <SkeletonPill className="h-7 w-28" />
-              ) : (
-                openProjectTabs.map((slug) => {
-                  const project =
-                    projects.find((item) => item.slug === slug) ?? null;
-                  const label = project?.name ?? slug;
-                  const active = session?.activeProjectSlug === slug;
-                  return (
-                    <div
-                      key={slug}
-                      role="tab"
-                      aria-selected={active}
-                      className={`group inline-flex h-7 max-w-[11rem] shrink-0 items-center overflow-hidden rounded-md border text-[12px] font-medium transition ${
-                        active
-                          ? "border-line-strong bg-subtle text-fg"
-                          : "border-transparent text-fg-muted hover:border-line hover:bg-[var(--glass-hover)] hover:text-fg"
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        disabled={projectsNavLocked}
-                        onClick={() => void onSelectProject(slug)}
-                        title={
-                          project?.localPath
-                            ? `${label} — ${project.localPath}`
-                            : label
-                        }
-                        className="flex h-full min-w-0 items-center gap-1.5 px-2 disabled:opacity-45"
-                      >
-                        {active ? (
-                          <span
-                            aria-hidden
-                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-success"
-                          />
-                        ) : null}
-                        <span className="truncate">{label}</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={projectsNavLocked}
-                        title={`Fechar ${label}`}
-                        aria-label={`Fechar ${label}`}
-                        onClick={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          void onCloseProjectTab(slug);
-                        }}
-                        className="flex h-full w-6 shrink-0 items-center justify-center text-fg-muted opacity-0 transition hover:bg-danger/10 hover:text-danger group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-45"
-                      >
-                        <CloseIcon />
-                      </button>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-            <button
-              type="button"
-              disabled={projectsNavLocked}
-              onClick={openProjectBootstrap}
-              title="Abrir ou adicionar projeto"
-              aria-label="Abrir ou adicionar projeto"
-              aria-pressed={showProjectBootstrap}
-              className={`inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-lg border px-2 text-sm font-semibold text-fg transition disabled:opacity-45 ${
-                showProjectBootstrap
-                  ? "border-accent bg-accent-soft text-accent"
-                  : "border-line-strong bg-subtle hover:border-accent hover:bg-accent-soft hover:text-accent"
-              }`}
-            >
-              <svg
-                aria-hidden
-                viewBox="0 0 16 16"
-                className="h-4 w-4"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-              >
-                <path d="M8 3.5v9M3.5 8h9" />
-              </svg>
-            </button>
-          </div>
-
-          <div className="desk-no-drag ml-auto flex h-full shrink-0 items-center gap-1.5 pl-1">
-            {attentionCount > 0 ? (
-              <span className="ui-badge bg-warning/12 text-warning">
-                <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-warning" />
-                {attentionCount}
-                <span className="hidden sm:inline"> aguardando você</span>
-              </span>
-            ) : null}
-            {runningCount > 0 ? (
-              <span className="ui-badge bg-accent-soft text-accent">
-                <span
-                  aria-hidden
-                  className="run-pulse h-1.5 w-1.5 rounded-full bg-accent"
-                />
-                {runningCount}
-                <span className="hidden sm:inline"> em execução</span>
-              </span>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => { window.location.hash = "#/settings"; }}
-              aria-label="Configurações"
-              title="Configurações"
-              className="ui-icon-btn"
-            >
-              <svg
-                aria-hidden
-                viewBox="0 0 16 16"
-                className="h-4 w-4"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M6.7 1.9h2.6l.3 1.2a4.8 4.8 0 0 1 1.1.6l1.2-.5 1.3 1.3-.5 1.2c.3.3.5.7.6 1.1l1.2.3v2.6l-1.2.3a4.8 4.8 0 0 1-.6 1.1l.5 1.2-1.3 1.3-1.2-.5a4.8 4.8 0 0 1-1.1.6l-.3 1.2H6.7l-.3-1.2a4.8 4.8 0 0 1-1.1-.6l-1.2.5L2.8 11l.5-1.2a4.8 4.8 0 0 1-.6-1.1L1.5 8.4V5.8l1.2-.3c.1-.4.3-.8.6-1.1l-.5-1.2L4.1 1.9l1.2.5c.3-.2.7-.5 1.1-.6l.3-1.2Z" />
-      <circle cx="8" cy="8" r="2.1" />
-              </svg>
-            </button>
-            <ThemeToggle />
-            <WindowChrome />
-          </div>
-        </div>
-
-        {/* Branch + ferramentas do agente */}
-        <div className="desk-no-drag flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 sm:px-4">
-          {deskBooting ? (
-            <>
-              <SkeletonPill className="h-8 w-24" />
-              <SkeletonPill className="h-8 w-28" />
-              <SkeletonPill className="h-8 w-32" />
-              <SkeletonPill className="h-8 w-20" />
-            </>
-          ) : (
-            <>
-              {session?.active && session.activeProjectSlug ? (
-                <BranchPicker
-                  currentBranch={session.activeBranch}
-                  disabled={deskLocked}
-                  onChange={(branch) => onBranchChange(branch)}
-                />
-              ) : null}
-              {session?.active && session.activeProjectSlug ? (
-                <span
-                  aria-hidden
-                  className="ui-divider-v mx-0.5 hidden sm:block"
-                />
-              ) : null}
-              {agentBackends.length > 0 ? (
-                <ProviderPicker
-                  backends={agentBackends}
-                  selectedId={effectiveProvider}
-                  disabled={deskLocked}
-                  refreshing={agentBackendsRefreshing}
-                  onChange={(next) => void onProviderChange(next)}
-                  onRefresh={() => refreshAgentBackends({ fresh: true })}
-                  onLogin={(backend, opts) => onAgentLogin(backend, opts)}
-                />
-              ) : null}
-              {showModelPicker ? (
-                <ModelPicker
-                  models={agentModels}
-                  selection={modelSelection}
-                  disabled={deskLocked}
-                  onChange={(next) => void onModelChange(next)}
-                  label="Modelos"
-                  provider={effectiveProvider}
-                />
-              ) : null}
-              <span aria-hidden className="ui-divider-v mx-0.5 hidden sm:block" />
-              <GitTerminalPanel
-                enabled={deskToolingEnabled}
-                disabled={deskLocked}
-                projectLabel={deskProjectLabel}
-                onOpenConflict={(path) => {
-                  setSelectedDiffPath(null);
-                  setSelectedProjectFile(null); // mantém openProjectFiles
-                  setConflictView({ open: true, path });
-                }}
-              />
-              <ProjectToolingPanel
-                enabled={deskToolingEnabled}
-                disabled={deskLocked}
-                projectLabel={deskProjectLabel}
-              />
-              <AccountUsageMenu />
-            </>
-          )}
-          <p
-            className="flex min-w-0 basis-full items-center gap-2 pt-0.5 text-[13px] text-fg-muted md:ml-auto md:max-w-[42%] md:basis-auto md:pt-0"
-            aria-live="polite"
-            title={stageHint}
-          >
-            <span
-              aria-hidden
-              className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`}
-            />
-            <span className="truncate">{stageHint}</span>
-          </p>
-        </div>
-
-        {error && (
-          <div className="border-t border-line px-3 py-2 sm:px-4">
-            <p
-              role="alert"
-              className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger/8 px-3 py-2 text-sm text-danger"
-            >
-              <StatusOrb state="error" tone="destructive" size={20} />
-              <span className="min-w-0 break-words">{error}</span>
-            </p>
-          </div>
-        )}
-      </header>
+      <DeskHeader
+        deskBooting={deskBooting}
+        openProjectTabs={openProjectTabs}
+        projects={projects}
+        session={session}
+        projectsNavLocked={projectsNavLocked}
+        showProjectBootstrap={showProjectBootstrap}
+        attentionCount={attentionCount}
+        runningCount={runningCount}
+        deskLocked={deskLocked}
+        agentBackends={agentBackends}
+        effectiveProvider={effectiveProvider}
+        agentBackendsRefreshing={agentBackendsRefreshing}
+        showModelPicker={showModelPicker}
+        agentModels={agentModels}
+        modelSelection={modelSelection}
+        deskToolingEnabled={deskToolingEnabled}
+        deskProjectLabel={deskProjectLabel}
+        stageHint={stageHint}
+        statusDotClass={statusDotClass}
+        error={error}
+        onSelectProject={onSelectProjectStable}
+        onCloseProjectTab={onCloseProjectTabStable}
+        openProjectBootstrap={openProjectBootstrapStable}
+        onBranchChange={onBranchChangeStable}
+        onProviderChange={onProviderChangeStable}
+        onRefreshBackends={onRefreshBackends}
+        onAgentLogin={onAgentLoginStable}
+        onModelChange={onModelChangeStable}
+        onOpenConflict={onOpenConflict}
+      />
 
       <div
         className={`relative z-0 grid min-h-0 w-full flex-1 grid-cols-[minmax(0,1fr)] lg:grid-rows-1 ${
@@ -3515,275 +2790,47 @@ function AskPageContent() {
           className="relative z-0 flex min-h-0 flex-col overflow-hidden border-b border-line/70 bg-sidebar/80 backdrop-blur-xl lg:border-b-0 lg:border-r"
         >
           {sessionsProjectSlug ? (
-            <div className="shrink-0 border-b border-line px-3 pb-2.5 pt-3 sm:px-4">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <h2 className="ui-eyebrow">Sessões</h2>
-                {session?.active && session.activeProjectSlug ? (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      void onClearSessionContext();
-                    }}
-                    title="Mantém o projeto, zera o resumo acumulado da sessão e substitui esta aba (sem herdar handoff)"
-                    className="rounded-md px-1.5 py-0.5 text-xs font-medium text-fg-muted transition hover:bg-[var(--glass-hover)] hover:text-fg disabled:opacity-50"
-                  >
-                    Limpar sessão
-                  </button>
-                ) : null}
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {workSessions.map((ws) => {
-                  const active = session?.activeWorkSessionId === ws.id;
-                  const canRemove = workSessions.length > 1;
-                  return (
-                    <div
-                      key={ws.id}
-                      className={`group inline-flex h-7 max-w-full items-center overflow-hidden rounded-md border text-xs font-medium transition ${
-                        active
-                          ? "border-line-strong bg-surface text-fg shadow-card"
-                          : "border-line bg-transparent text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        disabled={busy}
-                        aria-current={active || undefined}
-                        onClick={() => void onSelectWorkSession(ws.id)}
-                        className="flex h-full min-w-0 items-center gap-1.5 px-2.5 disabled:opacity-45"
-                      >
-                        {active ? (
-                          <span
-                            aria-hidden
-                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-success"
-                          />
-                        ) : null}
-                        <span className="truncate">{ws.title}</span>
-                      </button>
-                      {canRemove ? (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          title={`Remover ${ws.title}`}
-                          aria-label={`Remover ${ws.title}`}
-                          onClick={() => onRemoveWorkSession(ws.id, ws.title)}
-                          className="flex h-full items-center border-l border-line px-1.5 text-fg-muted transition hover:bg-danger/10 hover:text-danger disabled:opacity-45"
-                        >
-                          <CloseIcon />
-                        </button>
-                      ) : null}
-                    </div>
-                  );
-                })}
-                {namingSession ? (
-                  <form
-                    className="inline-flex h-7 items-center overflow-hidden rounded-md border border-accent bg-surface shadow-[0_0_0_3px_color-mix(in_oklab,var(--accent)_18%,transparent)]"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void confirmNewWorkSession();
-                    }}
-                  >
-                    <label htmlFor="new-session-title" className="sr-only">
-                      Nome da nova sessão
-                    </label>
-                    <input
-                      id="new-session-title"
-                      ref={newSessionInputRef}
-                      value={newSessionTitle}
-                      disabled={busy}
-                      onChange={(e) => setNewSessionTitle(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape") {
-                          e.preventDefault();
-                          cancelNamingSession();
-                        }
-                      }}
-                      onBlur={() => {
-                        if (busy) return;
-                        window.setTimeout(() => {
-                          if (
-                            document.activeElement ===
-                            newSessionInputRef.current
-                          ) {
-                            return;
-                          }
-                          cancelNamingSession();
-                        }, 0);
-                      }}
-                      placeholder={`Sessão ${workSessions.length + 1}`}
-                      className="h-full w-[8.5rem] bg-transparent px-2.5 text-xs font-medium text-fg outline-none placeholder:text-fg-muted/70 disabled:opacity-45"
-                    />
-                    <button
-                      type="submit"
-                      disabled={busy}
-                      title="Criar e abrir sessão"
-                      aria-label="Criar e abrir sessão"
-                      onMouseDown={(e) => e.preventDefault()}
-                      className="flex h-full items-center border-l border-line px-2 text-fg transition hover:bg-[var(--glass-hover)] disabled:opacity-45"
-                    >
-                      <CheckIcon />
-                    </button>
-                  </form>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={startNamingSession}
-                    title="Cria e abre uma sessão limpa nesta mesa"
-                    className="inline-flex h-7 items-center gap-1 rounded-md border border-dashed border-line-strong px-2.5 text-xs font-medium text-fg-muted transition hover:border-fg-muted hover:text-fg disabled:opacity-45"
-                  >
-                    <PlusIcon />
-                    Nova sessão
-                  </button>
-                )}
-              </div>
-            </div>
+            <SessionsBar
+              session={session}
+              workSessions={workSessions}
+              busy={busy}
+              namingSession={namingSession}
+              newSessionTitle={newSessionTitle}
+              newSessionInputRef={newSessionInputRef}
+              onClearSessionContext={onClearSessionContextStable}
+              onSelectWorkSession={onSelectWorkSessionStable}
+              onRemove={onRemoveWorkSessionStable}
+              onStartNaming={startNamingSessionStable}
+              onCancelNaming={cancelNamingSessionStable}
+              onConfirmNew={confirmNewWorkSessionStable}
+              onNewSessionTitleChange={setNewSessionTitle}
+            />
           ) : null}
 
-          <div className="flex h-11 shrink-0 items-center justify-between gap-2 px-4">
-            <div className="flex items-center gap-1 rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-0.5 shadow-[var(--glass-highlight)] backdrop-blur-xl">
-              <button
-                type="button"
-                onClick={() => setSidebarTab("history")}
-                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                  sidebarTab === "history"
-                    ? "bg-[var(--glass-selected)] text-fg shadow-card"
-                    : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
-                }`}
-              >
-                Solicitações
-                {filteredQueue.length > 0 ? (
-                  <span className="ml-1 tabular-nums text-fg-muted">
-                    {filteredQueue.length}
-                  </span>
-                ) : null}
-              </button>
-              <button
-                type="button"
-                onClick={() => setSidebarTab("inbox")}
-                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                  sidebarTab === "inbox"
-                    ? "bg-[var(--glass-selected)] text-fg shadow-card"
-                    : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
-                }`}
-              >
-                Inbox
-                {(inbox?.total ?? 0) > 0 ? (
-                  <span className="ml-1 tabular-nums text-fg-muted">
-                    {inbox!.total}
-                  </span>
-                ) : null}
-              </button>
-            </div>
-            {sidebarTab === "inbox" && (inbox?.total ?? 0) > 0 ? (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void onClearInbox()}
-                title="Recusa confirmações pendentes e dispensa falhas"
-                className="rounded-md px-1.5 py-0.5 text-xs font-medium text-fg-muted transition hover:bg-[var(--glass-hover)] hover:text-fg disabled:opacity-45"
-              >
-                Limpar
-              </button>
-            ) : null}
-          </div>
-
-          <div
-            ref={queueScrollRef}
-            className="history-scroll flex min-h-0 flex-1 flex-col overflow-y-auto"
-          >
-            {sidebarTab === "inbox" ? (
-              <PendingInbox
-                inbox={inbox}
-                projects={projects}
-                selectedId={order?.id}
-                busy={busy}
-                onSelect={(item) => focusOrder(item)}
-                onConfirm={(item) => onInboxConfirm(item)}
-                onReject={(item) => void onInboxReject(item)}
-                onDefer={(item) => void onInboxDefer(item)}
-                onRetry={(item) => void onInboxRetry(item)}
-              />
-            ) : null}
-            <div
-              className={`flex-1 px-2 pb-3 sm:px-3 ${
-                sidebarTab === "history" ? "" : "hidden"
-              }`}
-            >
-              {historyLoading && datedQueue.length === 0 ? (
-                <SkeletonListRows count={5} />
-              ) : datedQueue.length === 0 ? (
-                <div className="mx-1 flex min-h-[9rem] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong px-4 py-8 text-center">
-                  <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface text-fg-muted shadow-card">
-                    <InboxIcon />
-                  </span>
-                  <p className="text-sm font-medium text-fg">
-                    Nenhuma solicitação ainda
-                  </p>
-                  <p className="max-w-[16rem] text-xs leading-relaxed text-fg-muted">
-                    Escreva, fale ou anexe um arquivo no campo abaixo para
-                    criar o primeiro.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {datedQueue.map((group) => (
-                    <section key={group.key}>
-                      <div className="sticky top-0 z-[1] bg-sidebar/80 px-2 py-1.5 backdrop-blur-xl">
-                        <h2 className="ui-eyebrow">{group.label}</h2>
-                      </div>
-                      <ul className="space-y-0.5">
-                        {group.items.map((item) => {
-                          const selected = order?.id === item.id;
-                          return (
-                            <li key={item.id}>
-                              <button
-                                type="button"
-                                onClick={() => focusOrder(item)}
-                                aria-current={selected || undefined}
-                                className="ui-row px-2.5 py-2"
-                              >
-                                <div className="flex items-start justify-between gap-2">
-                                  <p
-                                    className="min-w-0 flex-1 line-clamp-2 break-words text-[13px] font-medium leading-snug text-fg"
-                                    title={item.utterance || "(vazio)"}
-                                  >
-                                    {item.utterance || "(vazio)"}
-                                  </p>
-                                  <StatusPill status={item.status} />
-                                </div>
-                                <p className="mt-1 truncate text-[11px] text-fg-muted">
-                                  <span className="tabular-nums">
-                                    {shortTime(item.createdAt)}
-                                  </span>
-                                  {item.projectSlug
-                                    ? ` · ${item.projectSlug}`
-                                    : ""}
-                                  {item.intent
-                                    ? ` · ${intentLabel(item.intent)}`
-                                    : ""}
-                                </p>
-                                {item.agentSummary ? (
-                                  <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-fg-muted/85">
-                                    {markdownPlainText(item.agentSummary, 120)}
-                                  </p>
-                                ) : null}
-                              </button>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </section>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
+          <DeskHistoryList
+            sidebarTab={sidebarTab}
+            onSidebarTabChange={setSidebarTab}
+            filteredQueueCount={filteredQueue.length}
+            datedQueue={datedQueue}
+            historyLoading={historyLoading}
+            inbox={inbox}
+            projects={projects}
+            selectedOrderId={order?.id}
+            busy={busy}
+            queueScrollRef={queueScrollRef}
+            onFocusOrder={focusOrderStable}
+            onClearInbox={onClearInboxStable}
+            onInboxConfirm={onInboxConfirmStable}
+            onInboxReject={onInboxRejectStable}
+            onInboxDefer={onInboxDeferStable}
+            onInboxRetry={onInboxRetryStable}
+          />
 
           {buildOpen || deskSurface === "chat" ? null : (
             <FloatingComposer
               value={utterance}
-              onChange={setUtterance}
+              valueRev={composerDraft.rev}
+              onChange={persistComposerDraft}
               onSubmit={onComposerSubmit}
               busy={deskLocked}
               ask={deskComposerAsk}
@@ -3890,7 +2937,8 @@ function AskPageContent() {
                 <FloatingComposer
                   variant="centered"
                   value={utterance}
-                  onChange={setUtterance}
+                  valueRev={composerDraft.rev}
+                  onChange={persistComposerDraft}
                   onSubmit={onComposerSubmit}
                   busy={deskLocked}
                   ask={deskComposerAsk}
@@ -3969,7 +3017,8 @@ function AskPageContent() {
                 <FloatingComposer
                   variant="centered"
                   value={utterance}
-                  onChange={setUtterance}
+                  valueRev={composerDraft.rev}
+                  onChange={persistComposerDraft}
                   onSubmit={onComposerSubmit}
                   busy={deskLocked}
                   ask={deskComposerAsk}
@@ -4002,561 +3051,33 @@ function AskPageContent() {
               onDeleted={(project) => void onProjectDeleted(project)}
             />
           ) : (
-            <>
-              {(conflictStatus?.files.length ?? 0) > 0 ? (
-                <div className="shrink-0 border-b border-danger/25 bg-danger/10 px-4 py-2.5 sm:px-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-sm text-danger">
-                      {conflictStatus!.files.length} arquivo(s) em conflito
-                      {conflictStatus!.kind !== "none"
-                        ? ` (${conflictStatus!.kind})`
-                        : ""}
-                      . Escolha local/remote no painel de diffs.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedDiffPath(null);
-                        setConflictView({
-                          open: true,
-                          path: conflictStatus!.files[0]?.path ?? null,
-                        });
-                      }}
-                      className="ui-btn ui-btn-sm border border-danger/30 bg-danger/15 text-danger hover:bg-danger/25"
-                    >
-                      Resolver conflitos
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-              {/* Cabeçalho da solicitação em foco (fixo, ações sempre visíveis) */}
-              <div className="shrink-0 border-b border-line/70 bg-surface/60 px-4 py-3.5 backdrop-blur-xl sm:px-5">
-                <div className="flex w-full flex-wrap items-start justify-between gap-x-4 gap-y-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
-                      <span className="tabular-nums">
-                        {shortTime(order.createdAt)}
-                      </span>
-                      <span aria-hidden>·</span>
-                      <span>{sourceLabel(order.source)}</span>
-                    </div>
-                    <h2
-                      className="mt-2 line-clamp-3 min-w-0 break-words text-lg font-semibold leading-snug tracking-tight sm:text-xl"
-                      title={order.utterance || "(solicitação vazia)"}
-                    >
-                      {order.utterance || "(solicitação vazia)"}
-                    </h2>
-                    {order.attachments && order.attachments.length > 0 ? (
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        {order.attachments.map((a) => (
-                          <span
-                            key={a.name}
-                            className="inline-flex max-w-[14rem] items-center gap-1 rounded-md border border-line bg-subtle px-2 py-0.5 text-[11px] text-fg-muted"
-                          >
-                            <PaperclipIcon />
-                            <span className="truncate">{a.name}</span>
-                          </span>
-                        ))}
-                      </div>
-                    ) : null}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {order.status === "running" ? (
-                      <button
-                        type="button"
-                        onClick={() => void onStop()}
-                        disabled={busy}
-                        aria-busy={busy || undefined}
-                        className="ui-btn ui-btn-danger ui-btn-sm"
-                      >
-                        {busy ? (
-                          <LoadingLabel loading loadingText="Parando…">
-                            Parar
-                          </LoadingLabel>
-                        ) : (
-                          <>
-                            <span
-                              aria-hidden
-                              className="inline-block h-2.5 w-2.5 rounded-[2px] bg-danger"
-                            />
-                            Parar
-                          </>
-                        )}
-                      </button>
-                    ) : null}
-                    {canRetry ? (
-                      <button
-                        type="button"
-                        onClick={() => void onRetry()}
-                        disabled={busy}
-                        aria-busy={busy || undefined}
-                        className="ui-btn ui-btn-primary ui-btn-sm"
-                        title="Reenvia esta mesma solicitação (texto e anexos) sem digitar de novo"
-                      >
-                        <LoadingLabel loading={busy} loadingText="Reenviando…">
-                          <>
-                            <RetryIcon />
-                            Tentar de novo
-                          </>
-                        </LoadingLabel>
-                      </button>
-                    ) : null}
-                    {canUndo ? (
-                      <button
-                        type="button"
-                        onClick={() => void onUndo()}
-                        disabled={busy}
-                        aria-busy={busy || undefined}
-                        className="ui-btn ui-btn-secondary ui-btn-sm"
-                        title="Restaura o código ao estado de antes desta solicitação"
-                      >
-                        <LoadingLabel loading={busy} loadingText="Desfazendo…">
-                          <>
-                            <UndoIcon />
-                            Desfazer
-                          </>
-                        </LoadingLabel>
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              </div>
-
-              <div className="history-scroll min-h-0 flex-1 overflow-y-auto">
-                <div className="flex w-full flex-col gap-4 px-4 py-4 sm:px-5">
-                  {order.limitViolation && order.message ? (
-                    <p
-                      role="alert"
-                      className="flex items-start gap-2 rounded-lg border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-sm leading-relaxed text-danger"
-                    >
-                      <InfoIcon />
-                      <span className="min-w-0">{order.message}</span>
-                    </p>
-                  ) : order.message &&
-                  order.status !== "rejected" &&
-                  order.status !== "running" &&
-                  order.status !== "failed" &&
-                  order.status !== "error" ? (
-                    <p className="flex items-start gap-2 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-fg-muted">
-                      <InfoIcon />
-                      <span className="min-w-0">{order.message}</span>
-                    </p>
-                  ) : null}
-
-                  <OrderOutcomeHint order={order} />
-
-                  {order.status === "accepted_stub" ||
-                  order.status === "running" ? (
-                    <EffectLine
-                      effect={order.effectSummary}
-                      limits={order.limitsSummary}
-                    />
-                  ) : null}
-
-                  {order.status === "needs_confirmation" && order.userAsk ? (
-                    <div className="rounded-xl border border-accent/30 bg-accent-soft/30 px-3.5 py-3">
-                      <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-accent">
-                        {order.userAsk.kind === "gate"
-                          ? "Portão"
-                          : order.userAsk.kind === "definitions"
-                            ? "Definições"
-                            : "Perguntas"}{" "}
-                        · responda no campo abaixo
-                      </p>
-                      <p className="mt-1 text-sm font-medium text-fg">
-                        {order.userAsk.title}
-                      </p>
-                      <p className="mt-1 text-[13px] leading-relaxed text-fg-muted">
-                        {stageAsk && stageAsk.orderId === order.id
-                          ? `Pergunta ${stageAsk.step + 1} de ${stageAsk.ask.items.length} — use o textarea da mesa.`
-                          : "As perguntas aparecem no campo de mensagem da mesa."}
-                      </p>
-                    </div>
-                  ) : order.status === "needs_confirmation" ? (
-                    <div className="flex items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/8 px-3.5 py-3">
-                      <div className="flex min-w-0 items-start gap-2.5">
-                        <StatusOrb
-                          state="waiting"
-                          tone="warning"
-                          size={34}
-                          className="mt-0.5"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold text-fg">
-                            Aguardando sua decisão
-                          </p>
-                          <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-fg-muted">
-                            {order.confirmationPrompt ??
-                              "Confirma esta solicitação de alto impacto?"}
-                          </p>
-                          {order.effectSummary ? (
-                            <p className="mt-1 text-xs leading-relaxed text-fg">
-                              {order.effectSummary}
-                              {order.limitsSummary ? (
-                                <span className="text-fg-muted">
-                                  {" "}
-                                  {order.limitsSummary}
-                                </span>
-                              ) : null}
-                            </p>
-                          ) : null}
-                          <p className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-fg/55">
-                            {order.interpretedAction || order.intent ? (
-                              <span>
-                                Alvo:{" "}
-                                {order.interpretedAction || order.intent}
-                              </span>
-                            ) : null}
-                            {order.projectSlug ? (
-                              <span>Projeto: {order.projectSlug}</span>
-                            ) : null}
-                            {(order.gitBranch || session?.activeBranch) && (
-                              <span className="font-mono">
-                                {order.gitBranch || session?.activeBranch}
-                              </span>
-                            )}
-                            {order.risk ? (
-                              <span>
-                                Risco:{" "}
-                                {order.risk === "high"
-                                  ? "alto"
-                                  : order.risk === "medium"
-                                    ? "médio"
-                                    : "baixo"}
-                              </span>
-                            ) : null}
-                          </p>
-                          {order.reason ? (
-                            <p className="mt-1 line-clamp-2 text-[11px] text-fg/55">
-                              {order.reason}
-                            </p>
-                          ) : null}
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {!orderNeedsCommitMessage(order) &&
-                        Boolean(
-                          confirmProjectSlug.trim() ||
-                            order.projectSlug ||
-                            session?.activeProjectSlug,
-                        ) ? (
-                          <>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void onReject()}
-                              className="ui-btn ui-btn-ghost ui-btn-sm"
-                            >
-                              Recusar
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void onConfirm()}
-                              className="ui-btn ui-btn-primary ui-btn-sm"
-                            >
-                              Confirmar
-                            </button>
-                          </>
-                        ) : null}
-                        <button
-                          type="button"
-                          onClick={() => void reopenDecisionPrompt()}
-                          className={`ui-btn ui-btn-sm ${
-                            !orderNeedsCommitMessage(order) &&
-                            Boolean(
-                              confirmProjectSlug.trim() ||
-                                order.projectSlug ||
-                                session?.activeProjectSlug,
-                            )
-                              ? "ui-btn-secondary"
-                              : "ui-btn-primary"
-                          }`}
-                        >
-                          Abrir
-                        </button>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {order.agentSummary ? (
-                    <article className="ui-card overflow-hidden">
-                      <header className="ui-card-header">
-                        <h3 className="flex items-center gap-2 text-sm font-semibold tracking-tight">
-                          {order.status === "done" ? (
-                            <StatusOrb state="done" tone="success" size={30} />
-                          ) : order.status === "error" ||
-                            order.status === "failed" ? (
-                            <StatusOrb
-                              state="error"
-                              tone="destructive"
-                              size={30}
-                            />
-                          ) : null}
-                          Resultado do agente
-                        </h3>
-                        <div className="flex items-center gap-2">
-                          {order.agentRunId ? (
-                            <span className="ui-kbd">
-                              run {order.agentRunId.slice(0, 8)}
-                            </span>
-                          ) : null}
-                          <button
-                            type="button"
-                            onClick={() => void copyAgentSummary()}
-                            className="ui-icon-btn"
-                            title={
-                              summaryCopied
-                                ? "Copiado"
-                                : "Copiar resposta do agente"
-                            }
-                            aria-label={
-                              summaryCopied
-                                ? "Resposta copiada"
-                                : "Copiar resposta do agente"
-                            }
-                          >
-                            {summaryCopied ? <CheckIcon /> : <CopyIcon />}
-                          </button>
-                        </div>
-                      </header>
-                      <div className="p-4">
-                        {order.agentUsage ? (
-                          <div className="mb-3">
-                            <AgentUsagePanel usage={order.agentUsage} />
-                          </div>
-                        ) : null}
-                        <AgentMarkdown
-                          content={order.agentSummary}
-                          onOpenProjectFile={
-                            order.projectSlug || sessionsProjectSlug
-                              ? openProjectFile
-                              : undefined
-                          }
-                        />
-                      </div>
-                    </article>
-                  ) : order.status === "running" ? (
-                    <AgentRunningPanel order={order} />
-                  ) : null}
-
-                  {order.status === "done" &&
-                  (order.followUps?.length ?? 0) > 0 ? (
-                    <section className="space-y-2">
-                      <h3 className="ui-eyebrow">Próximos passos</h3>
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        {order.followUps!.map((step) => (
-                          <button
-                            key={`${step.label}:${step.utterance}`}
-                            type="button"
-                            disabled={busy}
-                            aria-busy={busy || undefined}
-                            onClick={() =>
-                              void submitUtterance(step.utterance, "text", [], {
-                                skipBuildDetection: true,
-                                inheritFromOrderId: order.id,
-                              })
-                            }
-                            title={step.utterance}
-                            className={`group flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-left text-sm font-medium transition disabled:opacity-50 ${
-                              step.recommended
-                                ? "border-fg bg-fg text-on-fg hover:bg-fg/85"
-                                : "ui-card text-fg hover:border-line-strong"
-                            }`}
-                          >
-                            <span className="flex min-w-0 flex-col gap-0.5">
-                              <LoadingLabel
-                                loading={busy}
-                                loadingText="Enviando…"
-                                className="justify-start"
-                              >
-                                {step.label}
-                              </LoadingLabel>
-                              {step.recommended && !busy ? (
-                                <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-on-fg/70">
-                                  Recomendado
-                                </span>
-                              ) : null}
-                            </span>
-                            <span
-                              aria-hidden
-                              className="shrink-0 transition-transform group-hover:translate-x-0.5"
-                            >
-                              →
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </section>
-                  ) : null}
-
-                  <section className="ui-card overflow-hidden">
-                    <header className="ui-card-header">
-                      <h3 className="text-sm font-semibold tracking-tight">
-                        Detalhes
-                      </h3>
-                    </header>
-                    <dl className="grid grid-cols-2 gap-x-6 gap-y-4 p-4 text-sm sm:grid-cols-3">
-                      <DetailItem label="Projeto">
-                        {order.projectSlug ?? "—"}
-                      </DetailItem>
-                      <DetailItem label="Intenção">
-                        {intentLabel(order.intent)}
-                      </DetailItem>
-                      {order.commitMessage ? (
-                        <DetailItem label="Mensagem do commit">
-                          <span className="break-words">{order.commitMessage}</span>
-                        </DetailItem>
-                      ) : null}
-                      <DetailItem label="Agente">
-                        {order.agentProvider === "local" ? (
-                          <span className="inline-flex items-center gap-1.5">
-                            <span
-                              aria-hidden
-                              className="grid h-3.5 w-3.5 place-items-center rounded-[3px] border border-line bg-subtle text-[9px] font-bold text-fg-muted"
-                            >
-                              L
-                            </span>
-                            Agente local
-                          </span>
-                        ) : order.agentProvider ? (
-                          <span className="inline-flex items-center gap-1.5">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={providerIconSrc(order.agentProvider)}
-                              alt=""
-                              width={14}
-                              height={14}
-                              className={`h-3.5 w-3.5 ${brandIconClassName(providerIconSrc(order.agentProvider))}`}
-                            />
-                            {providerLabel(order.agentProvider)}
-                          </span>
-                        ) : effectiveProvider ? (
-                          <span className="inline-flex items-center gap-1.5">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={providerIconSrc(effectiveProvider)}
-                              alt=""
-                              width={14}
-                              height={14}
-                              className={`h-3.5 w-3.5 ${brandIconClassName(providerIconSrc(effectiveProvider))}`}
-                            />
-                            {providerLabel(effectiveProvider)}
-                          </span>
-                        ) : (
-                          "—"
-                        )}
-                      </DetailItem>
-                      <DetailItem label="Modelo">
-                        {order.agentProvider === "local" ? (
-                          <span className="text-fg-muted">git na mesa</span>
-                        ) : orderModelFocusLabel ? (
-                          <span
-                            className="inline-flex min-w-0 items-center gap-1.5"
-                            title="Modelo e nível (effort) desta solicitação"
-                          >
-                            {(() => {
-                              const modelIcon = modelBrandIconSrc(
-                                orderModelSelection?.id,
-                                order.agentProvider === "local"
-                                  ? null
-                                  : (order.agentProvider ?? effectiveProvider),
-                              );
-                              return modelIcon ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                  src={modelIcon}
-                                  alt=""
-                                  width={14}
-                                  height={14}
-                                  className={`h-3.5 w-3.5 shrink-0 ${brandIconClassName(modelIcon)}`}
-                                />
-                              ) : null;
-                            })()}
-                            <span className="truncate">
-                              {orderModelFocusLabel}
-                            </span>
-                          </span>
-                        ) : (
-                          "—"
-                        )}
-                      </DetailItem>
-                      <DetailItem label="Alto impacto">
-                        {order.highImpact ? (
-                          <span className="text-warning">
-                            Sim
-                            {order.highImpactSource === "diff"
-                              ? " — diff (manter/desfazer)"
-                              : order.highImpactSource === "operation"
-                                ? " — operação"
-                                : order.highImpactSource === "utterance"
-                                  ? " — frase"
-                                  : " — exige confirmação"}
-                          </span>
-                        ) : (
-                          "Não"
-                        )}
-                      </DetailItem>
-                      {order.decisionAudit ? (
-                        <DetailItem label="Decisão">
-                          <span className="flex flex-col gap-0.5">
-                            <span>
-                              {order.decisionAudit.action === "confirm"
-                                ? "Confirmado"
-                                : "Recusado"}{" "}
-                              por {order.decisionAudit.actor}
-                            </span>
-                            <span className="text-xs text-fg-muted tabular-nums">
-                              {new Date(
-                                order.decisionAudit.decidedAt,
-                              ).toLocaleString("pt-BR")}
-                            </span>
-                            {order.decisionAudit.reason ? (
-                              <span className="text-xs text-fg-muted">
-                                {order.decisionAudit.reason}
-                              </span>
-                            ) : null}
-                          </span>
-                        </DetailItem>
-                      ) : null}
-                      <DetailItem label="Confiança">
-                        <span className="flex items-center gap-2">
-                          <span className="tabular-nums">
-                            {Math.round((order.confidence ?? 0) * 100)}%
-                          </span>
-                          <span
-                            aria-hidden
-                            className="h-1.5 w-14 overflow-hidden rounded-full bg-subtle"
-                          >
-                            <span
-                              className="block h-full rounded-full bg-fg/70"
-                              style={{
-                                width: `${Math.round((order.confidence ?? 0) * 100)}%`,
-                              }}
-                            />
-                          </span>
-                        </span>
-                      </DetailItem>
-                      {order.agentId ? (
-                        <DetailItem label="Sessão do agente">
-                          <span className="text-success">Cursor ligada</span>
-                        </DetailItem>
-                      ) : null}
-                    </dl>
-                  </section>
-
-                  {order.status === "done" && order.projectSlug ? (
-                    <p className="text-xs leading-relaxed text-fg-muted">
-                      Próximas solicitações sem citar o projeto usam{" "}
-                      <strong className="font-medium text-fg">
-                        {order.projectSlug}
-                      </strong>{" "}
-                      enquanto a sessão estiver ativa.
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-            </>
+            <OrderDetailView
+              order={order}
+              session={session}
+              conflictStatus={conflictStatus}
+              busy={busy}
+              canRetry={canRetry}
+              canUndo={canUndo}
+              summaryCopied={summaryCopied}
+              stageAsk={stageAskProgress}
+              confirmProjectSlug={confirmProjectSlug}
+              effectiveProvider={effectiveProvider}
+              orderModelSelection={orderModelSelection}
+              orderModelFocusLabel={orderModelFocusLabel}
+              canOpenProjectFile={Boolean(
+                order.projectSlug || sessionsProjectSlug,
+              )}
+              onResolveConflicts={onResolveConflicts}
+              onStop={onStopStable}
+              onRetry={onRetryStable}
+              onUndo={onUndoStable}
+              onReject={onRejectStable}
+              onConfirm={onConfirmDecision}
+              onReopenDecision={reopenDecisionPromptStable}
+              onCopySummary={copyAgentSummaryStable}
+              onFollowUp={onFollowUp}
+              onOpenProjectFile={onOpenProjectFileSimple}
+            />
           )}
         </section>
         {hasDeskProject && !showProjectBootstrap ? (
@@ -4592,166 +3113,45 @@ function AskPageContent() {
         ) : null}
       </div>
       {hasDeskProject ? (
-        <div className="desk-no-drag fixed bottom-5 right-5 z-40 flex items-center gap-2">
-          <div
-            role="group"
-            aria-label="Superfície da mesa"
-            className="inline-flex h-10 items-center rounded-full border border-line bg-surface/90 p-1 shadow-card backdrop-blur-md"
-          >
-            {(
-              [
-                ["ask", "Ask"],
-                ["chat", "Chat"],
-              ] as const
-            ).map(([id, label]) => {
-              const active = !buildOpen && deskSurface === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    setBuildOpen(false);
-                    setDeskSurface(id);
-                    writeDeskSurface(id);
-                  }}
-                  className={`rounded-full px-3 py-1.5 text-xs font-medium transition ${
-                    active
-                      ? "bg-subtle text-fg"
-                      : "text-fg-muted hover:text-fg"
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              aria-pressed={buildOpen}
-              title={
-                buildOpen
-                  ? "Voltar às solicitações"
-                  : "Build: diga o que quer criar, a mesa monta um plano e só começa depois do seu sim"
-              }
-              onClick={() => {
-                if (buildOpen) {
-                  setBuildOpen(false);
-                  return;
-                }
-                setSelectedDiffPath(null);
-                // Retoma só plano em uso real; senão boas-vindas (sem steps órfãos).
-                const resume =
-                  (buildGoals ?? []).find(
-                    (g) => g.status === "awaiting_plan_confirmation",
-                  ) ??
-                  (buildGoals ?? []).find((g) =>
-                    isBuildGoalInActiveUse(g, filteredQueue),
-                  ) ??
-                  null;
-                setBuildFocusId(resume?.id ?? null);
-                setBuildOpen(true);
-                void refreshBuildGoals();
-              }}
-              className={`relative inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
-                buildOpen
-                  ? "bg-subtle text-fg"
-                  : "text-fg-muted hover:text-fg"
-              }`}
-            >
-              Build
-              {(buildGoals ?? []).some(
-                (g) => g.status === "awaiting_plan_confirmation",
-              ) ? (
-                <span
-                  role="status"
-                  aria-label="Plano aguardando confirmação"
-                  className="absolute right-1 top-1 h-2 w-2 rounded-full bg-amber-500"
-                />
-              ) : null}
-            </button>
-          </div>
-        </div>
+        <DeskSurfaceSwitch
+          buildOpen={buildOpen}
+          deskSurface={deskSurface}
+          hasPendingPlan={hasPendingBuildPlan}
+          onSelectSurface={onSelectSurface}
+          onToggleBuild={onToggleBuild}
+        />
       ) : null}
-      <TelemetryConsentDialog
-        open={appSettings?.telemetryConsent === "unset"}
-        busy={telemetryBusy}
-        onAccept={() => void saveTelemetryConsent(true)}
-        onDecline={() => void saveTelemetryConsent(false)}
-      />
-      <DecisionDialog
-        open={
+      <DeskDialogs
+        busy={busy}
+        telemetryOpen={appSettings?.telemetryConsent === "unset"}
+        telemetryBusy={telemetryBusy}
+        onTelemetryConsent={onTelemetryConsentStable}
+        decisionOpen={
           deskSurface !== "chat" &&
           Boolean(order?.status === "needs_confirmation") &&
           !order?.userAsk &&
           decisionDialogOpen
         }
-        body={
-          order?.confirmationPrompt?.trim() ||
-          "Confirma esta ação antes de seguir?"
-        }
-        risk={order?.risk ?? (order?.highImpact ? "high" : "low")}
-        reason={order?.reason ?? null}
-        interpretedAction={
-          order?.interpretedAction ?? order?.intent ?? null
-        }
-        effectSummary={effectWithCommitMessage(
-          order?.effectSummary,
-          order?.commitMessage,
-          confirmCommitMessage,
-        )}
-        limitsSummary={order?.limitsSummary ?? null}
-        alternatives={order?.alternatives ?? []}
-        gitBranch={order?.gitBranch ?? session?.activeBranch ?? null}
-        projectSlug={confirmProjectSlug}
-        projectLabel={
-          projects.find((project) => project.slug === confirmProjectSlug)
-            ?.name ?? confirmProjectSlug
-        }
-        requireCommitMessage={orderNeedsCommitMessage(order)}
-        commitMessage={confirmCommitMessage}
+        order={order}
+        activeBranch={session?.activeBranch}
+        projects={projects}
+        confirmProjectSlug={confirmProjectSlug}
+        confirmCommitMessage={confirmCommitMessage}
         onCommitMessageChange={setConfirmCommitMessage}
-        busy={busy}
-        onConfirm={(selectedAlternative) =>
-          void onConfirm(selectedAlternative)
-        }
-        onSelectAlternative={(alt) => {
-          if (projects.some((p) => p.slug === alt)) {
-            setConfirmProjectSlug(alt);
-          }
-        }}
-        onReject={() => void onReject()}
-        onDismiss={() => setDecisionDialogOpen(false)}
-      />
-      <ConfirmDialog
-        open={Boolean(sessionToRemove)}
-        title={
-          sessionToRemove
-            ? `Remover a sessão “${sessionToRemove.title}”?`
-            : "Remover sessão?"
-        }
-        description="O histórico das solicitações permanece; o contexto do agente desta aba deixa de ser usado."
-        confirmLabel="Remover sessão"
-        cancelLabel="Cancelar"
-        busy={busy}
-        busyLabel="Removendo…"
-        tone="danger"
-        onConfirm={() => void confirmRemoveWorkSession()}
-        onCancel={() => setSessionToRemove(null)}
-      />
-      <AuthCodeDialog
-        open={Boolean(loginAuthPrompt)}
-        title={
-          loginAuthPrompt
-            ? `Autenticar ${loginAuthPrompt.label}`
-            : "Código de autenticação"
-        }
-        description="A página do navegador mostra um código. Copie e cole aqui para concluir o login no CLI."
-        value={authCode}
-        busy={authCodeBusy}
-        error={authCodeError}
-        onChange={setAuthCode}
-        onSubmit={() => void onSubmitLoginAuthCode()}
-        onCancel={() => void onCancelLoginAuthCode()}
+        onSelectConfirmProject={setConfirmProjectSlug}
+        onConfirm={onConfirmWithAlternativeStable}
+        onReject={onRejectStable}
+        onDismissDecision={dismissDecisionStable}
+        sessionToRemoveTitle={sessionToRemove?.title ?? null}
+        onConfirmRemoveSession={confirmRemoveWorkSessionStable}
+        onCancelRemoveSession={cancelRemoveWorkSessionStable}
+        loginLabel={loginAuthPrompt?.label ?? null}
+        authCode={authCode}
+        authCodeBusy={authCodeBusy}
+        authCodeError={authCodeError}
+        onAuthCodeChange={setAuthCode}
+        onSubmitAuthCode={onSubmitLoginAuthCodeStable}
+        onCancelAuthCode={onCancelLoginAuthCodeStable}
       />
     </main>
   );
@@ -4761,151 +3161,6 @@ function AskPageLoading() {
   return <AskDeskSkeleton />;
 }
 
-function providerLabel(id: AgentBackendId): string {
-  switch (id) {
-    case "claude-code":
-      return "Claude Code";
-    case "antigravity":
-      return "Antigravity";
-    case "codex":
-      return "Codex";
-    default:
-      return "Cursor";
-  }
-}
-
-function DetailItem({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-xs text-fg-muted">{label}</dt>
-      <dd className="mt-1 truncate font-medium text-fg">{children}</dd>
-    </div>
-  );
-}
-
-function Glyph({ children }: { children: React.ReactNode }) {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 16 16"
-      className="h-3.5 w-3.5 shrink-0"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      {children}
-    </svg>
-  );
-}
-
-function PlusIcon() {
-  return (
-    <Glyph>
-      <path d="M8 3.5v9M3.5 8h9" />
-    </Glyph>
-  );
-}
-
-function CloseIcon() {
-  return (
-    <Glyph>
-      <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
-    </Glyph>
-  );
-}
-
-function RetryIcon() {
-  return (
-    <Glyph>
-      <path d="M3 8a5 5 0 0 1 8.9-3.1M13 3v3.2H9.8" />
-      <path d="M13 8a5 5 0 0 1-8.9 3.1M3 13v-3.2h3.2" />
-    </Glyph>
-  );
-}
-
-function UndoIcon() {
-  return (
-    <Glyph>
-      <path d="M3.5 7.5H11a3 3 0 0 1 0 6H8" />
-      <path d="M6 4.5 3.5 7.5 6 10.5" />
-    </Glyph>
-  );
-}
-
-function InfoIcon() {
-  return (
-    <span className="mt-[3px] inline-flex">
-      <Glyph>
-        <circle cx="8" cy="8" r="6" />
-        <path d="M8 7.3v3.6M8 5.2v.05" />
-      </Glyph>
-    </span>
-  );
-}
-
-function PaperclipIcon() {
-  return (
-    <Glyph>
-      <path d="M12.5 7.5 8 12a3 3 0 0 1-4.2-4.2l4.6-4.6a2 2 0 0 1 2.8 2.8L6.6 10.6a1 1 0 0 1-1.4-1.4L9.3 5" />
-    </Glyph>
-  );
-}
-
-function InboxIcon() {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 16 16"
-      className="h-4 w-4"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinejoin="round"
-    >
-      <path d="M2 9.5 3.8 3.5h8.4L14 9.5v3H2v-3Z" />
-      <path d="M2 9.5h3.5l.8 1.5h3.4l.8-1.5H14" />
-    </svg>
-  );
-}
-
-function CopyIcon() {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 16 16"
-      className="h-3.5 w-3.5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-    >
-      <rect x="5.5" y="5.5" width="7" height="7" rx="1.2" />
-      <path d="M10.5 5.5V4.2A1.2 1.2 0 0 0 9.3 3H4.2A1.2 1.2 0 0 0 3 4.2v5.1A1.2 1.2 0 0 0 4.2 10.5H5.5" />
-    </svg>
-  );
-}
-
-function CheckIcon() {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 16 16"
-      className="h-3.5 w-3.5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-    >
-      <path d="M3.5 8.2 6.4 11l6.1-6.5" />
-    </svg>
-  );
-}
 
 export default function AskPage() {
   return (

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -32,7 +33,7 @@ type Props = {
   onOpenProjectFile?: (path: string) => void;
 };
 
-export function AgentMarkdown({
+export const AgentMarkdown = memo(function AgentMarkdown({
   content,
   className = "",
   compact,
@@ -103,4 +104,4 @@ export function AgentMarkdown({
       </ReactMarkdown>
     </div>
   );
-}
+});

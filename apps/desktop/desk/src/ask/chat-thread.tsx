@@ -1,6 +1,10 @@
 import {
   Fragment,
+  memo,
+  useCallback,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -100,6 +104,165 @@ function assistantBody(order: Order): string {
   );
 }
 
+type ChatMessageProps = {
+  item: Order;
+  showDay: boolean;
+  dayText: string;
+  focused: boolean;
+  /** Só muda a cada segundo para ordens em execução; 0 nas demais. */
+  nowMs: number;
+  canOpenFile: boolean;
+  decisionBusy: boolean;
+  onSelectOrder: (order: Order) => void;
+  onConfirmOrder: (order: Order) => void;
+  onRejectOrder: (order: Order) => void;
+  onOpenProjectFile: (path: string) => void;
+};
+
+/**
+ * Memoizado: digitar no composer re-renderiza a página inteira, e sem isso
+ * todo markdown do histórico era re-parseado a cada tecla.
+ */
+const ChatMessage = memo(function ChatMessage({
+  item,
+  showDay,
+  dayText,
+  focused,
+  nowMs,
+  canOpenFile,
+  decisionBusy,
+  onSelectOrder,
+  onConfirmOrder,
+  onRejectOrder,
+  onOpenProjectFile,
+}: ChatMessageProps) {
+  const body = assistantBody(item);
+  const worked = workedForLabel(item, nowMs);
+  const streaming =
+    item.status === "running" &&
+    Boolean(item.agentProgress?.assistantText?.trim());
+  const phaseLabel =
+    item.status === "running" ? headerStatus(item.agentProgress) : null;
+  const needsDecision = item.status === "needs_confirmation" && !item.userAsk;
+
+  return (
+    <Fragment>
+    {showDay ? (
+      <DaySeparator label={dayText} />
+    ) : null}
+    <article
+      data-focused={focused ? "true" : undefined}
+      className="flex flex-col gap-5"
+    >
+      <button
+        type="button"
+        onClick={() => onSelectOrder(item)}
+        className="ml-auto max-w-[88%] rounded-2xl rounded-br-md bg-subtle px-3.5 py-2 text-left text-[15px] leading-relaxed text-fg transition hover:bg-[var(--glass-hover)]"
+      >
+        {item.utterance || "(vazio)"}
+      </button>
+
+      <div className="mr-auto w-full text-left">
+        <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[12px] text-fg-muted">
+          {worked ? (
+            <span className="tabular-nums">{worked}</span>
+          ) : null}
+          {item.status !== "running" &&
+          item.status !== "done" &&
+          !needsDecision ? (
+            <StatusPill status={item.status} />
+          ) : null}
+        </div>
+
+        {needsDecision ? (
+          <div
+            role="group"
+            aria-label="Confirmação necessária"
+            className="flex flex-col gap-3"
+          >
+            <div className="flex items-start gap-2">
+              <TriangleAlert
+                aria-hidden="true"
+                className="mt-[3px] h-4 w-4 shrink-0 text-warning"
+              />
+              <div className="flex min-w-0 flex-col gap-1">
+                <p className="text-[15px] leading-relaxed text-fg">
+                  {decisionLine(item)}
+                </p>
+                {item.limitsSummary?.trim() ? (
+                  <p className="text-[13px] text-fg-muted">
+                    {item.limitsSummary.trim()}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 pl-6">
+              <button
+                type="button"
+                disabled={decisionBusy}
+                onClick={() => {
+                  onSelectOrder(item);
+                  onConfirmOrder?.(item);
+                }}
+                className="ui-btn ui-btn-primary ui-btn-sm"
+              >
+                Confirmar
+              </button>
+              <button
+                type="button"
+                disabled={decisionBusy}
+                onClick={() => {
+                  onSelectOrder(item);
+                  onRejectOrder?.(item);
+                }}
+                className="ui-btn ui-btn-ghost ui-btn-sm"
+              >
+                Recusar
+              </button>
+            </div>
+          </div>
+        ) : body ? (
+          <div
+            className={
+              streaming
+                ? "text-[15px] leading-relaxed text-fg after:ml-0.5 after:inline-block after:h-[1.05em] after:w-[2px] after:animate-pulse after:bg-fg/70 after:align-[-0.1em] after:content-['']"
+                : "text-[15px] leading-relaxed text-fg"
+            }
+          >
+            <AgentMarkdown
+              content={body}
+              onOpenProjectFile={canOpenFile ? onOpenProjectFile : undefined}
+            />
+          </div>
+        ) : null}
+
+        {item.status === "running" && !needsDecision ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`flex min-w-0 items-center gap-2.5 text-[13px] ${
+              body ? "mt-2.5" : ""
+            }`}
+          >
+            <ThinkingOrbs
+              state="thinking"
+              size={28}
+              tone="current"
+              interactive={false}
+              label="Pensando"
+              className="text-fg"
+            />
+            <span className="min-w-0 truncate">
+              <ThinkingText text={phaseLabel || "Pensando…"} />
+            </span>
+          </div>
+        ) : null}
+      </div>
+    </article>
+    </Fragment>
+  );
+});
+
 type ChatThreadProps = {
   orders: Order[];
   focusedOrderId: string | null;
@@ -128,15 +291,53 @@ export function ChatThread({
   const [showJump, setShowJump] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  // Callbacks do pai são closures novas a cada render; via ref ficam estáveis
+  // e não invalidam o memo das mensagens.
+  const handlersRef = useRef({
+    onSelectOrder,
+    onConfirmOrder,
+    onRejectOrder,
+    onOpenProjectFile,
+  });
+  useLayoutEffect(() => {
+    handlersRef.current = {
+      onSelectOrder,
+      onConfirmOrder,
+      onRejectOrder,
+      onOpenProjectFile,
+    };
+  });
+  const selectOrder = useCallback(
+    (o: Order) => handlersRef.current.onSelectOrder(o),
+    [],
+  );
+  const confirmOrder = useCallback(
+    (o: Order) => handlersRef.current.onConfirmOrder?.(o),
+    [],
+  );
+  const rejectOrder = useCallback(
+    (o: Order) => handlersRef.current.onRejectOrder?.(o),
+    [],
+  );
+  const openFile = useCallback(
+    (path: string) => handlersRef.current.onOpenProjectFile?.(path),
+    [],
+  );
+  const canOpenFile = Boolean(onOpenProjectFile);
+
   // Chronological (oldest → newest).
-  const thread = [...orders].reverse();
+  const thread = useMemo(() => [...orders].reverse(), [orders]);
+
+  const hasRunning = useMemo(
+    () => orders.some((o) => o.status === "running"),
+    [orders],
+  );
 
   useEffect(() => {
-    const hasRunning = orders.some((o) => o.status === "running");
     if (!hasRunning) return;
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [orders]);
+  }, [hasRunning]);
 
   useEffect(() => {
     if (!stickToEndRef.current) return;
@@ -180,134 +381,21 @@ export function ChatThread({
               const prevKey =
                 index > 0 ? dayKey(thread[index - 1].createdAt) : null;
               const showDay = key !== null && key !== prevKey;
-              const body = assistantBody(item);
-              const worked = workedForLabel(item, nowMs);
-              const streaming =
-                item.status === "running" &&
-                Boolean(item.agentProgress?.assistantText?.trim());
-              const phaseLabel =
-                item.status === "running"
-                  ? headerStatus(item.agentProgress)
-                  : null;
-              const focused = item.id === focusedOrderId;
-              const needsDecision =
-                item.status === "needs_confirmation" && !item.userAsk;
-
               return (
-                <Fragment key={item.id}>
-                {showDay ? (
-                  <DaySeparator label={dayLabel(item.createdAt, nowMs)} />
-                ) : null}
-                <article
-                  data-focused={focused ? "true" : undefined}
-                  className="flex flex-col gap-5"
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelectOrder(item)}
-                    className="ml-auto max-w-[88%] rounded-2xl rounded-br-md bg-subtle px-3.5 py-2 text-left text-[15px] leading-relaxed text-fg transition hover:bg-[var(--glass-hover)]"
-                  >
-                    {item.utterance || "(vazio)"}
-                  </button>
-
-                  <div className="mr-auto w-full text-left">
-                    <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[12px] text-fg-muted">
-                      {worked ? (
-                        <span className="tabular-nums">{worked}</span>
-                      ) : null}
-                      {item.status !== "running" &&
-                      item.status !== "done" &&
-                      !needsDecision ? (
-                        <StatusPill status={item.status} />
-                      ) : null}
-                    </div>
-
-                    {needsDecision ? (
-                      <div
-                        role="group"
-                        aria-label="Confirmação necessária"
-                        className="flex flex-col gap-3"
-                      >
-                        <div className="flex items-start gap-2">
-                          <TriangleAlert
-                            aria-hidden="true"
-                            className="mt-[3px] h-4 w-4 shrink-0 text-warning"
-                          />
-                          <div className="flex min-w-0 flex-col gap-1">
-                            <p className="text-[15px] leading-relaxed text-fg">
-                              {decisionLine(item)}
-                            </p>
-                            {item.limitsSummary?.trim() ? (
-                              <p className="text-[13px] text-fg-muted">
-                                {item.limitsSummary.trim()}
-                              </p>
-                            ) : null}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 pl-6">
-                          <button
-                            type="button"
-                            disabled={decisionBusy}
-                            onClick={() => {
-                              onSelectOrder(item);
-                              onConfirmOrder?.(item);
-                            }}
-                            className="ui-btn ui-btn-primary ui-btn-sm"
-                          >
-                            Confirmar
-                          </button>
-                          <button
-                            type="button"
-                            disabled={decisionBusy}
-                            onClick={() => {
-                              onSelectOrder(item);
-                              onRejectOrder?.(item);
-                            }}
-                            className="ui-btn ui-btn-ghost ui-btn-sm"
-                          >
-                            Recusar
-                          </button>
-                        </div>
-                      </div>
-                    ) : body ? (
-                      <div
-                        className={
-                          streaming
-                            ? "text-[15px] leading-relaxed text-fg after:ml-0.5 after:inline-block after:h-[1.05em] after:w-[2px] after:animate-pulse after:bg-fg/70 after:align-[-0.1em] after:content-['']"
-                            : "text-[15px] leading-relaxed text-fg"
-                        }
-                      >
-                        <AgentMarkdown
-                          content={body}
-                          onOpenProjectFile={onOpenProjectFile}
-                        />
-                      </div>
-                    ) : null}
-
-                    {item.status === "running" && !needsDecision ? (
-                      <div
-                        role="status"
-                        aria-live="polite"
-                        className={`flex min-w-0 items-center gap-2.5 text-[13px] ${
-                          body ? "mt-2.5" : ""
-                        }`}
-                      >
-                        <ThinkingOrbs
-                          state="thinking"
-                          size={28}
-                          tone="current"
-                          interactive={false}
-                          label="Pensando"
-                          className="text-fg"
-                        />
-                        <span className="min-w-0 truncate">
-                          <ThinkingText text={phaseLabel || "Pensando…"} />
-                        </span>
-                      </div>
-                    ) : null}
-                  </div>
-                </article>
-                </Fragment>
+                <ChatMessage
+                  key={item.id}
+                  item={item}
+                  showDay={showDay}
+                  dayText={showDay ? dayLabel(item.createdAt, nowMs) : ""}
+                  focused={item.id === focusedOrderId}
+                  nowMs={item.status === "running" ? nowMs : 0}
+                  canOpenFile={canOpenFile}
+                  decisionBusy={decisionBusy}
+                  onSelectOrder={selectOrder}
+                  onConfirmOrder={confirmOrder}
+                  onRejectOrder={rejectOrder}
+                  onOpenProjectFile={openFile}
+                />
               );
             })}
           </div>
