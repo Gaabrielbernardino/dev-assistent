@@ -1,6 +1,3 @@
-const RELEASES_API =
-  "https://api.github.com/repos/Gaabrielbernardino/dev-assistent/releases?per_page=10";
-
 const DISMISSED_VERSION_KEY = "desk.update.dismissedVersion";
 
 export type AppUpdateOffer = {
@@ -13,19 +10,11 @@ export type AppUpdateOffer = {
   notes: string | null;
 };
 
-type GithubReleaseAsset = {
-  name: string;
-  browser_download_url: string;
-};
-
-type GithubRelease = {
-  tag_name: string;
-  name: string | null;
-  html_url: string;
-  draft: boolean;
-  prerelease: boolean;
-  body: string | null;
-  assets: GithubReleaseAsset[];
+export type AppUpdateCheckResult = {
+  updateAvailable: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  offer: AppUpdateOffer | null;
 };
 
 function normalizeVersion(raw: string): string {
@@ -67,125 +56,47 @@ export function dismissUpdateVersion(version: string): void {
   }
 }
 
-function pickDownloadUrl(
-  release: GithubRelease,
-  platform: string,
-  arch: string,
-): string {
-  const assets = Array.isArray(release.assets) ? release.assets : [];
-  const byName = (predicate: (name: string) => boolean) =>
-    assets.find((asset) => predicate(asset.name))?.browser_download_url;
-
-  if (platform === "win32") {
-    return (
-      byName(
-        (name) =>
-          /Setup/i.test(name) && name.toLowerCase().endsWith(".exe"),
-      ) ?? release.html_url
-    );
-  }
-
-  if (platform === "darwin") {
-    const archToken = arch === "arm64" ? "mac-arm64" : "mac-x64";
-    return (
-      byName(
-        (name) =>
-          name.toLowerCase().includes(archToken) &&
-          name.toLowerCase().endsWith(".dmg"),
-      ) ??
-      byName((name) => name.toLowerCase().endsWith(".dmg")) ??
-      release.html_url
-    );
-  }
-
-  return release.html_url;
-}
-
-function shortenNotes(body: string | null): string | null {
-  if (!body?.trim()) return null;
-  const cleaned = body
-    .replace(/\r\n/g, "\n")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .filter((line) => !/^#{1,6}\s/.test(line))
-    .slice(0, 4)
-    .join(" ");
-  if (!cleaned) return null;
-  return cleaned.length > 220 ? `${cleaned.slice(0, 217)}…` : cleaned;
-}
-
-async function resolveCurrentVersion(): Promise<string | null> {
+export function clearDismissedUpdateVersion(): void {
   try {
-    const fromBridge = await window.deskAssistant?.getVersion?.();
-    if (fromBridge?.trim()) return normalizeVersion(fromBridge);
+    localStorage.removeItem(DISMISSED_VERSION_KEY);
   } catch {
-    /* fall through */
+    /* ignore */
   }
-  return null;
 }
 
-async function resolvePlatform(): Promise<{ platform: string; arch: string }> {
-  try {
-    const fromBridge = await window.deskAssistant?.getPlatform?.();
-    if (fromBridge?.platform) return fromBridge;
-  } catch {
-    /* fall through */
+/**
+ * Checagem no processo main (sem CORS de file://).
+ * Fallback só para UI web fora do Electron.
+ */
+export async function checkAppUpdate(): Promise<AppUpdateCheckResult> {
+  const bridge = window.deskAssistant?.checkForUpdates;
+  if (bridge) {
+    return bridge();
   }
-  const platform =
-    navigator.userAgent.includes("Mac")
-      ? "darwin"
-      : navigator.userAgent.includes("Win")
-        ? "win32"
-        : "unknown";
-  const arch = navigator.userAgent.includes("ARM") ? "arm64" : "x64";
-  return { platform, arch };
+
+  throw new Error(
+    "Verificação de atualização disponível apenas no app desktop.",
+  );
 }
 
 export async function fetchLatestAppUpdate(options?: {
   respectDismissed?: boolean;
 }): Promise<AppUpdateOffer | null> {
-  const currentVersion = await resolveCurrentVersion();
-  if (!currentVersion) return null;
-
-  const response = await fetch(RELEASES_API, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-  });
-  if (!response.ok) {
-    throw new Error(`Falha ao consultar releases (${response.status})`);
-  }
-
-  const releases = (await response.json()) as GithubRelease[];
-  if (!Array.isArray(releases)) return null;
-
-  const latest = releases.find(
-    (release) => !release.draft && Boolean(release.tag_name),
-  );
-  if (!latest) return null;
-
-  const latestVersion = normalizeVersion(latest.tag_name);
-  if (!isVersionNewer(latestVersion, currentVersion)) return null;
+  const result = await checkAppUpdate();
+  if (!result.updateAvailable || !result.offer) return null;
 
   if (options?.respectDismissed) {
     const dismissed = readDismissedUpdateVersion();
-    if (dismissed && normalizeVersion(dismissed) === latestVersion) {
+    if (
+      dismissed &&
+      normalizeVersion(dismissed) ===
+        normalizeVersion(result.offer.latestVersion)
+    ) {
       return null;
     }
   }
 
-  const { platform, arch } = await resolvePlatform();
-  return {
-    currentVersion,
-    latestVersion,
-    releaseName: latest.name?.trim() || `v${latestVersion}`,
-    releaseUrl: latest.html_url,
-    downloadUrl: pickDownloadUrl(latest, platform, arch),
-    prerelease: Boolean(latest.prerelease),
-    notes: shortenNotes(latest.body),
-  };
+  return result.offer;
 }
 
 export async function openUpdateDownload(url: string): Promise<void> {

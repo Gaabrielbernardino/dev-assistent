@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('deskAssistant', {
   getVersion: () => ipcRenderer.invoke('desk:get-version'),
   isPackaged: () => ipcRenderer.invoke('desk:is-packaged'),
   getPlatform: () => ipcRenderer.invoke('desk:get-platform'),
+  checkForUpdates: () => ipcRenderer.invoke('desk:check-for-updates'),
   openExternal: (url) => ipcRenderer.invoke('desk:open-external', url),
   windowMinimize: () => ipcRenderer.invoke('desk:window-minimize'),
   windowMaximizeToggle: () => ipcRenderer.invoke('desk:window-maximize-toggle'),

@@ -8,6 +8,8 @@ import {
   type AppSettings,
 } from "@/lib/api";
 import {
+  clearDismissedUpdateVersion,
+  dismissUpdateVersion,
   fetchLatestAppUpdate,
   openUpdateDownload,
   type AppUpdateOffer,
@@ -21,7 +23,12 @@ import { UpdateAvailableDialog } from "@/components/UpdateAvailableDialog";
 import { ReliabilityPanel } from "./reliability-panel";
 import { useEffect, useState } from "react";
 
-type SettingsSection = "general" | "security" | "privacy" | "metrics";
+type SettingsSection =
+  | "general"
+  | "updates"
+  | "security"
+  | "privacy"
+  | "metrics";
 
 function SettingsIcon({ className = "h-4 w-4" }: { className?: string }) {
   return (
@@ -73,6 +80,26 @@ function PrivacyIcon({ className = "h-4 w-4" }: { className?: string }) {
     >
       <rect x="3" y="7" width="10" height="7" rx="1.5" />
       <path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" />
+    </svg>
+  );
+}
+
+function UpdateIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 16 16"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M3 8a5 5 0 0 1 8.9-3.1L13 6" />
+      <path d="M13 3v3h-3" />
+      <path d="M13 8a5 5 0 0 1-8.9 3.1L3 10" />
+      <path d="M3 13v-3h3" />
     </svg>
   );
 }
@@ -188,6 +215,15 @@ export default function SettingsPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (section !== "updates") return;
+    if (!window.deskAssistant?.checkForUpdates) return;
+    if (updateOffer || updateCheckBusy || updateMessage) return;
+    void checkForUpdates();
+    // Só na primeira entrada na seção nesta visita.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intencional
+  }, [section]);
+
   async function patch(partial: Partial<AppSettings>) {
     setBusy(true);
     setError(null);
@@ -208,17 +244,21 @@ export default function SettingsPage() {
     setUpdateMessage(null);
     setError(null);
     try {
-      if (!window.deskAssistant?.getVersion) {
+      if (!window.deskAssistant?.checkForUpdates) {
         setUpdateMessage(
-          "A verificação de atualização só funciona no app instalado.",
+          "A verificação de atualização só funciona no app desktop.",
         );
         return;
       }
+      clearDismissedUpdateVersion();
       const offer = await fetchLatestAppUpdate({ respectDismissed: false });
       if (offer) {
         setUpdateOffer(offer);
-        setUpdateMessage(null);
+        setUpdateMessage(
+          `Nova versão ${offer.latestVersion} disponível (você tem ${offer.currentVersion}). A atualização é opcional.`,
+        );
       } else {
+        setUpdateOffer(null);
         setUpdateMessage(
           appVersion
             ? `Você já está na versão mais recente (${appVersion}).`
@@ -241,10 +281,12 @@ export default function SettingsPage() {
     setUpdateDownloadBusy(true);
     try {
       await openUpdateDownload(updateOffer.downloadUrl);
+      dismissUpdateVersion(updateOffer.latestVersion);
       setUpdateOffer(null);
     } catch {
       try {
         await openUpdateDownload(updateOffer.releaseUrl);
+        dismissUpdateVersion(updateOffer.latestVersion);
         setUpdateOffer(null);
       } catch (err) {
         setError(
@@ -255,6 +297,20 @@ export default function SettingsPage() {
       }
     } finally {
       setUpdateDownloadBusy(false);
+    }
+  }
+
+  async function openReleasesPage() {
+    try {
+      await openUpdateDownload(
+        "https://github.com/Gaabrielbernardino/dev-assistent/releases",
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível abrir a página de releases",
+      );
     }
   }
 
@@ -334,6 +390,20 @@ export default function SettingsPage() {
             <li className="flex-1 lg:flex-none">
               <button
                 type="button"
+                onClick={() => setSection("updates")}
+                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition ${
+                  section === "updates"
+                    ? "bg-subtle font-medium text-fg"
+                    : "text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg"
+                }`}
+              >
+                <UpdateIcon />
+                Atualização
+              </button>
+            </li>
+            <li className="flex-1 lg:flex-none">
+              <button
+                type="button"
                 onClick={() => setSection("security")}
                 className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition ${
                   section === "security"
@@ -400,7 +470,8 @@ export default function SettingsPage() {
                   idioma, atalhos e comportamento da mesa.
                 </p>
                 <p className="text-xs">
-                  Use o menu à esquerda para Segurança, auditoria e Privacidade.
+                  Use o menu à esquerda para Atualização, Segurança, auditoria e
+                  Privacidade.
                 </p>
                 {appVersion ? (
                   <p className="text-xs text-fg-muted">
@@ -408,7 +479,78 @@ export default function SettingsPage() {
                     <span className="font-medium text-fg">{appVersion}</span>
                   </p>
                 ) : null}
-                <div className="flex flex-wrap items-center gap-2 pt-1">
+              </div>
+            </div>
+          ) : section === "updates" ? (
+            <div className="ui-card overflow-hidden">
+              <header className="ui-card-header">
+                <div className="flex items-center gap-2">
+                  <UpdateIcon className="h-4 w-4" />
+                  <h2 className="text-sm font-semibold tracking-tight">
+                    Atualização
+                  </h2>
+                </div>
+              </header>
+              <div className="space-y-4 p-4 text-sm text-fg">
+                <div className="space-y-1 text-fg-muted">
+                  <p>
+                    Versão instalada:{" "}
+                    <span className="font-medium text-fg">
+                      {appVersion ?? "—"}
+                    </span>
+                  </p>
+                  <p className="text-xs leading-relaxed">
+                    A atualização é opcional. Se houver release mais nova no
+                    GitHub, você pode baixar o instalador e rodar por cima desta
+                    versão.
+                  </p>
+                </div>
+
+                {updateOffer ? (
+                  <div className="rounded-lg border border-line bg-subtle/60 px-3 py-3">
+                    <p className="text-sm font-medium text-fg">
+                      Nova versão {updateOffer.latestVersion}
+                      {updateOffer.prerelease ? " (pré-release)" : ""}
+                    </p>
+                    {updateOffer.notes ? (
+                      <p className="mt-1 text-xs leading-relaxed text-fg-muted">
+                        {updateOffer.notes}
+                      </p>
+                    ) : null}
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={updateDownloadBusy}
+                        onClick={() => void downloadUpdate()}
+                        className="ui-btn ui-btn-primary ui-btn-sm"
+                      >
+                        {updateDownloadBusy
+                          ? "Abrindo…"
+                          : "Baixar atualização"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={updateDownloadBusy}
+                        onClick={() => {
+                          dismissUpdateVersion(updateOffer.latestVersion);
+                          setUpdateOffer(null);
+                          setUpdateMessage(
+                            "Atualização adiada. Pode verificar de novo quando quiser.",
+                          );
+                        }}
+                        className="ui-btn ui-btn-secondary ui-btn-sm"
+                      >
+                        Agora não
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                {updateMessage ? (
+                  <p className="text-xs text-fg-muted">{updateMessage}</p>
+                ) : null}
+
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     disabled={updateCheckBusy}
@@ -419,9 +561,13 @@ export default function SettingsPage() {
                       ? "Verificando…"
                       : "Verificar atualizações"}
                   </button>
-                  {updateMessage ? (
-                    <p className="text-xs text-fg-muted">{updateMessage}</p>
-                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => void openReleasesPage()}
+                    className="ui-btn ui-btn-ghost ui-btn-sm"
+                  >
+                    Ver releases no GitHub
+                  </button>
                 </div>
               </div>
             </div>
@@ -565,10 +711,13 @@ export default function SettingsPage() {
       </div>
     </main>
     <UpdateAvailableDialog
-      open={Boolean(updateOffer)}
+      open={Boolean(updateOffer) && section !== "updates"}
       offer={updateOffer}
       busy={updateDownloadBusy}
-      onLater={() => setUpdateOffer(null)}
+      onLater={() => {
+        if (updateOffer) dismissUpdateVersion(updateOffer.latestVersion);
+        setUpdateOffer(null);
+      }}
       onDownload={() => void downloadUpdate()}
     />
     </>

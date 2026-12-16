@@ -31,6 +31,20 @@ interface DeskAssistantBridge {
   getVersion?: () => Promise<string>;
   isPackaged?: () => Promise<boolean>;
   getPlatform?: () => Promise<{ platform: string; arch: string }>;
+  checkForUpdates?: () => Promise<{
+    updateAvailable: boolean;
+    currentVersion: string;
+    latestVersion: string;
+    offer: {
+      currentVersion: string;
+      latestVersion: string;
+      releaseName: string;
+      releaseUrl: string;
+      downloadUrl: string;
+      prerelease: boolean;
+      notes: string | null;
+    } | null;
+  }>;
   openExternal?: (url: string) => Promise<boolean>;
   windowMinimize?: () => Promise<void>;
   windowMaximizeToggle?: () => Promise<boolean>;

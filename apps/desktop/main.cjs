@@ -3,8 +3,166 @@
 const { app, BrowserWindow, dialog, ipcMain, screen, shell } = require('electron');
 const { exec, spawn } = require('node:child_process');
 const http = require('node:http');
+const https = require('node:https');
 const path = require('node:path');
 const fs = require('node:fs');
+
+const GITHUB_RELEASES_API =
+  'https://api.github.com/repos/Gaabrielbernardino/dev-assistent/releases?per_page=10';
+
+function normalizeProductVersion(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^v/i, '');
+}
+
+function isProductVersionNewer(remote, local) {
+  const a = normalizeProductVersion(remote)
+    .split('-')[0]
+    .split('.')
+    .map((part) => Number.parseInt(part, 10) || 0);
+  const b = normalizeProductVersion(local)
+    .split('-')[0]
+    .split('.')
+    .map((part) => Number.parseInt(part, 10) || 0);
+  for (let i = 0; i < 3; i += 1) {
+    const left = a[i] ?? 0;
+    const right = b[i] ?? 0;
+    if (left > right) return true;
+    if (left < right) return false;
+  }
+  return false;
+}
+
+function httpsGetJson(url) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      url,
+      {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'Dev-Assistant-Desktop',
+          'X-GitHub-Api-Version': '2022-11-28',
+        },
+      },
+      (res) => {
+        let raw = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          raw += chunk;
+        });
+        res.on('end', () => {
+          if ((res.statusCode || 0) >= 400) {
+            reject(new Error(`GitHub HTTP ${res.statusCode}`));
+            return;
+          }
+          try {
+            resolve(JSON.parse(raw));
+          } catch (error) {
+            reject(error);
+          }
+        });
+      },
+    );
+    req.on('error', reject);
+    req.setTimeout(15_000, () => {
+      req.destroy(new Error('timeout ao consultar releases'));
+    });
+  });
+}
+
+function pickReleaseDownloadUrl(release, platform, arch) {
+  const assets = Array.isArray(release?.assets) ? release.assets : [];
+  const byName = (predicate) =>
+    assets.find((asset) => predicate(String(asset.name || '')))
+      ?.browser_download_url;
+
+  if (platform === 'win32') {
+    return (
+      byName(
+        (name) => /Setup/i.test(name) && name.toLowerCase().endsWith('.exe'),
+      ) || release.html_url
+    );
+  }
+
+  if (platform === 'darwin') {
+    const archToken = arch === 'arm64' ? 'mac-arm64' : 'mac-x64';
+    return (
+      byName(
+        (name) =>
+          name.toLowerCase().includes(archToken) &&
+          name.toLowerCase().endsWith('.dmg'),
+      ) ||
+      byName((name) => name.toLowerCase().endsWith('.dmg')) ||
+      release.html_url
+    );
+  }
+
+  return release.html_url;
+}
+
+function shortenReleaseNotes(body) {
+  if (!body || !String(body).trim()) return null;
+  const cleaned = String(body)
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .filter((line) => !/^#{1,6}\s/.test(line))
+    .slice(0, 4)
+    .join(' ');
+  if (!cleaned) return null;
+  return cleaned.length > 220 ? `${cleaned.slice(0, 217)}…` : cleaned;
+}
+
+async function checkForAppUpdate() {
+  const currentVersion = normalizeProductVersion(app.getVersion());
+  const releases = await httpsGetJson(GITHUB_RELEASES_API);
+  if (!Array.isArray(releases)) {
+    throw new Error('Resposta inválida das releases');
+  }
+
+  const latest = releases.find(
+    (release) => release && !release.draft && release.tag_name,
+  );
+  if (!latest) {
+    return {
+      updateAvailable: false,
+      currentVersion,
+      latestVersion: currentVersion,
+      offer: null,
+    };
+  }
+
+  const latestVersion = normalizeProductVersion(latest.tag_name);
+  if (!isProductVersionNewer(latestVersion, currentVersion)) {
+    return {
+      updateAvailable: false,
+      currentVersion,
+      latestVersion,
+      offer: null,
+    };
+  }
+
+  return {
+    updateAvailable: true,
+    currentVersion,
+    latestVersion,
+    offer: {
+      currentVersion,
+      latestVersion,
+      releaseName: (latest.name && String(latest.name).trim()) || `v${latestVersion}`,
+      releaseUrl: latest.html_url,
+      downloadUrl: pickReleaseDownloadUrl(
+        latest,
+        process.platform,
+        process.arch,
+      ),
+      prerelease: Boolean(latest.prerelease),
+      notes: shortenReleaseNotes(latest.body),
+    },
+  };
+}
 
 // Evita segunda instância “fantasma” (porta ocupada → timeout → app fecha).
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -660,6 +818,19 @@ ipcMain.handle('desk:open-external', async (_event, url) => {
   }
   await shell.openExternal(parsed.toString());
   return true;
+});
+
+ipcMain.handle('desk:check-for-updates', async () => {
+  try {
+    return await checkForAppUpdate();
+  } catch (error) {
+    log('update', error?.message || String(error));
+    throw new Error(
+      error?.message
+        ? `Falha ao verificar atualizações: ${error.message}`
+        : 'Falha ao verificar atualizações',
+    );
+  }
 });
 
 ipcMain.handle('confirm-popup:get-payload', () => {

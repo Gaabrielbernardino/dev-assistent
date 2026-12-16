@@ -18,16 +18,14 @@ export function UpdateChecker({ enabled }: { enabled: boolean }) {
 
   useEffect(() => {
     if (!enabled) return;
+    if (!window.deskAssistant?.checkForUpdates) return;
 
     let cancelled = false;
 
     async function run() {
       try {
-        const packaged = await window.deskAssistant?.isPackaged?.();
-        if (!packaged) return;
-
         // Evita sobrepor o popup de telemetria na 1ª execução.
-        for (let i = 0; i < 40; i += 1) {
+        for (let i = 0; i < 25; i += 1) {
           if (cancelled) return;
           try {
             const settings = await getSettings();
@@ -38,13 +36,13 @@ export function UpdateChecker({ enabled }: { enabled: boolean }) {
           await sleep(400);
         }
 
-        await sleep(600);
+        await sleep(800);
         if (cancelled) return;
 
         const next = await fetchLatestAppUpdate({ respectDismissed: true });
         if (!cancelled && next) setOffer(next);
-      } catch {
-        /* rede / API GitHub — silencioso no boot */
+      } catch (error) {
+        console.warn("[update] checagem automática falhou", error);
       }
     }
 
