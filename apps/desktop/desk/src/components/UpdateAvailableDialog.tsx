@@ -1,20 +1,37 @@
 import { useEffect, useId, useRef } from "react";
-import type { AppUpdateOffer } from "@/lib/app-update";
+import type { AppUpdateOffer, AppUpdateProgress } from "@/lib/app-update";
 
 export interface UpdateAvailableDialogProps {
   open: boolean;
   offer: AppUpdateOffer | null;
   busy?: boolean;
+  progress?: AppUpdateProgress | null;
+  errorMessage?: string | null;
   onLater: () => void;
-  onDownload: () => void;
+  onInstall: () => void;
+}
+
+function progressLabel(progress: AppUpdateProgress | null | undefined): string {
+  if (!progress) return "Atualizar agora";
+  if (progress.phase === "installing") return "Instalando…";
+  if (progress.phase === "downloading") {
+    if (typeof progress.percent === "number") {
+      return `Baixando ${progress.percent}%`;
+    }
+    return "Baixando…";
+  }
+  if (progress.phase === "error") return "Tentar de novo";
+  return "Atualizar agora";
 }
 
 export function UpdateAvailableDialog({
   open,
   offer,
   busy = false,
+  progress = null,
+  errorMessage = null,
   onLater,
-  onDownload,
+  onInstall,
 }: UpdateAvailableDialogProps) {
   const titleId = useId();
   const descriptionId = useId();
@@ -36,6 +53,9 @@ export function UpdateAvailableDialog({
   }, [open, busy, onLater]);
 
   if (!open || !offer) return null;
+
+  const percent =
+    typeof progress?.percent === "number" ? progress.percent : null;
 
   return (
     <div
@@ -69,18 +89,41 @@ export function UpdateAvailableDialog({
             . A versão{" "}
             <span className="font-medium text-fg">{offer.latestVersion}</span>
             {offer.prerelease ? " (pré-release)" : ""} já saiu. A atualização é
-            opcional — pode continuar usando esta instalação.
+            opcional — o app baixa e instala por aqui.
           </p>
         </div>
 
-        <div className="space-y-2 p-4 text-sm text-fg">
+        <div className="space-y-3 p-4 text-sm text-fg">
           {offer.notes ? (
             <p className="text-xs leading-relaxed text-fg-muted">{offer.notes}</p>
           ) : (
             <p className="text-xs text-fg-muted">
-              Baixe o instalador da release e rode por cima da versão atual.
+              No Windows o instalador roda em silêncio; no Mac o app é
+              substituído e reabre sozinho.
             </p>
           )}
+
+          {busy || percent !== null ? (
+            <div className="space-y-1.5">
+              <div className="h-1.5 overflow-hidden rounded-full bg-subtle">
+                <div
+                  className="h-full rounded-full bg-fg/80 transition-[width] duration-200"
+                  style={{
+                    width: `${Math.max(4, percent ?? (busy ? 8 : 0))}%`,
+                  }}
+                />
+              </div>
+              <p className="text-[11px] text-fg-muted">
+                {progress?.phase === "installing"
+                  ? "Instalando e reiniciando…"
+                  : progressLabel(progress)}
+              </p>
+            </div>
+          ) : null}
+
+          {errorMessage ? (
+            <p className="text-xs text-danger">{errorMessage}</p>
+          ) : null}
         </div>
 
         <div className="ui-dialog-footer">
@@ -96,10 +139,10 @@ export function UpdateAvailableDialog({
           <button
             type="button"
             disabled={busy}
-            onClick={onDownload}
+            onClick={onInstall}
             className="ui-btn ui-btn-primary ui-btn-sm"
           >
-            {busy ? "Abrindo…" : "Baixar atualização"}
+            {busy ? progressLabel(progress) : "Atualizar agora"}
           </button>
         </div>
       </div>

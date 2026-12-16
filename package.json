@@ -17,8 +17,9 @@
     "version:tag": "node scripts/version-sync.cjs --tag",
     "build:orchestrator": "node scripts/build-orchestrator.cjs",
     "prepare:desktop-resources": "node scripts/prepare-desktop-resources.cjs",
-    "build:desktop": "npm run version:sync && npm run build -w apps/api && npm run build:ui -w apps/desktop && npm run build:orchestrator && npm run prepare:desktop-resources && npm run dist -w apps/desktop",
-    "build:desktop:mac": "npm run version:sync && npm run build -w apps/api && npm run build:ui -w apps/desktop && npm run build:orchestrator && npm run prepare:desktop-resources && npm run dist:mac -w apps/desktop"
+    "installer:assets": "python scripts/generate-installer-assets.py",
+    "build:desktop": "npm run version:sync && npm run installer:assets && npm run build -w apps/api && npm run build:ui -w apps/desktop && npm run build:orchestrator && npm run prepare:desktop-resources && npm run dist -w apps/desktop",
+    "build:desktop:mac": "npm run version:sync && npm run installer:assets && npm run build -w apps/api && npm run build:ui -w apps/desktop && npm run build:orchestrator && npm run prepare:desktop-resources && npm run dist:mac -w apps/desktop"
   },
   "allowScripts": {
     "electron@39.8.10": true,

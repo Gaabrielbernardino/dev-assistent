@@ -71,17 +71,16 @@ function httpsGetJson(url) {
   });
 }
 
-function pickReleaseDownloadUrl(release, platform, arch) {
+function pickReleaseAsset(release, platform, arch) {
   const assets = Array.isArray(release?.assets) ? release.assets : [];
   const byName = (predicate) =>
-    assets.find((asset) => predicate(String(asset.name || '')))
-      ?.browser_download_url;
+    assets.find((asset) => predicate(String(asset.name || '')));
 
   if (platform === 'win32') {
     return (
       byName(
         (name) => /Setup/i.test(name) && name.toLowerCase().endsWith('.exe'),
-      ) || release.html_url
+      ) || null
     );
   }
 
@@ -94,11 +93,321 @@ function pickReleaseDownloadUrl(release, platform, arch) {
           name.toLowerCase().endsWith('.dmg'),
       ) ||
       byName((name) => name.toLowerCase().endsWith('.dmg')) ||
-      release.html_url
+      null
     );
   }
 
-  return release.html_url;
+  return null;
+}
+
+function isAllowedUpdateDownloadUrl(urlString) {
+  let parsed;
+  try {
+    parsed = new URL(urlString);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'github.com') {
+    return (
+      parsed.pathname.startsWith(
+        '/Gaabrielbernardino/dev-assistent/releases/download/',
+      ) ||
+      parsed.pathname.startsWith('/Gaabrielbernardino/dev-assistent/releases/')
+    );
+  }
+  // Redirects do GitHub Releases.
+  return (
+    host === 'objects.githubusercontent.com' ||
+    host === 'release-assets.githubusercontent.com' ||
+    host.endsWith('.githubusercontent.com')
+  );
+}
+
+/**
+ * @param {string} url
+ * @param {string} destPath
+ * @param {(progress: { phase: string, percent: number | null, transferred: number, total: number }) => void} [onProgress]
+ */
+function downloadUpdateFile(url, destPath, onProgress) {
+  return new Promise((resolve, reject) => {
+    let redirects = 0;
+
+    const get = (currentUrl) => {
+      if (!isAllowedUpdateDownloadUrl(currentUrl)) {
+        reject(new Error('URL de download não permitida'));
+        return;
+      }
+
+      const req = https.get(
+        currentUrl,
+        {
+          headers: {
+            Accept: 'application/octet-stream',
+            'User-Agent': 'Dev-Assistant-Desktop',
+          },
+        },
+        (res) => {
+          if (
+            res.statusCode >= 300 &&
+            res.statusCode < 400 &&
+            res.headers.location
+          ) {
+            redirects += 1;
+            if (redirects > 8) {
+              reject(new Error('Muitos redirects no download'));
+              return;
+            }
+            const next = new URL(res.headers.location, currentUrl).toString();
+            res.resume();
+            get(next);
+            return;
+          }
+
+          if ((res.statusCode || 0) >= 400) {
+            res.resume();
+            reject(new Error(`Download HTTP ${res.statusCode}`));
+            return;
+          }
+
+          const total = Number(res.headers['content-length'] || 0);
+          let transferred = 0;
+          const file = fs.createWriteStream(destPath);
+
+          res.on('data', (chunk) => {
+            transferred += chunk.length;
+            if (onProgress) {
+              onProgress({
+                phase: 'downloading',
+                transferred,
+                total,
+                percent:
+                  total > 0
+                    ? Math.min(100, Math.round((transferred / total) * 100))
+                    : null,
+              });
+            }
+          });
+
+          res.pipe(file);
+          file.on('finish', () => {
+            file.close((closeErr) => {
+              if (closeErr) {
+                reject(closeErr);
+                return;
+              }
+              resolve(destPath);
+            });
+          });
+          file.on('error', (err) => {
+            try {
+              fs.unlinkSync(destPath);
+            } catch {
+              /* ignore */
+            }
+            reject(err);
+          });
+        },
+      );
+
+      req.on('error', reject);
+      req.setTimeout(120_000, () => {
+        req.destroy(new Error('timeout no download da atualização'));
+      });
+    };
+
+    get(url);
+  });
+}
+
+/** @type {boolean} */
+let updateInstallInFlight = false;
+
+function broadcastUpdateProgress(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('desk:update-progress', payload);
+  }
+}
+
+/** Caminho do bundle `Something.app` em builds packaged. */
+function resolveMacAppBundlePath() {
+  return path.resolve(process.execPath, '..', '..', '..');
+}
+
+/**
+ * Agenda substituição do .app depois que este processo sair.
+ * Fluxo: hdiutil attach → ditto → detach → open.
+ */
+function scheduleMacAppReplaceFromDmg(dmgPath) {
+  const appBundle = resolveMacAppBundlePath();
+  if (!appBundle.toLowerCase().endsWith('.app')) {
+    throw new Error('Não foi possível localizar o bundle .app instalado');
+  }
+
+  const mountPoint = path.join(
+    app.getPath('temp'),
+    `dev-assistant-upd-mnt-${process.pid}`,
+  );
+  const scriptPath = path.join(
+    app.getPath('temp'),
+    `dev-assistant-upd-${process.pid}.sh`,
+  );
+  const pid = process.pid;
+
+  const script = `#!/bin/bash
+set -euo pipefail
+DMG=${JSON.stringify(dmgPath)}
+MOUNT=${JSON.stringify(mountPoint)}
+DEST=${JSON.stringify(appBundle)}
+PID=${JSON.stringify(String(pid))}
+
+for i in $(seq 1 90); do
+  if ! kill -0 "$PID" 2>/dev/null; then
+    break
+  fi
+  sleep 1
+done
+
+mkdir -p "$MOUNT"
+hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" "$DMG"
+SRC="$(find "$MOUNT" -maxdepth 3 -name "*.app" -type d | head -n 1 || true)"
+if [ -z "$SRC" ]; then
+  hdiutil detach "$MOUNT" -force >/dev/null 2>&1 || true
+  echo "App não encontrado no DMG" >&2
+  exit 1
+fi
+
+rm -rf "$DEST"
+ditto "$SRC" "$DEST"
+xattr -cr "$DEST" >/dev/null 2>&1 || true
+hdiutil detach "$MOUNT" -force >/dev/null 2>&1 || true
+rmdir "$MOUNT" >/dev/null 2>&1 || true
+open "$DEST"
+rm -f "$DMG"
+rm -f "$0"
+`;
+
+  fs.writeFileSync(scriptPath, script, { encoding: 'utf8', mode: 0o755 });
+  const child = spawn('/bin/bash', [scriptPath], {
+    detached: true,
+    stdio: 'ignore',
+  });
+  child.unref();
+}
+
+async function downloadAndInstallUpdate(offer) {
+  if (updateInstallInFlight) {
+    throw new Error('Atualização já em andamento');
+  }
+  if (!offer || typeof offer !== 'object') {
+    throw new Error('Oferta de atualização inválida');
+  }
+
+  const downloadUrl = String(offer.downloadUrl || '');
+  const latestVersion = normalizeProductVersion(offer.latestVersion || '');
+  if (!downloadUrl || !latestVersion) {
+    throw new Error('Dados da atualização incompletos');
+  }
+  if (!isAllowedUpdateDownloadUrl(downloadUrl)) {
+    throw new Error('URL de download não permitida');
+  }
+
+  const lower = downloadUrl.toLowerCase();
+  const isWin = process.platform === 'win32';
+  const isMac = process.platform === 'darwin';
+  if (isWin && !lower.includes('.exe')) {
+    throw new Error('Instalador Windows (.exe) não encontrado na release');
+  }
+  if (isMac && !lower.includes('.dmg')) {
+    throw new Error('Instalador macOS (.dmg) não encontrado na release');
+  }
+  if (!isWin && !isMac) {
+    throw new Error('Atualização in-app não suportada nesta plataforma');
+  }
+
+  updateInstallInFlight = true;
+  const updatesDir = path.join(app.getPath('userData'), 'updates');
+  fs.mkdirSync(updatesDir, { recursive: true });
+
+  const assetName =
+    String(offer.assetName || '').trim() ||
+    (isWin
+      ? `Dev-Assistant-Setup-${latestVersion}.exe`
+      : `Dev-Assistant-${latestVersion}.dmg`);
+  const safeName = path.basename(assetName).replace(/[^\w.\-]+/g, '_');
+  const destPath = path.join(updatesDir, safeName);
+
+  try {
+    broadcastUpdateProgress({
+      phase: 'downloading',
+      percent: 0,
+      transferred: 0,
+      total: 0,
+    });
+
+    await downloadUpdateFile(downloadUrl, destPath, (progress) => {
+      broadcastUpdateProgress(progress);
+    });
+
+    broadcastUpdateProgress({
+      phase: 'installing',
+      percent: 100,
+      transferred: 0,
+      total: 0,
+    });
+
+    if (isWin) {
+      // NSIS: /S = silencioso (pode pedir UAC). Fecha o app para liberar arquivos.
+      const child = spawn(destPath, ['/S'], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+      setTimeout(() => {
+        app.quit();
+      }, 400);
+      return { ok: true, mode: 'silent-nsis', path: destPath };
+    }
+
+    // macOS: após o app fechar, monta o DMG, substitui o .app e reabre.
+    if (!IS_PACKAGED) {
+      throw new Error(
+        'Atualização in-app no Mac só funciona no app instalado (packaged).',
+      );
+    }
+    const appBundle = resolveMacAppBundlePath();
+    try {
+      fs.accessSync(path.dirname(appBundle), fs.constants.W_OK);
+    } catch {
+      // Sem permissão de escrita (ex.: /Applications sem admin): abre o DMG.
+      const openErr = await shell.openPath(destPath);
+      if (openErr) throw new Error(openErr);
+      return { ok: true, mode: 'open-dmg-fallback', path: destPath };
+    }
+    scheduleMacAppReplaceFromDmg(destPath);
+    setTimeout(() => {
+      app.quit();
+    }, 500);
+    return { ok: true, mode: 'replace-app-dmg', path: destPath };
+  } catch (error) {
+    try {
+      if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+    } catch {
+      /* ignore */
+    }
+    broadcastUpdateProgress({
+      phase: 'error',
+      percent: null,
+      transferred: 0,
+      total: 0,
+      message: error?.message || String(error),
+    });
+    throw error;
+  } finally {
+    updateInstallInFlight = false;
+  }
 }
 
 function shortenReleaseNotes(body) {
@@ -144,6 +453,26 @@ async function checkForAppUpdate() {
     };
   }
 
+  const asset = pickReleaseAsset(latest, process.platform, process.arch);
+  if (!asset?.browser_download_url) {
+    return {
+      updateAvailable: true,
+      currentVersion,
+      latestVersion,
+      offer: {
+        currentVersion,
+        latestVersion,
+        releaseName:
+          (latest.name && String(latest.name).trim()) || `v${latestVersion}`,
+        releaseUrl: latest.html_url,
+        downloadUrl: latest.html_url,
+        assetName: null,
+        prerelease: Boolean(latest.prerelease),
+        notes: shortenReleaseNotes(latest.body),
+      },
+    };
+  }
+
   return {
     updateAvailable: true,
     currentVersion,
@@ -151,13 +480,11 @@ async function checkForAppUpdate() {
     offer: {
       currentVersion,
       latestVersion,
-      releaseName: (latest.name && String(latest.name).trim()) || `v${latestVersion}`,
+      releaseName:
+        (latest.name && String(latest.name).trim()) || `v${latestVersion}`,
       releaseUrl: latest.html_url,
-      downloadUrl: pickReleaseDownloadUrl(
-        latest,
-        process.platform,
-        process.arch,
-      ),
+      downloadUrl: asset.browser_download_url,
+      assetName: asset.name || null,
       prerelease: Boolean(latest.prerelease),
       notes: shortenReleaseNotes(latest.body),
     },
@@ -829,6 +1156,19 @@ ipcMain.handle('desk:check-for-updates', async () => {
       error?.message
         ? `Falha ao verificar atualizações: ${error.message}`
         : 'Falha ao verificar atualizações',
+    );
+  }
+});
+
+ipcMain.handle('desk:install-update', async (_event, offer) => {
+  try {
+    return await downloadAndInstallUpdate(offer);
+  } catch (error) {
+    log('update', error?.message || String(error));
+    throw new Error(
+      error?.message
+        ? `Falha ao instalar atualização: ${error.message}`
+        : 'Falha ao instalar atualização',
     );
   }
 });

@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('deskAssistant', {
   isPackaged: () => ipcRenderer.invoke('desk:is-packaged'),
   getPlatform: () => ipcRenderer.invoke('desk:get-platform'),
   checkForUpdates: () => ipcRenderer.invoke('desk:check-for-updates'),
+  installUpdate: (offer) => ipcRenderer.invoke('desk:install-update', offer),
   openExternal: (url) => ipcRenderer.invoke('desk:open-external', url),
   windowMinimize: () => ipcRenderer.invoke('desk:window-minimize'),
   windowMaximizeToggle: () => ipcRenderer.invoke('desk:window-maximize-toggle'),
@@ -18,6 +19,11 @@ contextBridge.exposeInMainWorld('deskAssistant', {
     const handler = (_event, state) => callback(state);
     ipcRenderer.on('desk:window-state', handler);
     return () => ipcRenderer.removeListener('desk:window-state', handler);
+  },
+  onUpdateProgress: (callback) => {
+    const handler = (_event, progress) => callback(progress);
+    ipcRenderer.on('desk:update-progress', handler);
+    return () => ipcRenderer.removeListener('desk:update-progress', handler);
   },
   showDecisionPrompt: (payload) =>
     ipcRenderer.invoke('desk:show-decision-prompt', payload),

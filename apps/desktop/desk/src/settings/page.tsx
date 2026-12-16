@@ -11,8 +11,11 @@ import {
   clearDismissedUpdateVersion,
   dismissUpdateVersion,
   fetchLatestAppUpdate,
+  installAppUpdate,
   openUpdateDownload,
+  subscribeUpdateProgress,
   type AppUpdateOffer,
+  type AppUpdateProgress,
 } from "@/lib/app-update";
 import {
   TELEMETRY_COLLECTS,
@@ -190,6 +193,11 @@ export default function SettingsPage() {
   const [updateOffer, setUpdateOffer] = useState<AppUpdateOffer | null>(null);
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [updateDownloadBusy, setUpdateDownloadBusy] = useState(false);
+  const [updateProgress, setUpdateProgress] =
+    useState<AppUpdateProgress | null>(null);
+  const [updateInstallError, setUpdateInstallError] = useState<string | null>(
+    null,
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -223,6 +231,15 @@ export default function SettingsPage() {
     // Só na primeira entrada na seção nesta visita.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intencional
   }, [section]);
+
+  useEffect(() => {
+    return subscribeUpdateProgress((next) => {
+      setUpdateProgress(next);
+      if (next.phase === "error" && next.message) {
+        setUpdateInstallError(next.message);
+      }
+    });
+  }, []);
 
   async function patch(partial: Partial<AppSettings>) {
     setBusy(true);
@@ -276,26 +293,26 @@ export default function SettingsPage() {
     }
   }
 
-  async function downloadUpdate() {
+  async function installUpdateNow() {
     if (!updateOffer) return;
     setUpdateDownloadBusy(true);
+    setUpdateInstallError(null);
+    setUpdateProgress({
+      phase: "downloading",
+      percent: 0,
+      transferred: 0,
+      total: 0,
+    });
     try {
-      await openUpdateDownload(updateOffer.downloadUrl);
+      await installAppUpdate(updateOffer);
       dismissUpdateVersion(updateOffer.latestVersion);
-      setUpdateOffer(null);
-    } catch {
-      try {
-        await openUpdateDownload(updateOffer.releaseUrl);
-        dismissUpdateVersion(updateOffer.latestVersion);
-        setUpdateOffer(null);
-      } catch (err) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Não foi possível abrir o download",
-        );
-      }
-    } finally {
+      setUpdateMessage("Instalando… o app vai reiniciar.");
+    } catch (err) {
+      setUpdateInstallError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível instalar a atualização",
+      );
       setUpdateDownloadBusy(false);
     }
   }
@@ -500,9 +517,9 @@ export default function SettingsPage() {
                     </span>
                   </p>
                   <p className="text-xs leading-relaxed">
-                    A atualização é opcional. Se houver release mais nova no
-                    GitHub, você pode baixar o instalador e rodar por cima desta
-                    versão.
+                    A atualização é opcional. O app baixa e instala sozinho
+                    (Windows: instalador silencioso; Mac: substitui o .app e
+                    reabre). Também dá para abrir as releases no GitHub.
                   </p>
                 </div>
 
@@ -517,16 +534,46 @@ export default function SettingsPage() {
                         {updateOffer.notes}
                       </p>
                     ) : null}
+                    {updateDownloadBusy || updateProgress ? (
+                      <div className="mt-3 space-y-1.5">
+                        <div className="h-1.5 overflow-hidden rounded-full bg-subtle">
+                          <div
+                            className="h-full rounded-full bg-fg/80 transition-[width] duration-200"
+                            style={{
+                              width: `${Math.max(
+                                4,
+                                updateProgress?.percent ??
+                                  (updateDownloadBusy ? 8 : 0),
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                        <p className="text-[11px] text-fg-muted">
+                          {updateProgress?.phase === "installing"
+                            ? "Instalando e reiniciando…"
+                            : typeof updateProgress?.percent === "number"
+                              ? `Baixando ${updateProgress.percent}%`
+                              : "Preparando download…"}
+                        </p>
+                      </div>
+                    ) : null}
+
+                    {updateInstallError ? (
+                      <p className="mt-2 text-xs text-danger">
+                        {updateInstallError}
+                      </p>
+                    ) : null}
+
                     <div className="mt-3 flex flex-wrap gap-2">
                       <button
                         type="button"
                         disabled={updateDownloadBusy}
-                        onClick={() => void downloadUpdate()}
+                        onClick={() => void installUpdateNow()}
                         className="ui-btn ui-btn-primary ui-btn-sm"
                       >
                         {updateDownloadBusy
-                          ? "Abrindo…"
-                          : "Baixar atualização"}
+                          ? "Atualizando…"
+                          : "Atualizar agora"}
                       </button>
                       <button
                         type="button"
@@ -534,6 +581,8 @@ export default function SettingsPage() {
                         onClick={() => {
                           dismissUpdateVersion(updateOffer.latestVersion);
                           setUpdateOffer(null);
+                          setUpdateProgress(null);
+                          setUpdateInstallError(null);
                           setUpdateMessage(
                             "Atualização adiada. Pode verificar de novo quando quiser.",
                           );
@@ -714,11 +763,16 @@ export default function SettingsPage() {
       open={Boolean(updateOffer) && section !== "updates"}
       offer={updateOffer}
       busy={updateDownloadBusy}
+      progress={updateProgress}
+      errorMessage={updateInstallError}
       onLater={() => {
+        if (updateDownloadBusy) return;
         if (updateOffer) dismissUpdateVersion(updateOffer.latestVersion);
         setUpdateOffer(null);
+        setUpdateProgress(null);
+        setUpdateInstallError(null);
       }}
-      onDownload={() => void downloadUpdate()}
+      onInstall={() => void installUpdateNow()}
     />
     </>
   );

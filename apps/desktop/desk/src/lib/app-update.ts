@@ -6,6 +6,7 @@ export type AppUpdateOffer = {
   releaseName: string;
   releaseUrl: string;
   downloadUrl: string;
+  assetName?: string | null;
   prerelease: boolean;
   notes: string | null;
 };
@@ -15,6 +16,14 @@ export type AppUpdateCheckResult = {
   currentVersion: string;
   latestVersion: string;
   offer: AppUpdateOffer | null;
+};
+
+export type AppUpdateProgress = {
+  phase: "downloading" | "installing" | "error" | string;
+  percent: number | null;
+  transferred: number;
+  total: number;
+  message?: string;
 };
 
 function normalizeVersion(raw: string): string {
@@ -64,10 +73,6 @@ export function clearDismissedUpdateVersion(): void {
   }
 }
 
-/**
- * Checagem no processo main (sem CORS de file://).
- * Fallback só para UI web fora do Electron.
- */
 export async function checkAppUpdate(): Promise<AppUpdateCheckResult> {
   const bridge = window.deskAssistant?.checkForUpdates;
   if (bridge) {
@@ -99,6 +104,21 @@ export async function fetchLatestAppUpdate(options?: {
   return result.offer;
 }
 
+/** Download + instalação in-app (Windows NSIS / Mac substitui o .app). */
+export async function installAppUpdate(offer: AppUpdateOffer): Promise<void> {
+  const bridge = window.deskAssistant?.installUpdate;
+  if (!bridge) {
+    throw new Error("Instalação in-app disponível apenas no app desktop.");
+  }
+  const url = offer.downloadUrl.toLowerCase();
+  if (url.includes("github.com/") && url.includes("/releases/tag/")) {
+    throw new Error(
+      "Instalador não encontrado nesta release. Abra a página de releases.",
+    );
+  }
+  await bridge(offer);
+}
+
 export async function openUpdateDownload(url: string): Promise<void> {
   const bridge = window.deskAssistant?.openExternal;
   if (bridge) {
@@ -106,4 +126,12 @@ export async function openUpdateDownload(url: string): Promise<void> {
     return;
   }
   window.open(url, "_blank", "noopener,noreferrer");
+}
+
+export function subscribeUpdateProgress(
+  callback: (progress: AppUpdateProgress) => void,
+): () => void {
+  const bridge = window.deskAssistant?.onUpdateProgress;
+  if (!bridge) return () => undefined;
+  return bridge(callback);
 }

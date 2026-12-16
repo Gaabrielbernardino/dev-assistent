@@ -41,11 +41,31 @@ interface DeskAssistantBridge {
       releaseName: string;
       releaseUrl: string;
       downloadUrl: string;
+      assetName?: string | null;
       prerelease: boolean;
       notes: string | null;
     } | null;
   }>;
+  installUpdate?: (offer: {
+    currentVersion: string;
+    latestVersion: string;
+    releaseName: string;
+    releaseUrl: string;
+    downloadUrl: string;
+    assetName?: string | null;
+    prerelease: boolean;
+    notes: string | null;
+  }) => Promise<{ ok: boolean; mode: string; path: string }>;
   openExternal?: (url: string) => Promise<boolean>;
+  onUpdateProgress?: (
+    callback: (progress: {
+      phase: string;
+      percent: number | null;
+      transferred: number;
+      total: number;
+      message?: string;
+    }) => void,
+  ) => () => void;
   windowMinimize?: () => Promise<void>;
   windowMaximizeToggle?: () => Promise<boolean>;
   windowClose?: () => Promise<void>;

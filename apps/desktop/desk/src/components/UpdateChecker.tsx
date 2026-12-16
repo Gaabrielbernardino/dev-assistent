@@ -3,8 +3,10 @@ import { getSettings } from "@/lib/api";
 import {
   dismissUpdateVersion,
   fetchLatestAppUpdate,
-  openUpdateDownload,
+  installAppUpdate,
+  subscribeUpdateProgress,
   type AppUpdateOffer,
+  type AppUpdateProgress,
 } from "@/lib/app-update";
 import { UpdateAvailableDialog } from "./UpdateAvailableDialog";
 
@@ -15,6 +17,8 @@ function sleep(ms: number) {
 export function UpdateChecker({ enabled }: { enabled: boolean }) {
   const [offer, setOffer] = useState<AppUpdateOffer | null>(null);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<AppUpdateProgress | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
@@ -24,7 +28,6 @@ export function UpdateChecker({ enabled }: { enabled: boolean }) {
 
     async function run() {
       try {
-        // Evita sobrepor o popup de telemetria na 1ª execução.
         for (let i = 0; i < 25; i += 1) {
           if (cancelled) return;
           try {
@@ -52,27 +55,43 @@ export function UpdateChecker({ enabled }: { enabled: boolean }) {
     };
   }, [enabled]);
 
+  useEffect(() => {
+    return subscribeUpdateProgress((next) => {
+      setProgress(next);
+      if (next.phase === "error" && next.message) {
+        setErrorMessage(next.message);
+      }
+    });
+  }, []);
+
   function onLater() {
+    if (busy) return;
     if (offer) dismissUpdateVersion(offer.latestVersion);
     setOffer(null);
+    setProgress(null);
+    setErrorMessage(null);
   }
 
-  async function onDownload() {
+  async function onInstall() {
     if (!offer) return;
     setBusy(true);
+    setErrorMessage(null);
+    setProgress({
+      phase: "downloading",
+      percent: 0,
+      transferred: 0,
+      total: 0,
+    });
     try {
-      await openUpdateDownload(offer.downloadUrl);
+      await installAppUpdate(offer);
       dismissUpdateVersion(offer.latestVersion);
-      setOffer(null);
-    } catch {
-      try {
-        await openUpdateDownload(offer.releaseUrl);
-        dismissUpdateVersion(offer.latestVersion);
-        setOffer(null);
-      } catch {
-        /* mantém o diálogo aberto */
-      }
-    } finally {
+      // No Windows/Mac o app encerra para instalar; se voltar, limpa.
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível instalar a atualização",
+      );
       setBusy(false);
     }
   }
@@ -82,8 +101,10 @@ export function UpdateChecker({ enabled }: { enabled: boolean }) {
       open={Boolean(offer)}
       offer={offer}
       busy={busy}
+      progress={progress}
+      errorMessage={errorMessage}
       onLater={onLater}
-      onDownload={() => void onDownload()}
+      onInstall={() => void onInstall()}
     />
   );
 }
