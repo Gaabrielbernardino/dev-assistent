@@ -138,6 +138,12 @@ export type Order = {
   reason: string | null;
   alternatives: string[];
   highImpact: boolean;
+  /**
+   * De onde veio o alto impacto:
+   * - operation/utterance = gate pré-execução (frase/comando)
+   * - diff = gate pós-execução (tamanho/fluxo do working tree)
+   */
+  highImpactSource?: 'utterance' | 'operation' | 'diff' | null;
   status: OrderStatus;
   executionState: OrderExecutionState;
   /** Classificação acionável quando status=failed|error. */

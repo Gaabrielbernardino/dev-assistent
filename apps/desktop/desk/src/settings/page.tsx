@@ -130,9 +130,9 @@ function SettingRow({
         </p>
         {dangerOff && !checked ? (
           <p className="mt-2 text-xs text-warning">
-            Atenção: ações destrutivas podem rodar sem perguntar. Solicitações
-            ambíguas (ação não reconhecida) e portões de etapa ainda pedem
-            confirmação.
+            Atenção: operação irreversível (commit/push/…) e diff amplo pós-agente
+            podem seguir sem perguntar. Projeto ausente, baixa confiança e portões
+            de etapa do Modo Construir ainda pedem confirmação.
           </p>
         ) : null}
       </div>
@@ -439,7 +439,7 @@ export default function SettingsPage() {
               </header>
               <SettingRow
                 title="Confirmar ações de alto impacto"
-                description="Commit, push, merge, delete, deploy e outras ações arriscadas pedem sua decisão explícita antes de executar."
+                description="Antes de executar: commit, push, merge, delete, deploy e secrets. Depois do agente: diffs grandes ou paths sensíveis pedem aceite para manter (recusar desfaz)."
                 checked={settings.requireHighImpactConfirmation}
                 busy={busy}
                 dangerOff

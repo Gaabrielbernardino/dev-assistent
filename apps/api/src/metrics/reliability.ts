@@ -27,6 +27,8 @@ export type ReliabilityMetrics = {
   byProject: ReliabilityBucket[];
   /** Contagem de códigos de interpretação (qualidade de intenção). */
   byInterpretationError: Array<{ code: string; count: number }>;
+  /** Origem do alto impacto: utterance | operation | diff. */
+  byHighImpactSource: Array<{ source: string; count: number }>;
 };
 
 function isResolved(order: Order): boolean {
@@ -119,6 +121,7 @@ export function computeReliabilityMetrics(
   const byIntentMap = new Map<string, Order[]>();
   const byProjectMap = new Map<string, Order[]>();
   const interpCounts = new Map<string, number>();
+  const highImpactSourceCounts = new Map<string, number>();
 
   for (const order of orders) {
     const intent = order.intent || 'unknown';
@@ -139,6 +142,18 @@ export function computeReliabilityMetrics(
         (interpCounts.get(order.interpretationErrorCode) ?? 0) + 1,
       );
     }
+
+    if (order.highImpact && order.highImpactSource) {
+      highImpactSourceCounts.set(
+        order.highImpactSource,
+        (highImpactSourceCounts.get(order.highImpactSource) ?? 0) + 1,
+      );
+    } else if (order.highImpact) {
+      highImpactSourceCounts.set(
+        'unspecified',
+        (highImpactSourceCounts.get('unspecified') ?? 0) + 1,
+      );
+    }
   }
 
   return {
@@ -155,6 +170,9 @@ export function computeReliabilityMetrics(
           .sort((a, b) => b.orders - a.orders),
     byInterpretationError: Array.from(interpCounts.entries())
       .map(([code, count]) => ({ code, count }))
+      .sort((a, b) => b.count - a.count),
+    byHighImpactSource: Array.from(highImpactSourceCounts.entries())
+      .map(([source, count]) => ({ source, count }))
       .sort((a, b) => b.count - a.count),
   };
 }

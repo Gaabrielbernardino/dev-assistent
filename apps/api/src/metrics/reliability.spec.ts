@@ -89,4 +89,33 @@ describe('computeReliabilityMetrics', () => {
         ?.count,
     ).toBe(1);
   });
+
+  it('counts highImpactSource buckets', () => {
+    const metrics = computeReliabilityMetrics([
+      order({
+        id: 'a',
+        highImpact: true,
+        highImpactSource: 'operation',
+        intent: 'commit',
+      }),
+      order({
+        id: 'b',
+        highImpact: true,
+        highImpactSource: 'diff',
+        interpretationErrorCode: 'high_impact_diff_gate',
+      }),
+      order({ id: 'c', highImpact: true }),
+      order({ id: 'd', highImpact: false }),
+    ]);
+    expect(
+      metrics.byHighImpactSource.find((b) => b.source === 'operation')?.count,
+    ).toBe(1);
+    expect(
+      metrics.byHighImpactSource.find((b) => b.source === 'diff')?.count,
+    ).toBe(1);
+    expect(
+      metrics.byHighImpactSource.find((b) => b.source === 'unspecified')
+        ?.count,
+    ).toBe(1);
+  });
 });

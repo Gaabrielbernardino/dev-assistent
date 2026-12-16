@@ -4305,7 +4305,14 @@ function AskPageContent() {
                       <DetailItem label="Alto impacto">
                         {order.highImpact ? (
                           <span className="text-warning">
-                            Sim — exige confirmação
+                            Sim
+                            {order.highImpactSource === "diff"
+                              ? " — diff (manter/desfazer)"
+                              : order.highImpactSource === "operation"
+                                ? " — operação"
+                                : order.highImpactSource === "utterance"
+                                  ? " — frase"
+                                  : " — exige confirmação"}
                           </span>
                         ) : (
                           "Não"

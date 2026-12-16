@@ -157,6 +157,25 @@ export function ReliabilityPanel() {
               </ul>
             </div>
           ) : null}
+
+          {(metrics.byHighImpactSource?.length ?? 0) > 0 ? (
+            <div>
+              <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-fg-muted">
+                Alto impacto por origem
+              </h3>
+              <ul className="space-y-1.5">
+                {metrics.byHighImpactSource.map((row) => (
+                  <li
+                    key={row.source}
+                    className="flex items-center justify-between rounded-lg border border-line px-3 py-2 text-xs"
+                  >
+                    <span className="font-mono text-fg">{row.source}</span>
+                    <span className="tabular-nums text-fg-muted">{row.count}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </div>
       )}
     </div>

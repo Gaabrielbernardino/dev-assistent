@@ -84,16 +84,16 @@ INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
             r"corrige|corrija|corrigir|conserta|conserte|consertar|"
             r"arruma|arrume|arrumar|ajusta|ajuste|ajustar|"
             r"refatora|refatore|refatorar|"
+            r"deixa|deixe|deixar|garante|garanta|garantir|"
+            r"evite|evitar|impede|impedir|permita|permite|permitir|"
+            r"troca|troque|trocar|substitua|substituir|mova|mover|reposicione|reposicionar|"
             # Rodar/iniciar o app local (dev server)
             r"roda|rode|rodar|run|start|inicia|inicie|iniciar|"
             r"sobe\s+o\s+server|levanta\s+o\s+server)\b",
             re.I,
         ),
     ),
-    (
-        "question",
-        re.compile(r"\b(duvida|explica|explique|o que|como|por que|porque)\b", re.I),
-    ),
+    # "question" não entra aqui: "porque/como" no meio da frase geravam consulta falsa.
 ]
 
 # "verifica e corrige", "revise e conserte": a solicitação altera arquivos, então é implementação.
@@ -106,9 +106,36 @@ _FIX_VERBS = re.compile(
 
 _UI_CHANGE = re.compile(
     r"\b(chat|campo|composer|textarea|input|pedido|solicitação|ui|ux|tela|header|"
-    r"botao|layout|enter|enviar|texto|escrito|mensagem|formulario)\b",
+    r"botao|layout|enter|enviar|texto|escrito|mensagem|formulario|"
+    r"hero|mascote|footer|menu|dropdown|drop|modal|sidebar|nav|"
+    r"mobile|desktop|responsive|responsiv)\b",
     re.I,
 )
+
+# Pergunta real (não "está X porque Y" causal no meio da frase).
+_QUESTION_START = re.compile(
+    r"^\s*(duvida|o\s+que|como|por\s+que|porque)\b",
+    re.I,
+)
+_QUESTION_PHRASE = re.compile(
+    r"\b(me\s+explica|me\s+explique|explica(?:r)?\s+(?:me|o|a|como|por)|"
+    r"explique\s+(?:me|o|a|como|por)|duvida\s+sobre|"
+    r"o\s+que\s+(?:e|significa|faz|acontece)|"
+    r"como\s+(?:funciona|fazer|faco|posso|seria|e\s+que)|"
+    r"por\s+que\s+(?:o|a|os|as|isso|aquilo|ele|ela)\b|"
+    r"porque\s+(?:o|a|os|as|isso|aquilo|ele|ela)\b)",
+    re.I,
+)
+
+def _is_clear_question(normalized: str) -> bool:
+    """True só para pergunta explícita — ignora 'porque' causal no meio."""
+    if not _has_actionable_text(normalized):
+        return False
+    if normalized.rstrip().endswith("?"):
+        return True
+    if _QUESTION_START.search(normalized):
+        return True
+    return bool(_QUESTION_PHRASE.search(normalized))
 
 
 def _normalize(text: str) -> str:
@@ -150,10 +177,21 @@ _DIRECT_PKG_RE = re.compile(
 )
 
 
+def _has_actionable_text(normalized: str) -> bool:
+    """Texto com sinal mínimo (não só pontuação / 1 token curto)."""
+    tokens = re.findall(r"[a-z0-9]{2,}", normalized)
+    return len(tokens) >= 2
+
+
 def _detect_intent(utterance: str) -> tuple[Intent, float]:
+    """
+    Keywords só especializam (git alto impacto, pergunta, revisão, run local).
+    Mesa de código: qualquer pedido acionável com projeto → implementação.
+    Não dá para enumerar como o usuário vai digitar.
+    """
     normalized = _normalize(utterance)
 
-    # Comandos diretos claros (sem encadeamento) não caem em unknown_intent.
+    # Comandos diretos claros (sem encadeamento).
     if not _CHAINED_CMD_RE.search(normalized):
         if _DIRECT_GIT_HIGH_IMPACT_RE.search(normalized):
             if re.search(
@@ -170,7 +208,7 @@ def _detect_intent(utterance: str) -> tuple[Intent, float]:
         if _DIRECT_PKG_RE.search(normalized):
             return "implement", 0.9
 
-    # UX/UI ("apagar o texto ao enviar", "enviar com Enter") nunca é delete.
+    # UX/UI ("apagar o texto ao enviar") nunca é delete — força implement cedo.
     if _UI_CHANGE.search(normalized) and re.search(
         r"\b(apaga|apagar|limpa|limpar|limpe|deve|possa|pode|quando|clicar|enviar|enter)\b",
         normalized,
@@ -181,18 +219,23 @@ def _detect_intent(utterance: str) -> tuple[Intent, float]:
     if _RUN_PROJECT.search(normalized) and not _GIT_REMOTE_HINT.search(normalized):
         return "implement", 0.9
 
+    # Pergunta explícita (não "está X porque Y").
+    if _is_clear_question(normalized):
+        return "question", 0.85
+
+    # Correção + revisão na mesma frase → implementação.
+    if _FIX_VERBS.search(normalized):
+        return "implement", 0.85
+
+    # Alto impacto / revisão / verbos de mudança explícitos (ainda úteis para gate e métricas).
     for intent, pattern in INTENT_PATTERNS:
         if pattern.search(normalized):
-            if intent == "review" and _FIX_VERBS.search(normalized):
-                return "implement", 0.85
             confidence = 0.9 if intent in HIGH_IMPACT_INTENTS else 0.85
             return intent, confidence
-    # "faca uma revisao" etc. — verbo genérico só conta com objeto de ação já coberto acima
-    if re.search(r"\b(faca|faz|fazer)\b", normalized) and re.search(
-        r"\b(tela|feature|endpoint|api|componente|header|ui)\b",
-        normalized,
-    ):
-        return "implement", 0.75
+
+    # Default da mesa: pedido com conteúdo = implementar (não unknown).
+    if _has_actionable_text(normalized):
+        return "implement", 0.72
     return "unknown", 0.2
 
 

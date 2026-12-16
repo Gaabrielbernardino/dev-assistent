@@ -143,11 +143,33 @@ def test_commit_and_subas_is_high_impact():
     )
 
 
-def test_unknown_action_offers_alternatives():
+def test_natural_phrasing_defaults_to_implement():
+    """Mesa de código: pedido com conteúdo = implement, sem depender do verbo exato."""
+    for utterance in (
+        "xyzzy foobar no projeto",  # ruído ainda é enviado ao agente
+        "Coloque um botão do github para https://github.com/example/repo",
+        "Dê uma diferenciada no efeito de fundo também",
+        "No botão do github contabilize as estrelas do projeto",
+        "Troque o nome mesa por algum outro",
+    ):
+        result = interpret(
+            InterpretRequest(
+                utterance=utterance,
+                projects=[DEV],
+                activeProjectSlug="dev-assistent",
+            )
+        )
+        assert result.intent == "implement", utterance
+        assert result.status == "accepted_stub", utterance
+        assert result.highImpact is False, utterance
+
+
+def test_noise_without_signal_stays_unknown():
     result = interpret(
         InterpretRequest(
-            utterance="xyzzy foobar no projeto dev-assistent",
+            utterance="??",
             projects=[DEV],
+            activeProjectSlug="dev-assistent",
         )
     )
     assert result.status == "needs_confirmation"
@@ -370,3 +392,100 @@ def test_textarea_ignores_explicit_other_project_name():
     assert result.projectSlug == "dev-assistent"
     assert result.intent == "review"
     assert result.status == "accepted_stub"
+
+
+def test_causal_porque_bug_report_is_implement_not_question():
+    """'está X porque Y' é relato de bug, não consulta (falso positivo histórico)."""
+    result = interpret(
+        InterpretRequest(
+            utterance=(
+                "O mascote na seção hero mobile está cobrindo os botões porque, "
+                "no navegador, o footer nativo acaba empurrando ele pra cima."
+            ),
+            projects=[DEV],
+            activeProjectSlug="dev-assistent",
+        )
+    )
+    assert result.intent == "implement"
+    assert result.highImpact is False
+    assert result.status == "accepted_stub"
+
+
+def test_desired_ui_behavior_is_implement():
+    result = interpret(
+        InterpretRequest(
+            utterance=(
+                "O botão baixar do header também é fixo apenas para windows, "
+                "quando clicar no botão exiba um drop com as opções para download"
+            ),
+            projects=[DEV],
+            activeProjectSlug="dev-assistent",
+        )
+    )
+    assert result.intent == "implement"
+    assert result.status == "accepted_stub"
+
+
+def test_problem_statement_without_verb_is_implement():
+    for utterance in (
+        "o header está quebrado no mobile",
+        "nao funciona o login",
+        "o mascote cobre os botoes no mobile",
+    ):
+        result = interpret(
+            InterpretRequest(
+                utterance=utterance,
+                projects=[DEV],
+                activeProjectSlug="dev-assistent",
+            )
+        )
+        assert result.intent == "implement", utterance
+        assert result.highImpact is False, utterance
+
+
+def test_need_statement_is_implement():
+    result = interpret(
+        InterpretRequest(
+            utterance=(
+                "Precisamos informar na query de qual projeto e sessão se trata "
+                "para não perder a rota"
+            ),
+            projects=[DEV, OTHER],
+            activeProjectSlug="dev-assistent",
+        )
+    )
+    assert result.intent == "implement"
+    assert result.projectSlug == "dev-assistent"
+    assert result.status == "accepted_stub"
+
+
+def test_real_questions_stay_question():
+    for utterance in (
+        "como funciona o auth?",
+        "me explica como o routing funciona",
+        "porque o deploy falhou?",
+        "o que significa esse erro?",
+    ):
+        result = interpret(
+            InterpretRequest(
+                utterance=utterance,
+                projects=[DEV],
+                activeProjectSlug="dev-assistent",
+            )
+        )
+        assert result.intent == "question", utterance
+        assert result.highImpact is False, utterance
+
+
+def test_question_about_deploy_is_not_high_impact():
+    result = interpret(
+        InterpretRequest(
+            utterance="porque o deploy falhou?",
+            projects=[DEV],
+            activeProjectSlug="dev-assistent",
+        )
+    )
+    assert result.intent == "question"
+    assert result.highImpact is False
+    assert result.status == "accepted_stub"
+    assert result.interpretationErrorCode is None

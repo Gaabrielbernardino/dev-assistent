@@ -321,6 +321,8 @@ export type Order = {
   reason?: string | null;
   alternatives?: string[];
   highImpact: boolean;
+  /** utterance | operation (pré) ou diff (pós-execução). */
+  highImpactSource?: "utterance" | "operation" | "diff" | null;
   status: OrderStatus;
   executionState?: OrderExecutionState;
   errorClass?: OrderErrorClass | null;
@@ -938,6 +940,7 @@ export type ReliabilityMetrics = {
   byIntent: Array<ReliabilityBucket & { key: string }>;
   byProject: Array<ReliabilityBucket & { key: string }>;
   byInterpretationError: Array<{ code: string; count: number }>;
+  byHighImpactSource: Array<{ source: string; count: number }>;
 };
 
 export function getReliabilityMetrics(filters?: {

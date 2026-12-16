@@ -16,7 +16,7 @@ Memória do projeto: `docs/projeto/PROJETO.md`. Regras completas: `docs/projeto/
 ## Confirmação (inegociável)
 
 - Dúvida / baixa confiança / ambiguidade → `needs_confirmation`; não executar.
-- Alto impacto (`commit`, `push`, `force push`, `merge`, delete, deploy, remotes, secrets, destrutivo) → **sempre** confirmar.
+- Alto impacto em **duas camadas**: (1) operação irreversível na frase (`commit`/`push`/merge/delete/deploy/secrets) → confirma **antes** de executar; (2) diff pós-agente grande/sensível → confirma para **manter** (`high_impact_diff_gate`); recusar desfaz. Tamanho da alteração **não** se infere só da frase.
 - Só avança após confirmação explícita; “não”/silêncio = não executa.
 - _(Aprovado, a implementar na fatia B10 — ainda não existe no código)_ Alto impacto contíguo (mesmo projeto/branch) pode ser **um** aceite que lista cada ação; recusa cancela o grupo.
 - _(Aprovado, a implementar nas fatias B2/B5/B10)_ Plano confirmado (Modo Construir) autoriza só passos não-alto-impacto; roteamento de agente nunca pede aceite.

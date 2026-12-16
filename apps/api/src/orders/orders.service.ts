@@ -75,6 +75,11 @@ import {
   restoreUndoBaseline,
 } from '../agent/git-undo.js';
 import {
+  assessDiffImpact,
+  highImpactSourceFromIntent,
+  type DiffImpactAssessment,
+} from '../agent/diff-impact.js';
+import {
   MAX_CHANGED_FILES,
   captureWorktreeTree,
   diffFileBetween,
@@ -513,6 +518,10 @@ export class OrdersService implements OnModuleInit {
       reason: interpreted.reason ?? null,
       alternatives: interpreted.alternatives ?? [],
       highImpact: interpreted.highImpact,
+      highImpactSource: highImpactSourceFromIntent(
+        interpreted.intent,
+        interpreted.highImpact,
+      ),
       status,
       executionState,
       errorClass:
@@ -956,13 +965,51 @@ export class OrdersService implements OnModuleInit {
         current.projectSlug === projectSlug ? current.workSessionId : null,
       );
 
+      const decidedAt = new Date().toISOString();
+      const decisionAudit = settings.recordDecisionAudit
+        ? this.buildDecisionAudit({
+            action: 'confirm',
+            decidedAt,
+            order: {
+              ...current,
+              interpretedAction:
+                resolvedAlt.interpretedAction ?? current.interpretedAction,
+              reason: selectedAlternative
+                ? `Alternativa escolhida: ${selectedAlternative}`
+                : current.reason,
+            },
+            projectSlug,
+            workSessionId,
+          })
+        : current.decisionAudit ?? null;
+
+      // Diff já aplicado: aceite só mantém as mudanças (não reexecuta o agente).
+      if (current.interpretationErrorCode === 'high_impact_diff_gate') {
+        orders[index] = {
+          ...current,
+          projectSlug,
+          workSessionId,
+          intent: resolvedAlt.intent ?? current.intent,
+          interpretedAction:
+            resolvedAlt.interpretedAction ?? current.interpretedAction,
+          status: 'done',
+          executionState: 'finished',
+          confirmationPrompt: null,
+          deferredUntil: null,
+          deferReason: null,
+          message: 'Alterações mantidas após confirmação do diff.',
+          decisionAudit,
+          updatedAt: decidedAt,
+        };
+        return orders;
+      }
+
       const nextState = this.transitionExecutionState(
         current.executionState,
         'processing',
         current.id,
       );
 
-      const decidedAt = new Date().toISOString();
       orders[index] = {
         ...current,
         projectSlug,
@@ -980,22 +1027,7 @@ export class OrdersService implements OnModuleInit {
         message: selectedAlternative
           ? `Confirmado com alternativa “${selectedAlternative}” (${projectSlug})`
           : `Confirmado pelo usuário (${projectSlug})`,
-        decisionAudit: settings.recordDecisionAudit
-          ? this.buildDecisionAudit({
-              action: 'confirm',
-              decidedAt,
-              order: {
-                ...current,
-                interpretedAction:
-                  resolvedAlt.interpretedAction ?? current.interpretedAction,
-                reason: selectedAlternative
-                  ? `Alternativa escolhida: ${selectedAlternative}`
-                  : current.reason,
-              },
-              projectSlug,
-              workSessionId,
-            })
-          : current.decisionAudit ?? null,
+        decisionAudit,
         updatedAt: decidedAt,
       };
       return orders;
@@ -1007,6 +1039,27 @@ export class OrdersService implements OnModuleInit {
         confirmed.projectSlug,
         confirmed.workSessionId,
       );
+    }
+    // Diff já aplicado: done sem reexecutar; atualiza continuidade da sessão.
+    if (
+      confirmed.status === 'done' &&
+      confirmed.interpretationErrorCode === 'high_impact_diff_gate'
+    ) {
+      if (confirmed.workSessionId && confirmed.agentSummary?.trim()) {
+        try {
+          await this.workSessionsService.appendContextFromOrder(
+            confirmed.workSessionId,
+            confirmed.utterance ?? '',
+            confirmed.agentSummary,
+          );
+        } catch (err) {
+          this.logger.warn(
+            `Falha ao atualizar contextSummary após aceite do diff ${id}`,
+            err as Error,
+          );
+        }
+      }
+      return confirmed;
     }
     return this.beginExecution(id);
   }
@@ -1344,14 +1397,44 @@ export class OrdersService implements OnModuleInit {
   }
 
   async reject(id: string): Promise<Order> {
+    const current = this.normalize(await this.getById(id));
+    if (current.status !== 'needs_confirmation') {
+      throw new ConflictException(
+        'Só é possível rejeitar solicitações em needs_confirmation',
+      );
+    }
+
+    // Diff gate: recusar = desfazer working tree ao baseline desta solicitação.
+    let undoSummary: string | null = null;
+    if (
+      current.interpretationErrorCode === 'high_impact_diff_gate' &&
+      current.undoBaseline &&
+      current.projectSlug
+    ) {
+      const project = await this.projectsService.getBySlug(current.projectSlug);
+      if (project?.localPath) {
+        const undo = await restoreUndoBaseline(
+          project.localPath,
+          current.undoBaseline,
+          { orderId: id },
+        );
+        undoSummary = undo.summary;
+        if (!undo.ok) {
+          throw new ConflictException(
+            `Não foi possível desfazer as alterações ao recusar: ${undo.summary}`,
+          );
+        }
+      }
+    }
+
     const updatedList = await this.store.update(async (orders) => {
       const index = orders.findIndex((item) => item.id === id);
       if (index < 0) {
         throw new NotFoundException('Solicitação não encontrada');
       }
 
-      const current = this.normalize(orders[index]);
-      if (current.status !== 'needs_confirmation') {
+      const row = this.normalize(orders[index]);
+      if (row.status !== 'needs_confirmation') {
         throw new ConflictException(
           'Só é possível rejeitar solicitações em needs_confirmation',
         );
@@ -1359,20 +1442,22 @@ export class OrdersService implements OnModuleInit {
 
       const decidedAt = new Date().toISOString();
       orders[index] = {
-        ...current,
+        ...row,
         status: 'rejected',
         executionState: 'finished',
         confirmationPrompt: null,
-        message: 'Rejeitado pelo usuário',
+        message: undoSummary
+          ? `Rejeitado — alterações desfeitas. ${undoSummary}`
+          : 'Rejeitado pelo usuário',
         decisionAudit: (await this.settingsService.get()).recordDecisionAudit
           ? this.buildDecisionAudit({
               action: 'reject',
               decidedAt,
-              order: current,
-              projectSlug: current.projectSlug,
-              workSessionId: current.workSessionId,
+              order: row,
+              projectSlug: row.projectSlug,
+              workSessionId: row.workSessionId,
             })
-          : current.decisionAudit ?? null,
+          : row.decisionAudit ?? null,
         updatedAt: decidedAt,
       };
       return orders;
@@ -2089,6 +2174,7 @@ export class OrdersService implements OnModuleInit {
         agentProvider: resultProvider,
         changesResultTree: await this.captureResultTree(input.localPath),
         limitViolation,
+        localPath: input.localPath,
       });
     } catch (error) {
       this.logger.error(`Falha no runner da solicitação ${orderId}`, error as Error);
@@ -2096,6 +2182,7 @@ export class OrdersService implements OnModuleInit {
         ok: false,
         agentProvider: effectiveProvider,
         changesResultTree: await this.captureResultTree(input.localPath),
+        localPath: input.localPath,
         summary:
           error instanceof Error
             ? error.message
@@ -2118,6 +2205,8 @@ export class OrdersService implements OnModuleInit {
       runUsage?: Order['agentUsage'];
       changesResultTree?: string | null;
       limitViolation?: boolean;
+      /** Caminho local do repo — necessário para medir o diff pós-execução. */
+      localPath?: string | null;
     },
   ): Promise<void> {
     const changesResultTree = result.changesResultTree ?? null;
@@ -2125,6 +2214,43 @@ export class OrdersService implements OnModuleInit {
     const agentUsage = result.runUsage ?? null;
     let shouldQuotaFailover = false;
     let failoverProvider: AgentBackendId | null = null;
+
+    // Gate de diff: impacto pelo tamanho/fluxo real, não pela frase.
+    let diffGate: DiffImpactAssessment | null = null;
+    if (result.ok && !result.limitViolation && result.localPath) {
+      try {
+        const before = this.normalize(await this.getById(orderId));
+        const base = before.changesBaseTree;
+        if (
+          base &&
+          changesResultTree &&
+          before.status === 'running' &&
+          !before.userAsk &&
+          // Já confirmou operação (commit/push/…) — não reabre gate pelo tamanho.
+          !before.highImpact &&
+          result.agentProvider !== 'local'
+        ) {
+          const settings = await this.settingsService.get();
+          if (settings.requireHighImpactConfirmation) {
+            const files = await listChangedFilesBetween(
+              result.localPath,
+              base,
+              changesResultTree,
+            );
+            const assessment = assessDiffImpact(files);
+            if (assessment.highImpact) {
+              diffGate = assessment;
+            }
+          }
+        }
+      } catch (error) {
+        this.logger.warn(
+          `Falha ao avaliar impacto do diff da solicitação ${orderId}`,
+          error as Error,
+        );
+      }
+    }
+
     await this.store.update((orders) => {
       const index = orders.findIndex((item) => item.id === orderId);
       if (index < 0) return orders;
@@ -2220,6 +2346,8 @@ export class OrdersService implements OnModuleInit {
           ? parseMesaAsk(result.summary)
           : null;
       const needsUserInput = Boolean(userAsk);
+      const needsDiffConfirm =
+        Boolean(diffGate) && result.ok && !needsUserInput && !result.limitViolation;
       let cleanSummary =
         needsUserInput && result.summary
           ? stripMesaAskBlock(result.summary) || result.summary
@@ -2239,31 +2367,49 @@ export class OrdersService implements OnModuleInit {
           .filter(Boolean)
           .join('\n\n');
       }
+      const waitingConfirm = needsUserInput || needsDiffConfirm;
       orders[index] = {
         ...current,
         changesResultTree: changesResultTree ?? current.changesResultTree,
         status: result.ok
-          ? needsUserInput
+          ? waitingConfirm
             ? 'needs_confirmation'
             : 'done'
           : 'failed',
-        executionState: needsUserInput ? 'waiting_confirmation' : 'finished',
+        executionState: waitingConfirm ? 'waiting_confirmation' : 'finished',
+        highImpact: needsDiffConfirm ? true : current.highImpact,
+        highImpactSource: needsDiffConfirm
+          ? 'diff'
+          : (current.highImpactSource ?? null),
+        risk: needsDiffConfirm ? 'high' : current.risk,
+        reason: needsDiffConfirm
+          ? `Diff de alto impacto: ${diffGate!.reasons.join('; ')}`
+          : current.reason,
+        interpretationErrorCode: needsDiffConfirm
+          ? 'high_impact_diff_gate'
+          : result.ok
+            ? current.interpretationErrorCode
+            : current.interpretationErrorCode,
         message: result.limitViolation
           ? LIMIT_VIOLATION_MESSAGE
           : needsUserInput
             ? userAsk!.title
-            : result.ok
-              ? `Solicitação executada no ${execLabel}.`
-              : failoverHit
-                ? `${failedMessage} Tentando outro agente automaticamente…`
-                : failedMessage,
+            : needsDiffConfirm
+              ? 'Alterações amplas — confirme para manter ou recuse para desfazer.'
+              : result.ok
+                ? `Solicitação executada no ${execLabel}.`
+                : failoverHit
+                  ? `${failedMessage} Tentando outro agente automaticamente…`
+                  : failedMessage,
         confirmationPrompt: needsUserInput
           ? userAsk!.summary || userAsk!.title
-          : current.confirmationPrompt,
+          : needsDiffConfirm
+            ? diffGate!.confirmationPrompt
+            : current.confirmationPrompt,
         userAsk: needsUserInput ? userAsk : null,
         limitViolation: Boolean(result.limitViolation),
         agentSummary: cleanSummary,
-        followUps: result.ok && !needsUserInput ? followUps : [],
+        followUps: result.ok && !waitingConfirm ? followUps : [],
         agentProgress: null,
         agentUsage,
         agentProvider: result.agentProvider ?? current.agentProvider,
@@ -2455,6 +2601,8 @@ export class OrdersService implements OnModuleInit {
       risk: order.risk ?? (order.highImpact ? 'high' : 'low'),
       reason: order.reason ?? null,
       alternatives: Array.isArray(order.alternatives) ? order.alternatives : [],
+      highImpact: Boolean(order.highImpact),
+      highImpactSource: order.highImpactSource ?? null,
       executionState:
         order.executionState ?? this.executionStateForStatus(order.status),
       errorClass: order.errorClass ?? null,
