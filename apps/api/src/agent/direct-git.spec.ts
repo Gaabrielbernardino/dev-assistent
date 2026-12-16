@@ -64,6 +64,21 @@ describe('resolveDirectGitPlan', () => {
     });
   });
 
+  it('git commit -m/-am entra no fluxo de commit (com mensagem na confirmação)', () => {
+    expect(
+      resolveDirectGitPlan('commit', 'git commit -am fix: add chat'),
+    ).toEqual({ kind: 'workflow', commit: true, push: false });
+    expect(resolveDirectGitPlan(null, 'git commit -m "feat: x"')).toEqual({
+      kind: 'workflow',
+      commit: true,
+      push: false,
+    });
+    // --amend continua comando git literal
+    expect(resolveDirectGitPlan(null, 'git commit --amend')?.kind).toBe(
+      'command',
+    );
+  });
+
   it('roda git status / diff / pull locais', () => {
     expect(resolveDirectGitPlan(null, 'git status')?.kind).toBe('command');
     expect(resolveDirectGitPlan(null, 'git diff')).toEqual({
@@ -92,6 +107,15 @@ describe('extractExplicitCommitMessage', () => {
     expect(
       extractExplicitCommitMessage('commit "fix: confirmação de ações"'),
     ).toBe('fix: confirmação de ações');
+  });
+
+  it('lê git commit -am sem aspas e -m com aspas', () => {
+    expect(
+      extractExplicitCommitMessage('git commit -am fix: add chat'),
+    ).toBe('fix: add chat');
+    expect(
+      extractExplicitCommitMessage('git commit -m "feat: x y"'),
+    ).toBe('feat: x y');
   });
 
   it('retorna null sem mensagem explícita', () => {

@@ -1,0 +1,332 @@
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { TriangleAlert } from "lucide-react";
+import { AgentMarkdown } from "@/components/AgentMarkdown";
+import type { Order } from "@/lib/api";
+import { headerStatus } from "./agent-activity";
+import { StatusPill } from "./order-status-ui";
+import { ThinkingOrbs } from "./panel-thinking-orbs";
+import { ThinkingText } from "./thinking-orb";
+
+/** Uma linha curta pro chat: efeito humano, senão o prompt. */
+function decisionLine(order: Order): string {
+  const effect = order.effectSummary?.trim();
+  if (effect) return effect;
+  return (
+    order.confirmationPrompt?.trim() ||
+    order.message?.trim() ||
+    "Confirma esta ação?"
+  );
+}
+
+function workedForLabel(order: Order, nowMs: number): string | null {
+  if (!order.executionStartedAt) return null;
+  const start = Date.parse(order.executionStartedAt);
+  if (!Number.isFinite(start)) return null;
+  const end =
+    order.status === "running"
+      ? nowMs
+      : Date.parse(order.updatedAt || order.createdAt);
+  if (!Number.isFinite(end)) return null;
+  const secs = Math.max(1, Math.round((end - start) / 1000));
+  return `Worked for ${secs}s`;
+}
+
+function dayKey(iso: string): string | null {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return null;
+  const d = new Date(t);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+/** Hoje, Ontem, dia da semana (últimos 7 dias) ou data por extenso. */
+function dayLabel(iso: string, nowMs: number): string {
+  const d = new Date(Date.parse(iso));
+  const now = new Date(nowMs);
+  const startOf = (x: Date) =>
+    new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diffDays = Math.round((startOf(now) - startOf(d)) / 86_400_000);
+  if (diffDays <= 0) return "Hoje";
+  if (diffDays === 1) return "Ontem";
+  if (diffDays < 7) {
+    const name = d.toLocaleDateString("pt-BR", { weekday: "long" });
+    return name.charAt(0).toUpperCase() + name.slice(1);
+  }
+  return d.toLocaleDateString("pt-BR", {
+    day: "numeric",
+    month: "long",
+    ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+  });
+}
+
+function DaySeparator({ label }: { label: string }) {
+  return (
+    <div
+      role="separator"
+      aria-label={label}
+      className="flex items-center gap-3 pt-1 text-[11px] font-medium uppercase tracking-wide text-fg-muted"
+    >
+      <span className="h-px flex-1 bg-line/60" />
+      <span>{label}</span>
+      <span className="h-px flex-1 bg-line/60" />
+    </div>
+  );
+}
+
+function assistantBody(order: Order): string {
+  if (order.status === "running") {
+    const stream = order.agentProgress?.assistantText?.trim();
+    if (stream) return stream;
+    return "";
+  }
+  if (order.status === "needs_confirmation") {
+    return (
+      order.confirmationPrompt?.trim() ||
+      order.message?.trim() ||
+      order.agentSummary?.trim() ||
+      ""
+    );
+  }
+  return (
+    order.agentSummary?.trim() ||
+    order.message?.trim() ||
+    order.confirmationPrompt?.trim() ||
+    ""
+  );
+}
+
+type ChatThreadProps = {
+  orders: Order[];
+  focusedOrderId: string | null;
+  onSelectOrder: (order: Order) => void;
+  onOpenProjectFile?: (path: string) => void;
+  onConfirmOrder?: (order: Order) => void;
+  onRejectOrder?: (order: Order) => void;
+  decisionBusy?: boolean;
+  composer: ReactNode;
+  emptyHint?: string;
+};
+
+export function ChatThread({
+  orders,
+  focusedOrderId,
+  onSelectOrder,
+  onOpenProjectFile,
+  onConfirmOrder,
+  onRejectOrder,
+  decisionBusy = false,
+  composer,
+  emptyHint = "Envie uma mensagem para começar o chat desta sessão.",
+}: ChatThreadProps) {
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const stickToEndRef = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Chronological (oldest → newest).
+  const thread = [...orders].reverse();
+
+  useEffect(() => {
+    const hasRunning = orders.some((o) => o.status === "running");
+    if (!hasRunning) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [orders]);
+
+  useEffect(() => {
+    if (!stickToEndRef.current) return;
+    const el = scrollerRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [orders, thread.length]);
+
+  function onScroll() {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearEnd = distance < 80;
+    stickToEndRef.current = nearEnd;
+    setShowJump(!nearEnd);
+  }
+
+  function scrollToEnd() {
+    const el = scrollerRef.current;
+    if (!el) return;
+    stickToEndRef.current = true;
+    setShowJump(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col bg-transparent">
+      <div
+        ref={scrollerRef}
+        onScroll={onScroll}
+        className="min-h-0 flex-1 overflow-y-auto px-1 py-4"
+      >
+        {thread.length === 0 ? (
+          <p className="mx-auto max-w-3xl pt-16 text-center text-sm text-fg-muted">
+            {emptyHint}
+          </p>
+        ) : (
+          <div className="mx-auto flex w-full max-w-4xl flex-col gap-7">
+            {thread.map((item, index) => {
+              const key = dayKey(item.createdAt);
+              const prevKey =
+                index > 0 ? dayKey(thread[index - 1].createdAt) : null;
+              const showDay = key !== null && key !== prevKey;
+              const body = assistantBody(item);
+              const worked = workedForLabel(item, nowMs);
+              const streaming =
+                item.status === "running" &&
+                Boolean(item.agentProgress?.assistantText?.trim());
+              const phaseLabel =
+                item.status === "running"
+                  ? headerStatus(item.agentProgress)
+                  : null;
+              const focused = item.id === focusedOrderId;
+              const needsDecision =
+                item.status === "needs_confirmation" && !item.userAsk;
+
+              return (
+                <Fragment key={item.id}>
+                {showDay ? (
+                  <DaySeparator label={dayLabel(item.createdAt, nowMs)} />
+                ) : null}
+                <article
+                  data-focused={focused ? "true" : undefined}
+                  className="flex flex-col gap-5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectOrder(item)}
+                    className="ml-auto max-w-[88%] rounded-2xl rounded-br-md bg-subtle px-3.5 py-2 text-left text-[15px] leading-relaxed text-fg transition hover:bg-[var(--glass-hover)]"
+                  >
+                    {item.utterance || "(vazio)"}
+                  </button>
+
+                  <div className="mr-auto w-full text-left">
+                    <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[12px] text-fg-muted">
+                      {worked ? (
+                        <span className="tabular-nums">{worked}</span>
+                      ) : null}
+                      {item.status !== "running" &&
+                      item.status !== "done" &&
+                      !needsDecision ? (
+                        <StatusPill status={item.status} />
+                      ) : null}
+                    </div>
+
+                    {needsDecision ? (
+                      <div
+                        role="group"
+                        aria-label="Confirmação necessária"
+                        className="flex flex-col gap-3"
+                      >
+                        <div className="flex items-start gap-2">
+                          <TriangleAlert
+                            aria-hidden="true"
+                            className="mt-[3px] h-4 w-4 shrink-0 text-warning"
+                          />
+                          <div className="flex min-w-0 flex-col gap-1">
+                            <p className="text-[15px] leading-relaxed text-fg">
+                              {decisionLine(item)}
+                            </p>
+                            {item.limitsSummary?.trim() ? (
+                              <p className="text-[13px] text-fg-muted">
+                                {item.limitsSummary.trim()}
+                              </p>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 pl-6">
+                          <button
+                            type="button"
+                            disabled={decisionBusy}
+                            onClick={() => {
+                              onSelectOrder(item);
+                              onConfirmOrder?.(item);
+                            }}
+                            className="ui-btn ui-btn-primary ui-btn-sm"
+                          >
+                            Confirmar
+                          </button>
+                          <button
+                            type="button"
+                            disabled={decisionBusy}
+                            onClick={() => {
+                              onSelectOrder(item);
+                              onRejectOrder?.(item);
+                            }}
+                            className="ui-btn ui-btn-ghost ui-btn-sm"
+                          >
+                            Recusar
+                          </button>
+                        </div>
+                      </div>
+                    ) : body ? (
+                      <div
+                        className={
+                          streaming
+                            ? "text-[15px] leading-relaxed text-fg after:ml-0.5 after:inline-block after:h-[1.05em] after:w-[2px] after:animate-pulse after:bg-fg/70 after:align-[-0.1em] after:content-['']"
+                            : "text-[15px] leading-relaxed text-fg"
+                        }
+                      >
+                        <AgentMarkdown
+                          content={body}
+                          onOpenProjectFile={onOpenProjectFile}
+                        />
+                      </div>
+                    ) : null}
+
+                    {item.status === "running" && !needsDecision ? (
+                      <div
+                        role="status"
+                        aria-live="polite"
+                        className={`flex min-w-0 items-center gap-2.5 text-[13px] ${
+                          body ? "mt-2.5" : ""
+                        }`}
+                      >
+                        <ThinkingOrbs
+                          state="thinking"
+                          size={28}
+                          tone="current"
+                          interactive={false}
+                          label="Pensando"
+                          className="text-fg"
+                        />
+                        <span className="min-w-0 truncate">
+                          <ThinkingText text={phaseLabel || "Pensando…"} />
+                        </span>
+                      </div>
+                    ) : null}
+                  </div>
+                </article>
+                </Fragment>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {showJump ? (
+        <button
+          type="button"
+          onClick={scrollToEnd}
+          className="absolute bottom-[5.5rem] left-1/2 z-10 -translate-x-1/2 rounded-full border border-line bg-surface/90 px-3 py-1.5 text-xs font-medium text-fg shadow-card backdrop-blur-md transition hover:bg-subtle"
+        >
+          Scroll to end ↓
+        </button>
+      ) : null}
+
+      <div className="shrink-0 bg-transparent px-1 pb-3 pt-1">
+        {composer}
+      </div>
+    </div>
+  );
+}

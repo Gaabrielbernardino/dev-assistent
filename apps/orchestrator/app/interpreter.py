@@ -37,64 +37,48 @@ SAFE_INTENT_ALTERNATIVES: list[str] = ["review", "implement", "question"]
 HIGH_IMPACT_ALTERNATIVES: list[str] = ["commit", "push", "commit e push"]
 
 # Objetos de delete destrutivo (código/repo), não UX de chat/UI.
-_DESTRUCTIVE_OBJECT = (
-    r"(arquivo|pasta|diretorio|branch|remote|projeto|secret|secrets|"
-    r"tabela|banco|database|volume|bucket|repositorio|repo)"
+# "projeto/repo" sozinhos são ambíguos ("remova o projeto da sidebar"): só contam sem contexto de UI.
+_STRONG_DESTRUCTIVE = (
+    r"(?:arquivo|pasta|diretorio|branch|remote|secret|secrets|"
+    r"tabela|banco|database|volume|bucket)"
+)
+_WEAK_DESTRUCTIVE = r"(?:projeto|repositorio|repo)"
+_DESTRUCTIVE_OBJECT = rf"(?:{_STRONG_DESTRUCTIVE}|{_WEAK_DESTRUCTIVE})"
+
+_DELETE_RE = re.compile(
+    rf"\b(?:delete|apaga|apagar|apague|exclui|excluir|exclua|remove|remover|remova)\b"
+    rf".{{0,48}}\b{_DESTRUCTIVE_OBJECT}\b|"
+    rf"\b{_DESTRUCTIVE_OBJECT}\b.{{0,24}}\b(?:delete|apaga|apagar|apague|exclui|excluir|exclua)\b",
+    re.I,
 )
 
-INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
-    ("commit", re.compile(r"\b(commit|commitar|commita)\b", re.I)),
-    # "subir/sobe/suba/subas" = push em PT-BR (ex.: "commita e subas")
-    (
-        "push",
-        re.compile(
-            r"\b(push|pushe|force\s*push|sobe|subir|suba|subas|subo)\b",
-            re.I,
-        ),
-    ),
-    ("merge", re.compile(r"\b(merge|mergi|mesclar)\b", re.I)),
-    # delete só com alvo destrutivo — "apagar o campo/texto do chat" é implement
-    (
-        "delete",
-        re.compile(
-            rf"\b(delete|apaga|apagar|apague|exclui|excluir|exclua|remove|remover|remova)\b"
-            rf".{{0,48}}\b{_DESTRUCTIVE_OBJECT}\b|"
-            rf"\b{_DESTRUCTIVE_OBJECT}\b.{{0,24}}\b(delete|apaga|apagar|apague|exclui|excluir|exclua)\b",
-            re.I,
-        ),
-    ),
-    ("deploy", re.compile(r"\b(deploy|publica|publicar|release)\b", re.I)),
-    (
-        "review",
-        re.compile(
-            r"\b(revisao|revisar|revise|review|code\s*review|"
-            r"verifica|verifique|verificar|confira|confere|conferir|"
-            r"checa|cheque|checar)\b",
-            re.I,
-        ),
-    ),
-    (
-        "implement",
-        re.compile(
-            r"\b(implementa|implemente|implementar|estende|estender|extende|extender|"
-            r"cria|crie|criar|adicione|adicionar|"
-            r"exiba|exibir|mostra|mostrar|inclua|incluir|"
-            r"remova|remover|remove|apaga|apagar|limpa|limpar|tire|tirar|"
-            r"altere|alterar|mude|mudar|atualize|atualizar|"
-            r"corrige|corrija|corrigir|conserta|conserte|consertar|"
-            r"arruma|arrume|arrumar|ajusta|ajuste|ajustar|"
-            r"refatora|refatore|refatorar|"
-            r"deixa|deixe|deixar|garante|garanta|garantir|"
-            r"evite|evitar|impede|impedir|permita|permite|permitir|"
-            r"troca|troque|trocar|substitua|substituir|mova|mover|reposicione|reposicionar|"
-            # Rodar/iniciar o app local (dev server)
-            r"roda|rode|rodar|run|start|inicia|inicie|iniciar|"
-            r"sobe\s+o\s+server|levanta\s+o\s+server)\b",
-            re.I,
-        ),
-    ),
-    # "question" não entra aqui: "porque/como" no meio da frase geravam consulta falsa.
-]
+# Verbos que alteram código/arquivos. Quando abrem a frase, ela é implementação
+# (o que vem depois — "porque", "verifique", "commit" como substantivo — é contexto).
+_IMPLEMENT_VERBS = (
+    r"implementa|implemente|implementar|estende|estender|extende|extender|"
+    r"cria|crie|criar|adicione|adicionar|"
+    r"exiba|exibir|mostra|mostrar|inclua|incluir|"
+    r"remova|remover|remove|apaga|apagar|apague|limpa|limpar|limpe|tire|tirar|"
+    r"altere|alterar|mude|mudar|atualize|atualizar|"
+    r"corrige|corrija|corrigir|conserta|conserte|consertar|"
+    r"arruma|arrume|arrumar|ajusta|ajuste|ajustar|"
+    r"refatora|refatore|refatorar|"
+    r"deixa|deixe|deixar|garante|garanta|garantir|"
+    r"evite|evitar|impede|impedir|permita|permite|permitir|"
+    r"troca|troque|trocar|substitua|substituir|mova|mover|reposicione|reposicionar|"
+    # Rodar/iniciar o app local (dev server)
+    r"roda|rode|rodar|run|start|inicia|inicie|iniciar|"
+    r"sobe\s+o\s+server|levanta\s+o\s+server"
+)
+_IMPLEMENT_RE = re.compile(rf"\b(?:{_IMPLEMENT_VERBS})\b", re.I)
+
+_REVIEW_WORDS = (
+    r"revisao|revisar|revise|review|code\s*review|"
+    r"verifica|verifique|verificar|confira|confere|conferir|"
+    r"checa|cheque|checar"
+)
+_REVIEW_RE = re.compile(rf"\b(?:{_REVIEW_WORDS})\b", re.I)
+_NEGATED_BEFORE = re.compile(r"\b(?:nao|sem|nunca|nem)\s+(?:\w+\s+){0,2}$")
 
 # "verifica e corrige", "revise e conserte": a solicitação altera arquivos, então é implementação.
 _FIX_VERBS = re.compile(
@@ -104,38 +88,108 @@ _FIX_VERBS = re.compile(
     re.I,
 )
 
+# Prefixos de cortesia/modalidade que não mudam o verbo principal ("pode corrigir…").
+_LEAD_FILLER = re.compile(
+    r"^\s*(?:(?:por\s+favor|pfv?|entao|agora|tambem|vamos|"
+    r"(?:voce|vc)\s+(?:pode|poderia|consegue)|pode|poderia|consegue|"
+    r"(?:quero|preciso|gostaria)\s+que\s+(?:voce|vc)|"
+    r"(?:quero|preciso|gostaria)\s+que)\b[\s,]*)+",
+    re.I,
+)
+_LEAD_CHANGE = re.compile(rf"^(?:{_IMPLEMENT_VERBS})\b", re.I)
+
+
+def _lead_core(normalized: str) -> str:
+    """Frase sem cortesia inicial; é aqui que se lê o verbo principal."""
+    return _LEAD_FILLER.sub("", normalized, count=1).lstrip()
+
+
 _UI_CHANGE = re.compile(
-    r"\b(chat|campo|composer|textarea|input|pedido|solicitação|ui|ux|tela|header|"
+    r"\b(chat|campo|composer|textarea|input|pedido|solicitacao|ui|ux|tela|header|"
     r"botao|layout|enter|enviar|texto|escrito|mensagem|formulario|"
     r"hero|mascote|footer|menu|dropdown|drop|modal|sidebar|nav|"
     r"mobile|desktop|responsive|responsiv)\b",
     re.I,
 )
 
-# Pergunta real (não "está X porque Y" causal no meio da frase).
+# Pergunta real só vale na ABERTURA da frase (ou com "?" final). "Corrija X porque Y"
+# e "está X porque Y" são pedidos/relatos, não consulta.
 _QUESTION_START = re.compile(
-    r"^\s*(duvida|o\s+que|como|por\s+que|porque)\b",
-    re.I,
-)
-_QUESTION_PHRASE = re.compile(
-    r"\b(me\s+explica|me\s+explique|explica(?:r)?\s+(?:me|o|a|como|por)|"
-    r"explique\s+(?:me|o|a|como|por)|duvida\s+sobre|"
-    r"o\s+que\s+(?:e|significa|faz|acontece)|"
-    r"como\s+(?:funciona|fazer|faco|posso|seria|e\s+que)|"
-    r"por\s+que\s+(?:o|a|os|as|isso|aquilo|ele|ela)\b|"
-    r"porque\s+(?:o|a|os|as|isso|aquilo|ele|ela)\b)",
+    r"^\s*(?:duvida|o\s+que|oque|como|por\s+que|porque|qual|quais|onde|quem|"
+    r"me\s+(?:explica|explique|diga|fala)|explic(?:a|ar|ue)\b)",
     re.I,
 )
 
-def _is_clear_question(normalized: str) -> bool:
-    """True só para pergunta explícita — ignora 'porque' causal no meio."""
-    if not _has_actionable_text(normalized):
+
+def _is_clear_question(normalized: str, core: str, lead_change: bool) -> bool:
+    """True só para pergunta explícita; verbo de mudança na abertura sempre vence."""
+    if lead_change or not _has_actionable_text(normalized):
         return False
+    if _QUESTION_START.search(core):
+        return True
     if normalized.rstrip().endswith("?"):
+        # "consegue arrumar o header?" / "commita e sobe?" são pedidos, não dúvida.
+        return not (
+            _FIX_VERBS.search(normalized)
+            or _detect_high_impact(normalized, verbs_only=True)
+        )
+    return False
+
+
+# Substantivo depois de preposição ("falha no deploy", "fluxo de commit") não é comando.
+_NOT_AFTER_PREP = (
+    r"(?<!\bde\s)(?<!\bdo\s)(?<!\bda\s)(?<!\bdos\s)(?<!\bdas\s)"
+    r"(?<!\bno\s)(?<!\bna\s)(?<!\bao\s)(?<!\bpelo\s)(?<!\bpela\s)"
+)
+
+# (intent, qualquer forma, só forma verbal). Em frase que abre com verbo de mudança,
+# só a forma verbal conta ("Corrija o fluxo de commit" ≠ pedir commit).
+_GIT_RULES: list[tuple[Intent, re.Pattern[str], re.Pattern[str]]] = [
+    (
+        "commit",
+        re.compile(rf"{_NOT_AFTER_PREP}\b(?:commit|commita|commitar|commite)\b", re.I),
+        re.compile(r"\b(?:commita|commitar|commite)\b", re.I),
+    ),
+    # "subir/sobe/suba/subas" = push em PT-BR (ex.: "commita e subas")
+    (
+        "push",
+        re.compile(
+            rf"{_NOT_AFTER_PREP}\b(?:push|pushe|force\s*push|sobe|subir|suba|subas|subo)\b",
+            re.I,
+        ),
+        re.compile(r"\b(?:pushe|subas)\b|\be\s+(?:suba|sobe|subir)\b", re.I),
+    ),
+    (
+        "merge",
+        re.compile(rf"{_NOT_AFTER_PREP}\b(?:merge|mergi|mescle|mesclar)\b", re.I),
+        re.compile(r"\b(?:mergi|mescle|mesclar)\b", re.I),
+    ),
+]
+_DEPLOY_RE = re.compile(
+    rf"{_NOT_AFTER_PREP}\b(?:deploy|publica|publicar|publique|release(?!\s+notes?))\b",
+    re.I,
+)
+
+
+def _is_destructive_delete(normalized: str) -> bool:
+    match = _DELETE_RE.search(normalized)
+    if match is None:
+        return False
+    if re.search(rf"\b{_STRONG_DESTRUCTIVE}\b", match.group(0)):
         return True
-    if _QUESTION_START.search(normalized):
-        return True
-    return bool(_QUESTION_PHRASE.search(normalized))
+    # "remova o projeto da sidebar": objeto fraco + contexto de UI = mudança de tela.
+    return _UI_CHANGE.search(normalized) is None
+
+
+def _detect_high_impact(normalized: str, *, verbs_only: bool) -> Intent | None:
+    for intent, any_form, verb_form in _GIT_RULES:
+        if (verb_form if verbs_only else any_form).search(normalized):
+            return intent
+    if _is_destructive_delete(normalized):
+        return "delete"
+    if not verbs_only and _DEPLOY_RE.search(normalized):
+        return "deploy"
+    return None
 
 
 def _normalize(text: str) -> str:
@@ -150,7 +204,8 @@ _RUN_PROJECT = re.compile(
     re.I,
 )
 _GIT_REMOTE_HINT = re.compile(
-    r"\b(github|gitlab|bitbucket|remote|origin|repositorio|\brepo\b|git\s+push)\b",
+    r"\b(github|gitlab|bitbucket|remote|origin|repositorio|\brepo\b|git\s+push|"
+    r"commit|commita|commitar|commite|pushe|merge|mergi|mesclar)\b",
     re.I,
 )
 
@@ -183,13 +238,43 @@ def _has_actionable_text(normalized: str) -> bool:
     return len(tokens) >= 2
 
 
+# Feedback curto / confirmação humana — não é pedido de código.
+_ACK_RE = re.compile(
+    r"^\s*("
+    r"ok|okay|valeu|obrigad[oa]|perfeito|show|beleza|blz|combinado|"
+    r"entendi|certo|legal|massa|top|isso|isso\s+mesmo|pode\s+ser|"
+    r"continua|segue|fechou|feito|"
+    r"ficou\s+bom(?:\s+\w+){0,4}|"
+    r"ta\s+bom|tá\s+bom|esta\s+bom|está\s+bom|"
+    r"gostei|curti|aprovado"
+    r")\.?\s*$",
+    re.I,
+)
+
+
+def _is_ack(normalized: str) -> bool:
+    tokens = re.findall(r"[a-z0-9]{2,}", normalized)
+    if len(tokens) > 8:
+        return False
+    return bool(_ACK_RE.search(normalized))
+
+
 def _detect_intent(utterance: str) -> tuple[Intent, float]:
     """
-    Keywords só especializam (git alto impacto, pergunta, revisão, run local).
+    Intenção por posição, não por lista de prioridade de palavras:
+    1. ack e comandos diretos;
+    2. verbo de mudança na abertura ("Corrija…", "Pode ajustar…") = implementação,
+       e "porque/como/verifique/commit" depois dele são só contexto;
+    3. pergunta só quando abre a frase (ou "?" final sem pedido de ação);
+    4. git de alto impacto / delete destrutivo;
+    5. revisão vs implementação: vence o verbo que aparece primeiro.
     Mesa de código: qualquer pedido acionável com projeto → implementação.
-    Não dá para enumerar como o usuário vai digitar.
     """
     normalized = _normalize(utterance)
+
+    # “Ficou bom”, “ok”, “valeu” → pergunta/conversa (não implement).
+    if _is_ack(normalized):
+        return "question", 0.9
 
     # Comandos diretos claros (sem encadeamento).
     if not _CHAINED_CMD_RE.search(normalized):
@@ -208,30 +293,41 @@ def _detect_intent(utterance: str) -> tuple[Intent, float]:
         if _DIRECT_PKG_RE.search(normalized):
             return "implement", 0.9
 
-    # UX/UI ("apagar o texto ao enviar") nunca é delete — força implement cedo.
-    if _UI_CHANGE.search(normalized) and re.search(
-        r"\b(apaga|apagar|limpa|limpar|limpe|deve|possa|pode|quando|clicar|enviar|enter)\b",
-        normalized,
-    ):
-        return "implement", 0.88
+    core = _lead_core(normalized)
+    lead_change = bool(_LEAD_CHANGE.match(core))
 
-    # Antes do padrão de push: "suba o projeto localmente" ≠ git push.
+    if _is_clear_question(normalized, core, lead_change):
+        return "question", 0.85
+
+    # Antes do push: "suba o projeto localmente" ≠ git push.
     if _RUN_PROJECT.search(normalized) and not _GIT_REMOTE_HINT.search(normalized):
         return "implement", 0.9
 
-    # Pergunta explícita (não "está X porque Y").
-    if _is_clear_question(normalized):
-        return "question", 0.85
+    # Alto impacto (gate). Com verbo de mudança na abertura só valem formas verbais.
+    high_impact = _detect_high_impact(normalized, verbs_only=lead_change)
+    if high_impact is not None:
+        return high_impact, 0.9
+
+    if lead_change:
+        return "implement", 0.88
 
     # Correção + revisão na mesma frase → implementação.
     if _FIX_VERBS.search(normalized):
         return "implement", 0.85
 
-    # Alto impacto / revisão / verbos de mudança explícitos (ainda úteis para gate e métricas).
-    for intent, pattern in INTENT_PATTERNS:
-        if pattern.search(normalized):
-            confidence = 0.9 if intent in HIGH_IMPACT_INTENTS else 0.85
-            return intent, confidence
+    review = next(
+        (
+            m
+            for m in _REVIEW_RE.finditer(normalized)
+            if not _NEGATED_BEFORE.search(normalized[: m.start()])
+        ),
+        None,
+    )
+    change = _IMPLEMENT_RE.search(normalized)
+    if review is not None and (change is None or review.start() <= change.start()):
+        return "review", 0.85
+    if change is not None:
+        return "implement", 0.85
 
     # Default da mesa: pedido com conteúdo = implementar (não unknown).
     if _has_actionable_text(normalized):

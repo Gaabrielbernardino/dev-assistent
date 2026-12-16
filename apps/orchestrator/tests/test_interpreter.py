@@ -39,6 +39,20 @@ def test_verifique_is_review():
     assert result.status == "accepted_stub"
 
 
+def test_ack_is_question_not_implement():
+    result = interpret(
+        InterpretRequest(
+            utterance="Ficou bom desse jeito",
+            projects=[DEV],
+            activeProjectSlug="dev-assistent",
+            source="text",
+        )
+    )
+    assert result.intent == "question"
+    assert result.status == "accepted_stub"
+    assert result.highImpact is False
+
+
 def test_verifique_e_corrige_is_implement():
     for utterance in (
         "Verifica se o login funciona e corrige",
@@ -489,3 +503,42 @@ def test_question_about_deploy_is_not_high_impact():
     assert result.highImpact is False
     assert result.status == "accepted_stub"
     assert result.interpretationErrorCode is None
+
+
+def _intent(utterance: str) -> str:
+    return interpret(
+        InterpretRequest(
+            utterance=utterance,
+            projects=[DEV],
+            activeProjectSlug="dev-assistent",
+        )
+    ).intent
+
+
+def test_leading_change_verb_beats_question_phrase_and_git_nouns():
+    for utterance in (
+        "Corrija o botão porque o layout quebra",
+        "Corrija o fluxo de commit no header",
+        "Implemente o deploy automático",
+        "Crie o botão de publicar no header",
+        "Pode corrigir o header?",
+        "Adicione um botão e depois revise",
+        "Não precisa verificar, apenas crie o botão",
+    ):
+        assert _intent(utterance) == "implement", utterance
+
+
+def test_weak_delete_object_in_ui_context_is_implement():
+    for utterance in (
+        "Remova o projeto antigo da sidebar",
+        "Remova o repositório da lista do menu",
+    ):
+        assert _intent(utterance) == "implement", utterance
+
+
+def test_position_decides_review_vs_implement_and_git_verbs_still_gate():
+    assert _intent("Revise o código e crie um relatório") == "review"
+    assert _intent("Corrija o bug e commita") == "commit"
+    assert _intent("Ajuste o header e suba") == "push"
+    assert _intent("Apague a pasta dist") == "delete"
+    assert _intent("o fluxo de commit está quebrado no header") == "implement"

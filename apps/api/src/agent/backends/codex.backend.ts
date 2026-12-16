@@ -1,4 +1,8 @@
 import type { AgentBackend, AgentRunInput, AgentRunResult } from '../backend.js';
+import {
+  type AgentProgress,
+  withAssistantText,
+} from '../agent-progress.js';
 import { cliModelFlags } from '../provider-models.js';
 import { cliSkipPermissionsEnabled } from './cli-permissions.js';
 import { resolveBackendExecutable } from './cli-status.js';
@@ -51,25 +55,30 @@ async function config(): Promise<CliBackendConfig> {
       };
     },
     mapProgressLine(stream, line, previous) {
+      const carry = (
+        progress: AgentProgress,
+        update?: { snapshot?: string | null },
+      ) => withAssistantText(progress, previous, update);
+
       if (stream === 'stderr') {
         const trimmed = line.trim();
         if (!trimmed) return null;
         if (/reading additional input from stdin/i.test(trimmed)) {
-          return {
+          return carry({
             phase: 'Codex: preparando…',
             detail: null,
             toolName: 'codex',
             lastEventAt: new Date().toISOString(),
             eventCount: (previous?.eventCount ?? 0) + 1,
-          };
+          });
         }
-        return {
+        return carry({
           phase: `Codex: ${trimmed.slice(0, 160)}`,
           detail: null,
           toolName: 'codex',
           lastEventAt: new Date().toISOString(),
           eventCount: (previous?.eventCount ?? 0) + 1,
-        };
+        });
       }
       try {
         const event = JSON.parse(line) as {
@@ -84,22 +93,22 @@ async function config(): Promise<CliBackendConfig> {
             event.message ||
             event.error?.message ||
             'falha no turno';
-          return {
+          return carry({
             phase: `Codex: ${message.slice(0, 160)}`,
             detail: message.slice(0, 400),
             toolName: 'codex',
             lastEventAt: new Date().toISOString(),
             eventCount: (previous?.eventCount ?? 0) + 1,
-          };
+          });
         }
         if (type === 'thread.started') {
-          return {
+          return carry({
             phase: 'Codex: sessão iniciada…',
             detail: null,
             toolName: 'codex',
             lastEventAt: new Date().toISOString(),
             eventCount: (previous?.eventCount ?? 0) + 1,
-          };
+          });
         }
         if (
           type === 'item.started' ||
@@ -107,35 +116,40 @@ async function config(): Promise<CliBackendConfig> {
           type === 'item.completed'
         ) {
           const itemType = event.item?.type ?? 'item';
+          const itemText = event.item?.text?.trim() || '';
           const detail =
             event.item?.command?.trim() ||
-            event.item?.text?.trim()?.slice(0, 200) ||
+            itemText.slice(0, 200) ||
             null;
-          return {
-            phase: `Codex: ${itemType}`,
-            detail,
-            toolName: itemType,
-            lastEventAt: new Date().toISOString(),
-            eventCount: (previous?.eventCount ?? 0) + 1,
-          };
+          const isAgentMessage = itemType === 'agent_message' && itemText;
+          return carry(
+            {
+              phase: `Codex: ${itemType}`,
+              detail,
+              toolName: itemType,
+              lastEventAt: new Date().toISOString(),
+              eventCount: (previous?.eventCount ?? 0) + 1,
+            },
+            isAgentMessage ? { snapshot: itemText } : undefined,
+          );
         }
         if (type === 'turn.started') {
-          return {
+          return carry({
             phase: 'Codex: turno iniciado…',
             detail: null,
             toolName: null,
             lastEventAt: new Date().toISOString(),
             eventCount: (previous?.eventCount ?? 0) + 1,
-          };
+          });
         }
         if (type === 'turn.completed') {
-          return {
+          return carry({
             phase: 'Codex: turno concluído',
             detail: null,
             toolName: 'codex',
             lastEventAt: new Date().toISOString(),
             eventCount: (previous?.eventCount ?? 0) + 1,
-          };
+          });
         }
       } catch {
         // não é JSON

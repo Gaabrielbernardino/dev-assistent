@@ -103,6 +103,8 @@ export type OrderAgentProgress = {
   eventCount: number;
   /** Uso parcial (tasks/tokens) enquanto o run está ativo. */
   runUsage?: OrderAgentUsage | null;
+  /** Texto parcial da resposta (stream) — Modo Chat. */
+  assistantText?: string | null;
 };
 
 /** Uso reportado pelo agente na conclusão do run. */

@@ -600,7 +600,7 @@ describe('OrdersService', () => {
     expect(created.confirmationPrompt).toBeNull();
   });
 
-  it('setting disabled does not skip ambiguity confirmation', async () => {
+  it('setting disabled dispenses unknown_intent as question', async () => {
     const { projectsService, sessionService, workSessionsService, settingsService } =
       makeDeps();
     settingsService.get.mockResolvedValue({
@@ -616,7 +616,7 @@ describe('OrdersService', () => {
       intent: 'unknown',
       interpretedAction: 'unknown',
       confidence: 0.4,
-      risk: 'high',
+      risk: 'medium',
       reason: 'Ação não reconhecida',
       alternatives: [],
       highImpact: false,
@@ -637,8 +637,62 @@ describe('OrdersService', () => {
       utterance: 'faz aquilo no dev-assistent',
       source: 'text',
     });
-    expect(created.status).toBe('needs_confirmation');
-    expect(created.effectSummary).toBe('Nada roda até você dizer qual ação quer.');
+    expect(created.status).not.toBe('needs_confirmation');
+    expect(created.intent).toBe('question');
+    expect(created.confirmationPrompt).toBeNull();
+  });
+
+  it('setting disabled skips methodology stage gate', async () => {
+    const { projectsService, sessionService, workSessionsService, settingsService } =
+      makeDeps();
+    settingsService.get.mockResolvedValue({
+      requireHighImpactConfirmation: false,
+      nativeDecisionPopup: true,
+      recordDecisionAudit: true,
+      telemetryConsent: 'unset',
+      telemetryEnabled: false,
+      updatedAt: null,
+    });
+    projectsService.getBySlug.mockResolvedValue({
+      id: 'p1',
+      name: 'Dev Assistent',
+      slug: 'dev-assistent',
+      aliases: [],
+      localPath: 'C:/tmp/dev',
+      methodologyId: 'auto',
+      currentStageId: 'idea',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    interpretUtteranceMock.mockResolvedValueOnce({
+      projectSlug: 'dev-assistent',
+      intent: 'implement',
+      interpretedAction: 'implement',
+      confidence: 0.9,
+      risk: 'low',
+      reason: null,
+      alternatives: [],
+      highImpact: false,
+      status: 'accepted_stub',
+      confirmationPrompt: null,
+      message: null,
+      source: 'text',
+      interpretationErrorCode: null,
+    });
+    const service = new OrdersService(
+      projectsService as never,
+      sessionService as never,
+      workSessionsService as never,
+      settingsService as never,
+    );
+
+    const created = await service.create({
+      utterance: 'Ficou bom desse jeito',
+      source: 'text',
+      projectSlug: 'dev-assistent',
+    });
+    expect(created.status).not.toBe('needs_confirmation');
+    expect(created.interpretationErrorCode).toBeNull();
   });
 
 

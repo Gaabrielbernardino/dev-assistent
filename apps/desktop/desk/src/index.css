@@ -1515,3 +1515,20 @@ body.desk-col-resizing .desk-history-resize-line {
 .onboard-agent-row {
   animation: onboard-row-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+
+/* Monaco no painel de arquivo — preenche a área e some com o chrome padrão. */
+.desk-code-editor {
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+}
+
+.desk-code-editor .monaco-editor,
+.desk-code-editor .monaco-editor .overflow-guard {
+  border-radius: 0;
+}
+
+.desk-code-editor .monaco-editor .margin,
+.desk-code-editor .monaco-editor .monaco-editor-background {
+  background: transparent !important;
+}

@@ -92,8 +92,6 @@ import { AuthCodeDialog } from "@/components/AuthCodeDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DecisionDialog } from "@/components/DecisionDialog";
 import { EffectLine, effectWithCommitMessage } from "@/components/EffectLine";
-import { LiquidMetalButton } from "@/components/LiquidMetalButton";
-import { DraftingCompass } from "lucide-react";
 import { TelemetryConsentDialog } from "@/components/TelemetryConsentDialog";
 import { BrandLogo } from "@/components/BrandLogo";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -124,7 +122,10 @@ import { BranchPicker } from "./branch-picker";
 import { formatModelSelectionLabel, ModelPicker } from "./model-picker";
 import { ConflictDiffView } from "./conflict-diff-view";
 import { OrderDiffView } from "./order-diff-view";
-import { ProjectFileView } from "./project-file-view";
+import {
+  ProjectFileTabs,
+  type ProjectFileTab,
+} from "./project-file-tabs";
 import { OrderFilesPanel } from "./order-files-panel";
 import { ProviderPicker } from "./provider-picker";
 import { WorkspaceEmptyState } from "./workspace-empty-state";
@@ -140,6 +141,12 @@ import {
 import { HistoryResizeHandle } from "./history-resize-handle";
 import { PendingInbox } from "./pending-inbox";
 import { BuildView } from "./build-panel";
+import { ChatThread } from "./chat-thread";
+import {
+  readDeskSurface,
+  writeDeskSurface,
+  type DeskSurface,
+} from "./desk-surface";
 import { StatusOrb } from "./panel-thinking-orbs";
 import { useHistoryWidth } from "./use-history-width";
 import {
@@ -195,8 +202,26 @@ type ProjectTabMemory = {
   conflictOpen: boolean;
   conflictPath: string | null;
   selectedProjectFile: string | null;
+  openProjectFiles: string[];
   showProjectBootstrap: boolean;
 };
+
+function normalizeOpenProjectFiles(
+  paths: unknown,
+  active: string | null,
+): string[] {
+  const list = Array.isArray(paths)
+    ? paths.filter(
+        (item): item is string =>
+          typeof item === "string" && Boolean(item.trim()),
+      )
+    : [];
+  const normalized = list.map((item) => item.replace(/\\/g, "/"));
+  if (active && !normalized.includes(active)) {
+    return [...normalized, active];
+  }
+  return normalized;
+}
 
 function readOpenProjectTabs(): string[] {
   try {
@@ -252,6 +277,9 @@ function AskPageContent() {
   const [history, setHistory] = useState<Order[]>([]);
   const [inbox, setInbox] = useState<OrderInbox | null>(null);
   const [sidebarTab, setSidebarTab] = useState<"inbox" | "history">("history");
+  const [deskSurface, setDeskSurface] = useState<DeskSurface>(() =>
+    typeof window !== "undefined" ? readDeskSurface() : "ask",
+  );
   const [buildOpen, setBuildOpen] = useState(false);
   const [buildFocusId, setBuildFocusId] = useState<string | null>(null);
   const [buildGoals, setBuildGoals] = useState<BuildGoal[] | null>(null);
@@ -327,16 +355,15 @@ function AskPageContent() {
   const [selectedDiffPath, setSelectedDiffPath] = useState<string | null>(null);
   /** Invalida lista/diff após save manual na mesa. */
   const [filesRefreshKey, setFilesRefreshKey] = useState(0);
-  /** ProjectFileView: true só quando veio do botão Editar do diff. */
-  const [projectFileStartEditing, setProjectFileStartEditing] = useState(false);
-  /** Após salvar, voltar ao OrderDiffView (só se o arquivo está na solicitação). */
-  const [projectFileReturnToDiff, setProjectFileReturnToDiff] = useState(false);
   const [conflictView, setConflictView] = useState<{
     open: boolean;
     path: string | null;
   }>({ open: false, path: null });
   const [conflictStatus, setConflictStatus] = useState<ConflictStatus | null>(
     null,
+  );
+  const [openProjectFiles, setOpenProjectFiles] = useState<ProjectFileTab[]>(
+    [],
   );
   const [selectedProjectFile, setSelectedProjectFile] = useState<string | null>(
     null,
@@ -854,6 +881,11 @@ function AskPageContent() {
   useEffect(() => {
     if (!order || order.status !== "needs_confirmation" || order.userAsk) return;
     if (!appSettingsLoaded) return;
+    // No Chat a decisão fica inline no fio — sem popup/dialog automático.
+    if (deskSurface === "chat") {
+      setDecisionDialogOpen(false);
+      return;
+    }
     if (decisionPromptOrderIdRef.current === order.id) return;
     const orderId = order.id;
     decisionPromptOrderIdRef.current = orderId;
@@ -881,6 +913,7 @@ function AskPageContent() {
     order?.id,
     order?.status,
     order?.userAsk,
+    deskSurface,
     appSettingsLoaded,
     appSettings?.nativeDecisionPopup,
   ]);
@@ -890,14 +923,37 @@ function AskPageContent() {
 
   // Poll enquanto a solicitação está em voo — inclusive accepted_stub/processing,
   // senão a UI fica em “Sem execução” até um reload.
+  // No Chat, prioriza a Order `running` da sessão (stream na bolha).
+  const chatRunningId =
+    deskSurface === "chat"
+      ? (history.find((item) => {
+          const fromUrl = readAskContextQuery(searchParams);
+          const workSessionId = session?.active
+            ? (session.activeWorkSessionId ?? undefined)
+            : (fromUrl.sessao ?? session?.activeWorkSessionId ?? undefined);
+          if (
+            workSessionId &&
+            item.workSessionId &&
+            item.workSessionId !== workSessionId
+          ) {
+            return false;
+          }
+          return item.status === "running";
+        })?.id ?? null)
+      : null;
+
   useEffect(() => {
-    if (!order) return;
-    const orderId = order.id;
+    const pollTarget =
+      (chatRunningId
+        ? history.find((item) => item.id === chatRunningId)
+        : null) ?? order;
+    if (!pollTarget) return;
+    const orderId = pollTarget.id;
     const inFlight =
-      order.status === "running" ||
-      order.status === "accepted_stub" ||
-      order.executionState === "processing" ||
-      order.executionState === "retrying";
+      pollTarget.status === "running" ||
+      pollTarget.status === "accepted_stub" ||
+      pollTarget.executionState === "processing" ||
+      pollTarget.executionState === "retrying";
     if (!inFlight) return;
 
     let cancelled = false;
@@ -911,7 +967,11 @@ function AskPageContent() {
         if (
           current.status === next.status &&
           current.updatedAt === next.updatedAt &&
-          current.executionState === next.executionState
+          current.executionState === next.executionState &&
+          current.agentProgress?.eventCount ===
+            next.agentProgress?.eventCount &&
+          current.agentProgress?.assistantText ===
+            next.agentProgress?.assistantText
         ) {
           return prev;
         }
@@ -938,7 +998,10 @@ function AskPageContent() {
         .catch(() => undefined);
     };
     tick();
-    const timer = window.setInterval(tick, 1500);
+    // Chat + running: poll mais rápido para o stream de assistantText.
+    const intervalMs =
+      deskSurface === "chat" && pollTarget.status === "running" ? 400 : 1500;
+    const timer = window.setInterval(tick, intervalMs);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -948,6 +1011,8 @@ function AskPageContent() {
   }, [
     order?.id,
     order?.status,
+    chatRunningId,
+    deskSurface,
     order?.executionState === "processing" ||
       order?.executionState === "retrying",
   ]);
@@ -990,6 +1055,7 @@ function AskPageContent() {
       conflictOpen: conflictView.open,
       conflictPath: conflictView.path,
       selectedProjectFile,
+      openProjectFiles: openProjectFiles.map((tab) => tab.path),
       showProjectBootstrap,
     };
     projectTabMemoryRef.current = {
@@ -1007,6 +1073,7 @@ function AskPageContent() {
     conflictView.open,
     conflictView.path,
     selectedProjectFile,
+    openProjectFiles,
     showProjectBootstrap,
   ]);
 
@@ -1061,11 +1128,8 @@ function AskPageContent() {
       if (buildOpenRef.current && goalId) {
         setBuildFocusId(goalId);
       }
-      // Diff/lista de arquivos é por solicitação — limpa seleção da solicitação anterior.
+      // Diff é por solicitação; abas de arquivo do projeto permanecem.
       setSelectedDiffPath(null);
-      setSelectedProjectFile(null);
-      setProjectFileStartEditing(false);
-      setProjectFileReturnToDiff(false);
     }
     lastFocusedOrderIdRef.current = focusedOrderId;
   }, [focusedOrderId, order?.buildStepRef?.goalId]);
@@ -2293,6 +2357,7 @@ function AskPageContent() {
           conflictOpen: conflictView.open,
           conflictPath: conflictView.path,
           selectedProjectFile,
+          openProjectFiles: openProjectFiles.map((tab) => tab.path),
           showProjectBootstrap,
         },
       };
@@ -2331,7 +2396,17 @@ function AskPageContent() {
         open: remembered?.conflictOpen ?? false,
         path: remembered?.conflictPath ?? null,
       });
-      setSelectedProjectFile(remembered?.selectedProjectFile ?? null);
+      {
+        const restoredActive = remembered?.selectedProjectFile ?? null;
+        const restoredPaths = normalizeOpenProjectFiles(
+          remembered?.openProjectFiles,
+          restoredActive,
+        );
+        setOpenProjectFiles(
+          restoredPaths.map((path) => ({ path })),
+        );
+        setSelectedProjectFile(restoredActive);
+      }
       setShowProjectBootstrap(remembered?.showProjectBootstrap ?? false);
 
       let restoredOrder: Order | null = null;
@@ -2533,23 +2608,56 @@ function AskPageContent() {
     startEditing = false,
     returnToDiff = false,
   ) {
+    const normalized = path.replace(/\\/g, "/");
     setSelectedDiffPath(null);
-    setProjectFileStartEditing(startEditing);
-    setProjectFileReturnToDiff(returnToDiff);
-    setSelectedProjectFile(path);
+    setOpenProjectFiles((prev) => {
+      const existing = prev.find((tab) => tab.path === normalized);
+      if (existing) {
+        return prev.map((tab) =>
+          tab.path === normalized
+            ? {
+                ...tab,
+                startEditing: startEditing || tab.startEditing,
+                returnToDiff: returnToDiff || tab.returnToDiff,
+                editEpoch: startEditing
+                  ? (tab.editEpoch ?? 0) + 1
+                  : tab.editEpoch,
+              }
+            : tab,
+        );
+      }
+      return [
+        ...prev,
+        {
+          path: normalized,
+          startEditing,
+          returnToDiff,
+          editEpoch: startEditing ? 1 : 0,
+        },
+      ];
+    });
+    setSelectedProjectFile(normalized);
+  }
+
+  function closeProjectFileTab(path: string) {
+    const normalized = path.replace(/\\/g, "/");
+    const remaining = openProjectFiles.filter(
+      (tab) => tab.path !== normalized,
+    );
+    setOpenProjectFiles(remaining);
+    setSelectedProjectFile((current) => {
+      if (current !== normalized) return current;
+      return remaining[remaining.length - 1]?.path ?? null;
+    });
   }
 
 
 
   function orderNeedsCommitMessage(current: Order | null | undefined) {
     if (!current) return false;
-    if (current.commitMessage) return true;
-    const action = (
-      current.interpretedAction ||
-      current.intent ||
-      ""
-    ).toLowerCase();
-    return /\bcommit\b/.test(action) || /\bcommit\b/i.test(current.utterance || "");
+    // A API propõe a mensagem sempre que a mesa vai rodar o commit; sem
+    // `commitMessage` não há o que exigir (ex.: commit feito pelo agente).
+    return Boolean(current.commitMessage?.trim());
   }
 
   function resolveConfirmProject(current: Order) {
@@ -2701,15 +2809,17 @@ function AskPageContent() {
     await applyNativeDecisionResult(result, order);
   }
 
-  async function onConfirm(selectedAlternative?: string | null) {
-    if (!order) return;
+  async function confirmTargetOrder(
+    target: Order,
+    selectedAlternative?: string | null,
+  ) {
     const alt = selectedAlternative?.trim() || null;
     const altAsProject =
       alt && projects.some((p) => p.slug === alt) ? alt : null;
     const projectSlug =
       altAsProject ||
       confirmProjectSlug.trim() ||
-      order.projectSlug ||
+      target.projectSlug ||
       session?.activeProjectSlug ||
       null;
     if (!projectSlug) {
@@ -2720,12 +2830,12 @@ function AskPageContent() {
       setConfirmProjectSlug(altAsProject);
     }
     const commitMessage =
-      confirmCommitMessage.trim() || order.commitMessage || null;
-    if (orderNeedsCommitMessage(order) && !commitMessage) {
+      confirmCommitMessage.trim() || target.commitMessage || null;
+    if (orderNeedsCommitMessage(target) && !commitMessage) {
       setError("Defina a mensagem do commit antes de confirmar.");
       return;
     }
-    const previous = order;
+    const previous = target;
     setBusy(true);
     setError(null);
     setOrder({
@@ -2745,13 +2855,19 @@ function AskPageContent() {
       },
     });
     try {
-      setOrder(
-        await confirmOrder(previous.id, {
-          projectSlug,
-          commitMessage,
-          selectedAlternative: alt,
-        }),
-      );
+      const confirmed = await confirmOrder(previous.id, {
+        projectSlug,
+        commitMessage,
+        selectedAlternative: alt,
+      });
+      setOrder(confirmed);
+      setHistory((prev) => {
+        const index = prev.findIndex((item) => item.id === confirmed.id);
+        if (index < 0) return [confirmed, ...prev].slice(0, 80);
+        const copy = [...prev];
+        copy[index] = confirmed;
+        return copy;
+      });
       void refreshHistory();
       void refreshSession();
     } catch (err) {
@@ -2762,18 +2878,35 @@ function AskPageContent() {
     }
   }
 
-  async function onReject() {
+  async function onConfirm(selectedAlternative?: string | null) {
     if (!order) return;
+    await confirmTargetOrder(order, selectedAlternative);
+  }
+
+  async function rejectTargetOrder(target: Order) {
     setBusy(true);
     setError(null);
     try {
-      setOrder(await rejectOrder(order.id));
+      const rejected = await rejectOrder(target.id);
+      setOrder(rejected);
+      setHistory((prev) => {
+        const index = prev.findIndex((item) => item.id === rejected.id);
+        if (index < 0) return prev;
+        const copy = [...prev];
+        copy[index] = rejected;
+        return copy;
+      });
       void refreshHistory();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao rejeitar");
     } finally {
       setBusy(false);
     }
+  }
+
+  async function onReject() {
+    if (!order) return;
+    await rejectTargetOrder(order);
   }
 
   async function onStop() {
@@ -3320,7 +3453,7 @@ function AskPageContent() {
                 projectLabel={deskProjectLabel}
                 onOpenConflict={(path) => {
                   setSelectedDiffPath(null);
-                  setSelectedProjectFile(null);
+                  setSelectedProjectFile(null); // mantém openProjectFiles
                   setConflictView({ open: true, path });
                 }}
               />
@@ -3647,7 +3780,7 @@ function AskPageContent() {
             </div>
           </div>
 
-          {buildOpen ? null : (
+          {buildOpen || deskSurface === "chat" ? null : (
             <FloatingComposer
               value={utterance}
               onChange={setUtterance}
@@ -3686,16 +3819,14 @@ function AskPageContent() {
           className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-transparent"
         >
           {selectedProjectFile &&
+          openProjectFiles.length > 0 &&
           (sessionsProjectSlug || order?.projectSlug) ? (
-            <ProjectFileView
+            <ProjectFileTabs
               projectSlug={sessionsProjectSlug || order!.projectSlug!}
-              path={selectedProjectFile}
-              startEditing={projectFileStartEditing}
-              onClose={() => {
-                setSelectedProjectFile(null);
-                setProjectFileStartEditing(false);
-                setProjectFileReturnToDiff(false);
-              }}
+              tabs={openProjectFiles}
+              activePath={selectedProjectFile}
+              onSelectTab={(path) => setSelectedProjectFile(path)}
+              onCloseTab={closeProjectFileTab}
               onSaved={() => {
                 setFilesRefreshKey((n) => n + 1);
                 if (order?.id) {
@@ -3710,12 +3841,9 @@ function AskPageContent() {
                 }
               }}
               onShowDiff={
-                order && projectFileReturnToDiff
-                  ? () => {
-                      const filePath = selectedProjectFile;
+                order
+                  ? (filePath) => {
                       setSelectedProjectFile(null);
-                      setProjectFileStartEditing(false);
-                      setProjectFileReturnToDiff(false);
                       setSelectedDiffPath(filePath);
                     }
                   : undefined
@@ -3797,7 +3925,7 @@ function AskPageContent() {
                   .catch(() => undefined);
               }}
             />
-          ) : !hasDeskProject || !order || showProjectBootstrap ? (
+          ) : !hasDeskProject || showProjectBootstrap ? (
             <WorkspaceEmptyState
               hasActiveProject={hasDeskProject}
               forceOpenProjects={showProjectBootstrap || !hasDeskProject}
@@ -3808,7 +3936,7 @@ function AskPageContent() {
               onSelectExisting={(slug) => onSelectProject(slug)}
               onDeleted={(project) => void onProjectDeleted(project)}
             />
-          ) : selectedDiffPath ? (
+          ) : selectedDiffPath && order ? (
             <OrderDiffView
               orderId={order.id}
               path={selectedDiffPath}
@@ -3821,6 +3949,57 @@ function AskPageContent() {
                     }
                   : undefined
               }
+            />
+          ) : deskSurface === "chat" ? (
+            <ChatThread
+              orders={filteredQueue}
+              focusedOrderId={order?.id ?? null}
+              onSelectOrder={(item) => {
+                setOrder(item);
+              }}
+              onConfirmOrder={(item) => void confirmTargetOrder(item)}
+              onRejectOrder={(item) => void rejectTargetOrder(item)}
+              decisionBusy={busy}
+              onOpenProjectFile={
+                sessionsProjectSlug || order?.projectSlug
+                  ? (path) => openProjectFile(path, false, false)
+                  : undefined
+              }
+              composer={
+                <FloatingComposer
+                  variant="centered"
+                  value={utterance}
+                  onChange={setUtterance}
+                  onSubmit={onComposerSubmit}
+                  busy={deskLocked}
+                  ask={deskComposerAsk}
+                  onAskHint={onDeskAskHint}
+                  projectSlug={
+                    sessionsProjectSlug || order?.projectSlug || null
+                  }
+                  onOpenProjectFile={
+                    sessionsProjectSlug || order?.projectSlug
+                      ? openProjectFile
+                      : undefined
+                  }
+                  placeholder={
+                    deskComposerAsk
+                      ? "Sua resposta…"
+                      : "Pergunte qualquer coisa. @ arquivos…"
+                  }
+                />
+              }
+            />
+          ) : !order ? (
+            <WorkspaceEmptyState
+              hasActiveProject={hasDeskProject}
+              forceOpenProjects={false}
+              projects={projects}
+              mascotMood={mascotMood}
+              disabled={projectsNavLocked}
+              onReady={onBootstrapProjectReady}
+              onSelectExisting={(slug) => onSelectProject(slug)}
+              onDeleted={(project) => void onProjectDeleted(project)}
             />
           ) : (
             <>
@@ -4393,23 +4572,16 @@ function AskPageContent() {
             onSelectPath={(path) => {
               if (!path) {
                 setSelectedDiffPath(null);
-                setSelectedProjectFile(null);
-                setProjectFileStartEditing(false);
-                setProjectFileReturnToDiff(false);
                 return;
               }
               // Aba Solicitação: diff; Editar no header abre o editor.
               setSelectedProjectFile(null);
-              setProjectFileStartEditing(false);
-              setProjectFileReturnToDiff(false);
               setSelectedDiffPath((prev) => (prev === path ? null : path));
             }}
             onOpenProjectFile={(path, changedInOrder) => {
               if (changedInOrder) {
                 // Mesmo fluxo da solicitação: diff com +/- → Editar → Salvar.
                 setSelectedProjectFile(null);
-                setProjectFileStartEditing(false);
-                setProjectFileReturnToDiff(false);
                 setSelectedDiffPath(path);
                 return;
               }
@@ -4420,41 +4592,84 @@ function AskPageContent() {
         ) : null}
       </div>
       {hasDeskProject ? (
-        <div className="desk-no-drag fixed bottom-5 right-5 z-40">
-          <LiquidMetalButton
-            viewMode="icon"
-            label={buildOpen ? "Fechar Construir" : "Construir"}
-            title={
-              buildOpen
-                ? "Voltar às solicitações"
-                : "Construir: diga o que quer criar, a mesa monta um plano e só começa depois do seu sim"
-            }
-            icon={<DraftingCompass size={18} strokeWidth={1.75} aria-hidden />}
-            pressed={buildOpen}
-            badge={(buildGoals ?? []).some(
-              (g) => g.status === "awaiting_plan_confirmation",
-            )}
-            badgeLabel="Plano aguardando confirmação"
-            onClick={() => {
-              if (buildOpen) {
-                setBuildOpen(false);
-                return;
+        <div className="desk-no-drag fixed bottom-5 right-5 z-40 flex items-center gap-2">
+          <div
+            role="group"
+            aria-label="Superfície da mesa"
+            className="inline-flex h-10 items-center rounded-full border border-line bg-surface/90 p-1 shadow-card backdrop-blur-md"
+          >
+            {(
+              [
+                ["ask", "Ask"],
+                ["chat", "Chat"],
+              ] as const
+            ).map(([id, label]) => {
+              const active = !buildOpen && deskSurface === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setBuildOpen(false);
+                    setDeskSurface(id);
+                    writeDeskSurface(id);
+                  }}
+                  className={`rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                    active
+                      ? "bg-subtle text-fg"
+                      : "text-fg-muted hover:text-fg"
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              aria-pressed={buildOpen}
+              title={
+                buildOpen
+                  ? "Voltar às solicitações"
+                  : "Build: diga o que quer criar, a mesa monta um plano e só começa depois do seu sim"
               }
-              setSelectedDiffPath(null);
-              // Retoma só plano em uso real; senão boas-vindas (sem steps órfãos).
-              const resume =
-                (buildGoals ?? []).find(
-                  (g) => g.status === "awaiting_plan_confirmation",
-                ) ??
-                (buildGoals ?? []).find((g) =>
-                  isBuildGoalInActiveUse(g, filteredQueue),
-                ) ??
-                null;
-              setBuildFocusId(resume?.id ?? null);
-              setBuildOpen(true);
-              void refreshBuildGoals();
-            }}
-          />
+              onClick={() => {
+                if (buildOpen) {
+                  setBuildOpen(false);
+                  return;
+                }
+                setSelectedDiffPath(null);
+                // Retoma só plano em uso real; senão boas-vindas (sem steps órfãos).
+                const resume =
+                  (buildGoals ?? []).find(
+                    (g) => g.status === "awaiting_plan_confirmation",
+                  ) ??
+                  (buildGoals ?? []).find((g) =>
+                    isBuildGoalInActiveUse(g, filteredQueue),
+                  ) ??
+                  null;
+                setBuildFocusId(resume?.id ?? null);
+                setBuildOpen(true);
+                void refreshBuildGoals();
+              }}
+              className={`relative inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                buildOpen
+                  ? "bg-subtle text-fg"
+                  : "text-fg-muted hover:text-fg"
+              }`}
+            >
+              Build
+              {(buildGoals ?? []).some(
+                (g) => g.status === "awaiting_plan_confirmation",
+              ) ? (
+                <span
+                  role="status"
+                  aria-label="Plano aguardando confirmação"
+                  className="absolute right-1 top-1 h-2 w-2 rounded-full bg-amber-500"
+                />
+              ) : null}
+            </button>
+          </div>
         </div>
       ) : null}
       <TelemetryConsentDialog
@@ -4465,6 +4680,7 @@ function AskPageContent() {
       />
       <DecisionDialog
         open={
+          deskSurface !== "chat" &&
           Boolean(order?.status === "needs_confirmation") &&
           !order?.userAsk &&
           decisionDialogOpen

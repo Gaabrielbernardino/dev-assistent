@@ -166,9 +166,9 @@ function SettingRow({
         </p>
         {dangerOff && !checked ? (
           <p className="mt-2 text-xs text-warning">
-            Atenção: operação irreversível (commit/push/…) e diff amplo pós-agente
-            podem seguir sem perguntar. Projeto ausente, baixa confiança e portões
-            de etapa do Modo Construir ainda pedem confirmação.
+            Atenção: commit/push, diff amplo, baixa confiança, ação indefinida e
+            portões de etapa do Modo Construir seguem sem perguntar. Só falta de
+            projeto (escolher onde rodar) ainda pede confirmação.
           </p>
         ) : null}
       </div>

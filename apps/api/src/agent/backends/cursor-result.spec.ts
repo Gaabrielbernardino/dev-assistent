@@ -27,6 +27,30 @@ describe('cursor-result', () => {
     expect(extractCursorSummary(stdout, '')).toBe('Pronto: commit feito.');
   });
 
+  it('acumula assistantText no stream', () => {
+    const first = mapCursorProgressLine(
+      'stdout',
+      JSON.stringify({ type: 'assistant', text: 'Olá' }),
+      null,
+    );
+    expect(first?.assistantText).toBe('Olá');
+    const second = mapCursorProgressLine(
+      'stdout',
+      JSON.stringify({ type: 'assistant', text: 'Olá mundo' }),
+      first,
+    );
+    expect(second?.assistantText).toBe('Olá mundo');
+    const tool = mapCursorProgressLine(
+      'stdout',
+      JSON.stringify({
+        type: 'tool_call',
+        tool_call: { name: 'read', args: { path: 'a.ts' } },
+      }),
+      second,
+    );
+    expect(tool?.assistantText).toBe('Olá mundo');
+  });
+
   it('extrai usage do stream', () => {
     const stdout = JSON.stringify({
       type: 'result',

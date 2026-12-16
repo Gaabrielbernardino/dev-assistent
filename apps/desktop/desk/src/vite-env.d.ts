@@ -1,5 +1,9 @@
 /// <reference types="vite/client" />
 
+interface MonacoEnvironmentConfig {
+  getWorker(workerId: string, label: string): Worker;
+}
+
 interface ImportMetaEnv {
   readonly VITE_API_URL?: string;
 }
@@ -85,4 +89,7 @@ interface DeskAssistantBridge {
 
 interface Window {
   deskAssistant?: DeskAssistantBridge;
+  MonacoEnvironment?: MonacoEnvironmentConfig;
 }
+
+declare var MonacoEnvironment: MonacoEnvironmentConfig | undefined;

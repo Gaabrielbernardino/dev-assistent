@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { getProjectFile, putProjectFile } from "@/lib/api";
+import { CodeEditor } from "./code-editor";
 
 export function ProjectFileView({
   projectSlug,
@@ -7,7 +8,13 @@ export function ProjectFileView({
   onClose,
   onShowDiff,
   onSaved,
-  startEditing = false,
+  // Compat com abas/diff — editor já abre editável.
+  startEditing: _startEditing = false,
+  editEpoch: _editEpoch = 0,
+  hidePathChrome = false,
+  active = true,
+  onDirtyChange,
+  registerCloseHandler,
 }: {
   projectSlug: string;
   path: string;
@@ -16,8 +23,16 @@ export function ProjectFileView({
   onShowDiff?: () => void;
   /** Após gravar no disco — pai invalida painel/diff. */
   onSaved?: () => void;
-  /** true = já entra editando (vindo do botão Editar do diff). */
+  /** Compat: editor já abre editável; mantido pelo fluxo do diff/abas. */
   startEditing?: boolean;
+  editEpoch?: number;
+  /** Abas externas já mostram o path — omitir linha do arquivo no header. */
+  hidePathChrome?: boolean;
+  /** false = aba oculta — não captura atalhos. */
+  active?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+  /** Expõe o fechamento com confirmação de dirty (abas). */
+  registerCloseHandler?: (close: (() => void) | null) => void;
 }) {
   const [content, setContent] = useState<string>("");
   const [baseline, setBaseline] = useState<string>("");
@@ -27,13 +42,10 @@ export function ProjectFileView({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
-  const [editing, setEditing] = useState(startEditing);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const savedTimerRef = useRef<number | undefined>(undefined);
 
   const dirty = !truncated && content !== baseline;
   const forceReadOnly = truncated;
-  const showEditor = editing && !forceReadOnly;
 
   useEffect(() => {
     let cancelled = false;
@@ -44,7 +56,6 @@ export function ProjectFileView({
     setContent("");
     setBaseline("");
     setTruncated(false);
-    setEditing(startEditing);
     void getProjectFile(projectSlug, path)
       .then((file) => {
         if (cancelled) return;
@@ -64,20 +75,22 @@ export function ProjectFileView({
     return () => {
       cancelled = true;
     };
-  }, [projectSlug, path, startEditing]);
+  }, [projectSlug, path]);
+
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  useEffect(() => {
+    onDirtyChangeRef.current?.(dirty);
+  }, [dirty]);
+
+  const registerCloseHandlerRef = useRef(registerCloseHandler);
+  registerCloseHandlerRef.current = registerCloseHandler;
 
   useEffect(() => {
     return () => {
       if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
     };
   }, []);
-
-  useEffect(() => {
-    if (loading || error || !showEditor) return;
-    const el = textareaRef.current;
-    if (!el) return;
-    el.focus();
-  }, [loading, error, showEditor, path]);
 
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
@@ -89,8 +102,6 @@ export function ProjectFileView({
   savingRef.current = saving;
   const baselineRef = useRef(baseline);
   baselineRef.current = baseline;
-  const editingRef = useRef(editing);
-  editingRef.current = editing;
 
   function requestClose() {
     if (dirtyRef.current) {
@@ -102,8 +113,16 @@ export function ProjectFileView({
     onClose();
   }
 
+  useEffect(() => {
+    const register = registerCloseHandlerRef.current;
+    if (!register) return;
+    register(requestClose);
+    return () => register(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- handlers via refs
+  }, [path, onClose]);
+
   async function save() {
-    if (forceReadOnlyRef.current || savingRef.current || !editingRef.current) {
+    if (forceReadOnlyRef.current || savingRef.current) {
       return;
     }
     const next = contentRef.current;
@@ -119,7 +138,6 @@ export function ProjectFileView({
         onShowDiff();
         return;
       }
-      setEditing(false);
       setSavedFlash(true);
       if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
       savedTimerRef.current = window.setTimeout(() => {
@@ -135,55 +153,39 @@ export function ProjectFileView({
   }
 
   useEffect(() => {
+    if (!active) return;
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        if (editingRef.current && dirtyRef.current) {
-          requestClose();
-          return;
-        }
-        if (editingRef.current && !onShowDiff) {
-          setEditing(false);
-          setContent(baselineRef.current);
-          return;
-        }
-        requestClose();
-        return;
-      }
       const isSave =
         (event.ctrlKey || event.metaKey) &&
         event.key.toLowerCase() === "s";
-      if (isSave) {
-        event.preventDefault();
-        void save();
-      }
+      if (!isSave) return;
+      event.preventDefault();
+      void save();
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- handlers via refs
-  }, [projectSlug, path, onClose, onShowDiff]);
+  }, [projectSlug, path, onClose, onShowDiff, active]);
 
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  const statusLabel = forceReadOnly
+    ? "Somente leitura"
+    : dirty
+      ? "Editando · não salvo"
+      : "Editor";
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line/70 bg-surface/70 px-4 py-3 backdrop-blur-xl sm:px-6">
         <div className="min-w-0">
-          <p className="ui-eyebrow">
-            {forceReadOnly
-              ? "Arquivo do projeto"
-              : showEditor
-                ? dirty
-                  ? "Editando · não salvo"
-                  : "Editando"
-                : "Arquivo completo"}
-          </p>
-          <p
-            className="mt-0.5 truncate font-mono text-sm font-medium text-fg"
-            title={path}
-          >
-            {path}
-          </p>
+          <p className="ui-eyebrow">{statusLabel}</p>
+          {hidePathChrome ? null : (
+            <p
+              className="mt-0.5 truncate font-mono text-sm font-medium text-fg"
+              title={path}
+            >
+              {path}
+            </p>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {savedFlash ? (
@@ -206,17 +208,7 @@ export function ProjectFileView({
               Diff
             </button>
           ) : null}
-          {!forceReadOnly && !showEditor ? (
-            <button
-              type="button"
-              onClick={() => setEditing(true)}
-              disabled={loading || Boolean(error)}
-              className="ui-btn ui-btn-primary ui-btn-sm shrink-0"
-            >
-              Editar
-            </button>
-          ) : null}
-          {showEditor ? (
+          {!forceReadOnly ? (
             <button
               type="button"
               onClick={() => void save()}
@@ -237,7 +229,7 @@ export function ProjectFileView({
         </div>
       </div>
 
-      <div className="history-scroll min-h-0 flex-1 overflow-auto">
+      <div className="relative min-h-0 flex-1 overflow-hidden">
         {loading ? (
           <p className="px-6 py-10 text-sm text-fg-muted">Carregando arquivo…</p>
         ) : null}
@@ -247,47 +239,27 @@ export function ProjectFileView({
           </p>
         ) : null}
         {saveError ? (
-          <p className="mx-4 my-3 rounded-lg border border-danger/25 bg-danger/8 px-3 py-2 text-sm text-danger sm:mx-6">
+          <p className="absolute top-2 right-2 left-2 z-10 mx-auto max-w-xl rounded-lg border border-danger/25 bg-danger/8 px-3 py-2 text-sm text-danger sm:left-auto sm:right-4">
             {saveError}
           </p>
         ) : null}
         {truncated ? (
-          <p className="mx-4 my-3 rounded-lg border border-line bg-subtle px-3 py-2 text-[12px] text-fg-muted sm:mx-6">
+          <p className="absolute top-2 right-2 left-2 z-10 mx-auto max-w-xl rounded-lg border border-line bg-subtle/95 px-3 py-2 text-[12px] text-fg-muted backdrop-blur sm:left-auto sm:right-4">
             Arquivo grande — aberto só para leitura (não dá para salvar um
             recorte parcial).
           </p>
         ) : null}
-        {!loading && !error && !showEditor ? (
-          <div className="font-mono text-[12px] leading-5">
-            {content.length === 0 ? (
-              <p className="px-6 py-10 text-sm text-fg-muted">Arquivo vazio.</p>
-            ) : (
-              lines.map((line, index) => (
-                <div
-                  key={`${index}-${line.slice(0, 24)}`}
-                  className="grid grid-cols-[3.25rem_minmax(0,1fr)] whitespace-pre-wrap break-all text-fg/85"
-                >
-                  <span className="select-none border-r border-line/60 px-2 py-0.5 text-right text-[10px] tabular-nums text-fg/35">
-                    {index + 1}
-                  </span>
-                  <span className="px-3 py-0.5">{line || " "}</span>
-                </div>
-              ))
-            )}
-          </div>
-        ) : null}
-        {!loading && !error && showEditor ? (
-          <textarea
-            ref={textareaRef}
+        {!loading && !error ? (
+          <CodeEditor
+            path={path}
             value={content}
-            onChange={(event) => {
-              setContent(event.target.value);
+            readOnly={forceReadOnly}
+            active={active}
+            onChange={(next) => {
+              setContent(next);
               setSaveError(null);
               setSavedFlash(false);
             }}
-            spellCheck={false}
-            className="block h-full min-h-full w-full resize-none border-0 bg-transparent px-4 py-3 font-mono text-[12px] leading-5 text-fg/90 outline-none sm:px-6"
-            aria-label={`Editar ${path}`}
           />
         ) : null}
       </div>

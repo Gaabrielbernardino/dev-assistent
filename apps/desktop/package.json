@@ -18,9 +18,11 @@
     "dist:mac:dir": "electron-builder --mac --dir --config electron-builder.yml"
   },
   "dependencies": {
+    "@monaco-editor/react": "^4.7.0",
     "@paper-design/shaders": "^0.0.84",
     "framer-motion": "^15.0.2",
     "lucide-react": "^1.90.0",
+    "monaco-editor": "^0.58.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-markdown": "^10.1.0",

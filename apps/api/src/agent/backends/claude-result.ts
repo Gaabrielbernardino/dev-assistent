@@ -1,4 +1,7 @@
-import type { AgentProgress } from '../agent-progress.js';
+import {
+  type AgentProgress,
+  withAssistantText,
+} from '../agent-progress.js';
 import type { RunTokenUsage } from '../run-usage.js';
 
 type ClaudeContentBlock = {
@@ -147,18 +150,23 @@ export function mapClaudeProgressLine(
   const event = parsed as ClaudeStreamEvent;
   const type = event.type?.trim();
 
+  const carry = (
+    progress: AgentProgress,
+    update?: { snapshot?: string | null },
+  ) => withAssistantText(progress, previous, update);
+
   if (type === 'system') {
     if (event.subtype === 'init') {
-      return {
+      return carry({
         phase: 'Claude Code iniciado',
         detail: previous?.detail ?? null,
         toolName: 'claude-code',
         lastEventAt: new Date().toISOString(),
         eventCount: (previous?.eventCount ?? 0) + 1,
-      };
+      });
     }
     // hooks / outros system events: mantém vivo sem poluir
-    return {
+    return carry({
       phase: previous?.phase?.startsWith('Claude')
         ? previous.phase
         : 'Claude Code em execução…',
@@ -166,45 +174,54 @@ export function mapClaudeProgressLine(
       toolName: keepToolName(previous),
       lastEventAt: new Date().toISOString(),
       eventCount: (previous?.eventCount ?? 0) + 1,
-    };
+    });
   }
 
   if (type === 'assistant') {
     const blocks = event.message?.content ?? [];
     for (const block of blocks) {
       if (block.type === 'tool_use') {
-        return mapToolUse(block, previous);
+        const toolProgress = mapToolUse(block, previous);
+        if (!toolProgress) return null;
+        return withAssistantText(toolProgress, previous);
       }
     }
     if (blocks.some((block) => block.type === 'thinking')) {
-      return {
+      return carry({
         phase: 'Claude está pensando…',
         detail: previous?.detail ?? null,
         toolName: keepToolName(previous),
         lastEventAt: new Date().toISOString(),
         eventCount: (previous?.eventCount ?? 0) + 1,
-      };
+      });
     }
-    if (
-      blocks.some(
-        (block) => block.type === 'text' && Boolean(block.text?.trim()),
+    const text = blocks
+      .map((block) =>
+        block.type === 'text' && typeof block.text === 'string'
+          ? block.text
+          : '',
       )
-    ) {
-      return {
-        phase: 'Claude está respondendo…',
-        detail: previous?.detail ?? null,
-        toolName: keepToolName(previous),
-        lastEventAt: new Date().toISOString(),
-        eventCount: (previous?.eventCount ?? 0) + 1,
-      };
+      .join('')
+      .trim();
+    if (text) {
+      return carry(
+        {
+          phase: 'Claude está respondendo…',
+          detail: previous?.detail ?? null,
+          toolName: keepToolName(previous),
+          lastEventAt: new Date().toISOString(),
+          eventCount: (previous?.eventCount ?? 0) + 1,
+        },
+        { snapshot: text },
+      );
     }
-    return {
+    return carry({
       phase: 'Claude está processando…',
       detail: previous?.detail ?? null,
       toolName: keepToolName(previous),
       lastEventAt: new Date().toISOString(),
       eventCount: (previous?.eventCount ?? 0) + 1,
-    };
+    });
   }
 
   if (type === 'user') {
@@ -220,7 +237,7 @@ export function mapClaudeProgressLine(
         /File (?:created|updated|written) successfully/i.test(
           toolResultText(event),
         );
-      return {
+      return carry({
         phase: wrote ? `Alterou ${short}` : `Leu ${short}`,
         detail: short,
         toolName: wrote
@@ -232,11 +249,11 @@ export function mapClaudeProgressLine(
             : previousTool,
         lastEventAt: new Date().toISOString(),
         eventCount: (previous?.eventCount ?? 0) + 1,
-      };
+      });
     }
     if (previousTool !== 'claude-code') {
       const verb = TOOL_PHASE[previousTool] ?? previousTool;
-      return {
+      return carry({
         phase: previous?.detail
           ? `${verb} ok · ${previous.detail}`
           : `${verb} ok`,
@@ -244,50 +261,54 @@ export function mapClaudeProgressLine(
         toolName: previousTool,
         lastEventAt: new Date().toISOString(),
         eventCount: (previous?.eventCount ?? 0) + 1,
-      };
+      });
     }
-    return {
+    return carry({
       phase: 'Claude recebeu resultado da ferramenta…',
       detail: previous?.detail ?? null,
       toolName: previousTool,
       lastEventAt: new Date().toISOString(),
       eventCount: (previous?.eventCount ?? 0) + 1,
-    };
+    });
   }
 
   if (type === 'rate_limit_event') {
-    return {
+    return carry({
       phase: previous?.phase ?? 'Claude Code em execução…',
       detail: previous?.detail ?? null,
       toolName: keepToolName(previous),
       lastEventAt: new Date().toISOString(),
       eventCount: (previous?.eventCount ?? 0) + 1,
-    };
+    });
   }
 
   if (type === 'result') {
-    return {
-      phase: event.is_error
-        ? 'Claude Code terminou com erro'
-        : 'Claude Code concluiu',
-      detail:
-        typeof event.result === 'string'
-          ? event.result.trim().slice(0, 240) || null
-          : previous?.detail ?? null,
-      toolName: 'claude-code',
-      lastEventAt: new Date().toISOString(),
-      eventCount: (previous?.eventCount ?? 0) + 1,
-    };
+    const resultText =
+      typeof event.result === 'string' ? event.result.trim() : '';
+    return carry(
+      {
+        phase: event.is_error
+          ? 'Claude Code terminou com erro'
+          : 'Claude Code concluiu',
+        detail: resultText
+          ? resultText.slice(0, 240)
+          : (previous?.detail ?? null),
+        toolName: 'claude-code',
+        lastEventAt: new Date().toISOString(),
+        eventCount: (previous?.eventCount ?? 0) + 1,
+      },
+      resultText ? { snapshot: resultText } : undefined,
+    );
   }
 
   // Qualquer outro JSON do stream: marca atividade sem jogar bruto na UI.
-  return {
+  return carry({
     phase: previous?.phase ?? 'Claude Code em execução…',
     detail: previous?.detail ?? null,
     toolName: keepToolName(previous),
     lastEventAt: new Date().toISOString(),
     eventCount: (previous?.eventCount ?? 0) + 1,
-  };
+  });
 }
 
 /** Extrai o texto final do evento `result` no stream-json. */

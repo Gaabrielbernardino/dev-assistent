@@ -1,4 +1,7 @@
-import type { AgentProgress } from '../agent-progress.js';
+import {
+  type AgentProgress,
+  withAssistantText,
+} from '../agent-progress.js';
 import type { RunTokenUsage } from '../run-usage.js';
 
 /**
@@ -143,15 +146,20 @@ export function mapCursorProgressLine(
   const trimmed = line.trim();
   if (!trimmed) return null;
 
+  const carry = (
+    progress: AgentProgress,
+    update?: { snapshot?: string | null },
+  ) => withAssistantText(progress, previous, update);
+
   if (stream === 'stderr') {
     if (/^\s*$/.test(trimmed)) return null;
-    return {
+    return carry({
       phase: `Cursor: ${trimmed.slice(0, 160)}`,
       detail: previous?.detail ?? null,
       toolName: previous?.toolName ?? 'agent',
       lastEventAt: new Date().toISOString(),
       eventCount: (previous?.eventCount ?? 0) + 1,
-    };
+    });
   }
 
   const parsed = tryParseJson(trimmed);
@@ -167,24 +175,24 @@ export function mapCursorProgressLine(
       (typeof event.error === 'object' && event.error?.message) ||
       messageText(event) ||
       'falha no agente';
-    return {
+    return carry({
       phase: `Cursor: ${message.slice(0, 160)}`,
       detail: message.slice(0, 400),
       toolName: previous?.toolName ?? 'agent',
       lastEventAt: now,
       eventCount: baseCount,
-    };
+    });
   }
 
   if (type === 'system' || type === 'status') {
     const subtype = event.subtype || event.status || 'status';
-    return {
+    return carry({
       phase: `Cursor: ${String(subtype).slice(0, 80)}…`,
       detail: previous?.detail ?? null,
       toolName: 'agent',
       lastEventAt: now,
       eventCount: baseCount,
-    };
+    });
   }
 
   if (type === 'tool_call' || type === 'tool_use') {
@@ -202,29 +210,32 @@ export function mapCursorProgressLine(
       pathFromArgs(event.tool_call?.args || event.tool_call?.input) ??
       previous?.detail ??
       null;
-    return {
+    return carry({
       phase: `${verb}${detail ? ` ${detail}` : ''}…`,
       detail,
       toolName: name,
       lastEventAt: now,
       eventCount: baseCount,
-    };
+    });
   }
 
   if (type === 'assistant' || type === 'thinking' || type === 'result') {
     const text = messageText(event);
-    return {
-      phase:
-        type === 'thinking'
-          ? 'Cursor: pensando…'
-          : type === 'result'
-            ? 'Cursor: concluindo…'
-            : 'Cursor: respondendo…',
-      detail: text ? text.slice(0, 240) : (previous?.detail ?? null),
-      toolName: previous?.toolName ?? 'agent',
-      lastEventAt: now,
-      eventCount: baseCount,
-    };
+    return carry(
+      {
+        phase:
+          type === 'thinking'
+            ? 'Cursor: pensando…'
+            : type === 'result'
+              ? 'Cursor: concluindo…'
+              : 'Cursor: respondendo…',
+        detail: text ? text.slice(0, 240) : (previous?.detail ?? null),
+        toolName: previous?.toolName ?? 'agent',
+        lastEventAt: now,
+        eventCount: baseCount,
+      },
+      type === 'thinking' ? undefined : { snapshot: text || null },
+    );
   }
 
   return null;

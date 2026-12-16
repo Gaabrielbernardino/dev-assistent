@@ -1,4 +1,7 @@
-import type { AgentProgress } from '../agent-progress.js';
+import {
+  type AgentProgress,
+  withAssistantText,
+} from '../agent-progress.js';
 import type { RunTokenUsage } from '../run-usage.js';
 
 export type AgyUsageRaw = {
@@ -198,11 +201,16 @@ export function mapAgyProgressLine(
   previous: AgentProgress | null,
 ): AgentProgress | null {
   const idle = mapAgyIdleBackgroundLine(line);
+  const carry = (
+    progress: AgentProgress,
+    update?: { snapshot?: string | null; delta?: string | null },
+  ) => withAssistantText(progress, previous, update);
+
   if (idle) {
-    return {
+    return carry({
       ...idle,
       eventCount: (previous?.eventCount ?? 0) + 1,
-    };
+    });
   }
 
   if (stream !== 'stdout' || !line.startsWith('{')) return null;
@@ -215,7 +223,7 @@ export function mapAgyProgressLine(
     const toolName = step.tool_name || step.tool_info?.name || null;
     const command = commandFromToolInfo(step.tool_info);
     if (step.step_type === 'tool' && step.state === 'ACTIVE') {
-      return {
+      return carry({
         phase: toolName
           ? `Antigravity: ${toolName}`
           : 'Antigravity: ferramenta…',
@@ -223,10 +231,10 @@ export function mapAgyProgressLine(
         toolName,
         lastEventAt: new Date().toISOString(),
         eventCount: (previous?.eventCount ?? 0) + 1,
-      };
+      });
     }
     if (step.step_type === 'tool' && step.state === 'DONE') {
-      return {
+      return carry({
         phase: toolName
           ? `Antigravity: ${toolName} ok`
           : 'Antigravity: ferramenta ok',
@@ -234,32 +242,44 @@ export function mapAgyProgressLine(
         toolName,
         lastEventAt: new Date().toISOString(),
         eventCount: (previous?.eventCount ?? 0) + 1,
-      };
+      });
     }
     if (step.step_type === 'agent_response' && step.state === 'ACTIVE') {
-      const delta = step.text_delta?.trim();
-      return {
-        phase: 'Antigravity respondendo…',
-        detail: delta ? delta.slice(0, 200) : previous?.detail ?? null,
-        toolName: previous?.toolName ?? null,
-        lastEventAt: new Date().toISOString(),
-        eventCount: (previous?.eventCount ?? 0) + 1,
-      };
+      const delta = step.text_delta ?? '';
+      return carry(
+        {
+          phase: 'Antigravity respondendo…',
+          detail: delta
+            ? delta.trim().slice(0, 200)
+            : (previous?.detail ?? null),
+          toolName: previous?.toolName ?? null,
+          lastEventAt: new Date().toISOString(),
+          eventCount: (previous?.eventCount ?? 0) + 1,
+        },
+        delta ? { delta } : undefined,
+      );
     }
   }
 
   if (event.event === 'result' && event.result) {
     const status = event.result.status || 'done';
-    return {
-      phase:
-        status === 'SUCCESS'
-          ? 'Antigravity concluiu'
-          : `Antigravity: ${status}`,
-      detail: event.result.error?.slice(0, 240) || null,
-      toolName: 'antigravity',
-      lastEventAt: new Date().toISOString(),
-      eventCount: (previous?.eventCount ?? 0) + 1,
-    };
+    const response =
+      typeof event.result.response === 'string'
+        ? event.result.response.trim()
+        : '';
+    return carry(
+      {
+        phase:
+          status === 'SUCCESS'
+            ? 'Antigravity concluiu'
+            : `Antigravity: ${status}`,
+        detail: event.result.error?.slice(0, 240) || null,
+        toolName: 'antigravity',
+        lastEventAt: new Date().toISOString(),
+        eventCount: (previous?.eventCount ?? 0) + 1,
+      },
+      response ? { snapshot: response } : undefined,
+    );
   }
 
   return null;

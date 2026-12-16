@@ -25,6 +25,12 @@ export default defineConfig({
     strictPort: true,
   },
   base: "./",
+  optimizeDeps: {
+    include: ["monaco-editor", "@monaco-editor/react"],
+  },
+  worker: {
+    format: "es",
+  },
   build: {
     outDir: path.resolve(rootDir, "dist"),
     emptyOutDir: true,

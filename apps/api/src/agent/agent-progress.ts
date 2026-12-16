@@ -1,3 +1,7 @@
+import {
+  appendAssistantDelta,
+  mergeAssistantText,
+} from './assistant-text.js';
 import type { RunUsageSnapshot } from './run-usage.js';
 
 export type AgentProgress = {
@@ -7,7 +11,27 @@ export type AgentProgress = {
   lastEventAt: string;
   eventCount: number;
   runUsage?: RunUsageSnapshot | null;
+  /**
+   * Texto parcial da resposta do assistente (stream).
+   * Acumulado entre eventos; a UI do Chat renderiza ao vivo.
+   */
+  assistantText?: string | null;
 };
+
+/** Preserva/atualiza `assistantText` ao montar um novo snapshot de progresso. */
+export function withAssistantText(
+  progress: AgentProgress,
+  previous: AgentProgress | null,
+  update?: { snapshot?: string | null; delta?: string | null },
+): AgentProgress {
+  let text = previous?.assistantText ?? progress.assistantText ?? null;
+  if (update?.delta) {
+    text = appendAssistantDelta(text, update.delta);
+  } else if (update?.snapshot != null && update.snapshot !== '') {
+    text = mergeAssistantText(text, update.snapshot);
+  }
+  return { ...progress, assistantText: text };
+}
 
 const TOOL_LABELS: Record<string, string> = {
   read_file: 'lendo arquivo',
@@ -71,6 +95,9 @@ export function progressFromStreamEvent(
     eventCount,
   };
 
+  const carry = (progress: AgentProgress, update?: { snapshot?: string | null }) =>
+    withAssistantText(progress, previous, update);
+
   switch (event.type) {
     case 'status': {
       const status = String(event.status ?? '').toUpperCase();
@@ -82,58 +109,67 @@ export function progressFromStreamEvent(
         CANCELLED: 'Cancelando…',
         EXPIRED: 'A execução expirou…',
       };
-      return { ...base, phase: map[status] ?? `Status: ${status || 'desconhecido'}` };
+      return carry({
+        ...base,
+        phase: map[status] ?? `Status: ${status || 'desconhecido'}`,
+      });
     }
     case 'task': {
       const text = event.text?.trim();
       if (!text) return null;
-      return { ...base, phase: text, detail: text };
+      return carry({ ...base, phase: text, detail: text });
     }
     case 'tool_call': {
       const tool = String(event.name ?? 'ferramenta');
       const label = friendlyTool(tool);
       const status = String(event.status ?? '');
       if (status === 'running') {
-        return {
+        return carry({
           ...base,
           phase: `Em andamento: ${label}`,
           detail: label,
           toolName: tool,
-        };
+        });
       }
       if (status === 'completed') {
-        return {
+        return carry({
           ...base,
           phase: `Concluiu: ${label}`,
           detail: label,
           toolName: tool,
-        };
+        });
       }
       if (status === 'error') {
-        return {
+        return carry({
           ...base,
           phase: `Falha em: ${label}`,
           detail: label,
           toolName: tool,
-        };
+        });
       }
-      return {
+      return carry({
         ...base,
         phase: `Ferramenta: ${label}`,
         detail: label,
         toolName: tool,
-      };
+      });
     }
     case 'thinking':
-      return { ...base, phase: 'Raciocinando sobre a solicitação…' };
+      return carry({ ...base, phase: 'Raciocinando sobre a solicitação…' });
     case 'assistant': {
-      const hasText = Boolean(
-        event.message?.content?.some(
-          (block) => block.type === 'text' && Boolean(block.text?.trim()),
-        ),
+      const text = (event.message?.content ?? [])
+        .map((block) =>
+          block.type === 'text' && typeof block.text === 'string'
+            ? block.text
+            : '',
+        )
+        .join('')
+        .trim();
+      if (!text && !event.text?.trim()) return null;
+      return carry(
+        { ...base, phase: 'Escrevendo resposta…' },
+        { snapshot: text || event.text },
       );
-      if (!hasText) return null;
-      return { ...base, phase: 'Escrevendo resposta…' };
     }
     default:
       return null;

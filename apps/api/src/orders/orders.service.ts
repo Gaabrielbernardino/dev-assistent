@@ -153,11 +153,19 @@ const ACTION_ALTERNATIVE_INTENTS = new Set([
 export const ORPHANED_RUN_MESSAGE =
   'Execução interrompida: a API reiniciou. O processo do agente não sobrevive ao restart.';
 
+const PROGRESS_FLUSH_MS = 200;
+
 @Injectable()
 export class OrdersService implements OnModuleInit {
   private readonly logger = new Logger(OrdersService.name);
   /** Provider → epoch ms até quando considerar sem cota (processo da API). */
   private readonly quotaBlockedUntil = new Map<AgentBackendId, number>();
+  /** Debounce de escrita de progresso (stream de assistantText). */
+  private readonly pendingProgress = new Map<string, Order['agentProgress']>();
+  private readonly progressFlushTimers = new Map<
+    string,
+    ReturnType<typeof setTimeout>
+  >();
 
   constructor(
     private readonly projectsService: ProjectsService,
@@ -446,35 +454,55 @@ export class OrdersService implements OnModuleInit {
     let message = interpreted.message ?? null;
     let executionState = this.executionStateForStatus(status);
 
-    // A configuração dispensa só o gate de alto impacto; ambiguidade sempre confirma.
-    let dispensedHighImpact = false;
+    // Flag desligada: dispensa gates “soft” (alto impacto, baixa confiança,
+    // unknown → vira pergunta, stage gate). Continua pedindo confirmação só
+    // quando falta projeto/catálogo — senão a mesa não sabe onde executar.
+    const confirmationsRelaxed = !settings.requireHighImpactConfirmation;
+    const dispensableCodes = new Set([
+      'high_impact_gate',
+      'low_confidence',
+      'unknown_intent',
+    ]);
+    let dispensedSoftGate = false;
+    let resolvedIntent = interpreted.intent;
+    let resolvedInterpretedAction =
+      interpreted.interpretedAction ?? interpreted.intent;
+    let interpretationErrorCode = interpreted.interpretationErrorCode ?? null;
     if (
       status === 'needs_confirmation' &&
-      !settings.requireHighImpactConfirmation &&
-      interpreted.interpretationErrorCode === 'high_impact_gate' &&
-      interpreted.projectSlug
+      confirmationsRelaxed &&
+      interpreted.projectSlug &&
+      dispensableCodes.has(interpreted.interpretationErrorCode ?? '')
     ) {
       status = 'accepted_stub';
       confirmationPrompt = null;
-      message =
-        'Confirmação dispensada nas configurações (alto impacto).';
+      message = 'Confirmação dispensada nas configurações.';
       executionState = this.executionStateForStatus(status);
-      dispensedHighImpact = true;
+      dispensedSoftGate = true;
+      if (interpreted.interpretationErrorCode === 'unknown_intent') {
+        resolvedIntent = 'question';
+        resolvedInterpretedAction = 'question';
+      }
+      interpretationErrorCode = null;
     }
 
-    // Soft-gate da metodologia: etapa atual não permite esta ação → confirma.
-    // Quando o gate de alto impacto foi dispensado nas configurações, não
-    // re-bloqueia a mesma ação (ex.: deploy) via soft-gate de etapa.
-    let interpretationErrorCode = interpreted.interpretationErrorCode ?? null;
+    const directGitPlan = resolveDirectGitPlan(resolvedIntent, utterance);
+
+    // Soft-gate da metodologia: só com confirmações ligadas.
+    // Comandos git locais (add/status/diff/…) nunca passam por stage gate.
+    const skipStageForLocalGitCommand =
+      Boolean(directGitPlan) && directGitPlan!.kind === 'command';
     if (
       status === 'accepted_stub' &&
       interpreted.projectSlug &&
       !options.buildStepRef &&
       !options.skipStageGate &&
-      !dispensedHighImpact
+      !confirmationsRelaxed &&
+      !dispensedSoftGate &&
+      !skipStageForLocalGitCommand
     ) {
       const project = await this.projectsService.getBySlug(interpreted.projectSlug);
-      const allow = allowForIntent(interpreted.intent);
+      const allow = allowForIntent(resolvedIntent);
       if (project && allow) {
         const stage = getStage(project.methodologyId, project.currentStageId);
         if (stage && !stageAllows(stage, allow)) {
@@ -486,11 +514,6 @@ export class OrdersService implements OnModuleInit {
         }
       }
     }
-
-    const directGitPlan = resolveDirectGitPlan(
-      interpreted.intent,
-      utterance,
-    );
     let commitMessage: string | null = null;
     if (isDirectGitWorkflow(directGitPlan) && directGitPlan.commit) {
       let localPath: string | null = null;
@@ -511,15 +534,15 @@ export class OrdersService implements OnModuleInit {
       utterance,
       source: interpreted.source,
       projectSlug: interpreted.projectSlug,
-      intent: interpreted.intent,
-      interpretedAction: interpreted.interpretedAction ?? interpreted.intent,
+      intent: resolvedIntent,
+      interpretedAction: resolvedInterpretedAction,
       confidence: interpreted.confidence,
       risk: interpreted.risk ?? (interpreted.highImpact ? 'high' : 'medium'),
       reason: interpreted.reason ?? null,
-      alternatives: interpreted.alternatives ?? [],
+      alternatives: dispensedSoftGate ? [] : (interpreted.alternatives ?? []),
       highImpact: interpreted.highImpact,
       highImpactSource: highImpactSourceFromIntent(
-        interpreted.intent,
+        resolvedIntent,
         interpreted.highImpact,
       ),
       status,
@@ -1072,6 +1095,7 @@ export class OrdersService implements OnModuleInit {
       );
     }
 
+    this.clearProgressDebounce(id);
     const cancelled = await this.patchOrder(id, {
       status: 'cancelled',
       executionState: 'finished',
@@ -1930,6 +1954,25 @@ export class OrdersService implements OnModuleInit {
     progress: Order['agentProgress'],
   ): Promise<void> {
     if (!progress) return;
+    this.pendingProgress.set(orderId, progress);
+    if (this.progressFlushTimers.has(orderId)) return;
+    const timer = setTimeout(() => {
+      this.progressFlushTimers.delete(orderId);
+      void this.flushPendingProgress(orderId);
+    }, PROGRESS_FLUSH_MS);
+    this.progressFlushTimers.set(orderId, timer);
+  }
+
+  /** Descarta timer e grava o último progresso pendente (fim do run / cancel). */
+  private async flushPendingProgress(orderId: string): Promise<void> {
+    const timer = this.progressFlushTimers.get(orderId);
+    if (timer) {
+      clearTimeout(timer);
+      this.progressFlushTimers.delete(orderId);
+    }
+    const progress = this.pendingProgress.get(orderId);
+    this.pendingProgress.delete(orderId);
+    if (!progress) return;
     try {
       await this.store.update((orders) => {
         const index = orders.findIndex((item) => item.id === orderId);
@@ -1939,7 +1982,6 @@ export class OrdersService implements OnModuleInit {
         orders[index] = {
           ...current,
           agentProgress: progress,
-          // Mantém executionStartedAt; updatedAt marca último sinal.
           updatedAt: new Date().toISOString(),
         };
         return orders;
@@ -1947,6 +1989,15 @@ export class OrdersService implements OnModuleInit {
     } catch {
       // Progresso é best-effort; não derruba a execução.
     }
+  }
+
+  private clearProgressDebounce(orderId: string): void {
+    const timer = this.progressFlushTimers.get(orderId);
+    if (timer) {
+      clearTimeout(timer);
+      this.progressFlushTimers.delete(orderId);
+    }
+    this.pendingProgress.delete(orderId);
   }
 
   private async patchOrder(
@@ -2209,6 +2260,7 @@ export class OrdersService implements OnModuleInit {
       localPath?: string | null;
     },
   ): Promise<void> {
+    this.clearProgressDebounce(orderId);
     const changesResultTree = result.changesResultTree ?? null;
     const followUps = Array.isArray(result.followUps) ? result.followUps : [];
     const agentUsage = result.runUsage ?? null;

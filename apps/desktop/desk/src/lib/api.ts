@@ -266,6 +266,8 @@ export type OrderAgentProgress = {
   lastEventAt: string;
   eventCount: number;
   runUsage?: OrderAgentUsage | null;
+  /** Texto parcial da resposta (stream) — Modo Chat. */
+  assistantText?: string | null;
 };
 
 export type OrderAttachment = {

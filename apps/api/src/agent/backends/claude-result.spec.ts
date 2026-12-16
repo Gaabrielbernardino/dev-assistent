@@ -133,4 +133,27 @@ describe('claude-result', () => {
     ].join('\n');
     expect(extractClaudeSummary(stdout, '')).toBe('Resumo final do agente.');
   });
+
+  it('acumula assistantText ao responder', () => {
+    const first = mapClaudeProgressLine(
+      'stdout',
+      JSON.stringify({
+        type: 'assistant',
+        message: { content: [{ type: 'text', text: 'Stack:' }] },
+      }),
+      null,
+    );
+    expect(first?.assistantText).toBe('Stack:');
+    const second = mapClaudeProgressLine(
+      'stdout',
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          content: [{ type: 'text', text: 'Stack:\n- Next.js' }],
+        },
+      }),
+      first,
+    );
+    expect(second?.assistantText).toBe('Stack:\n- Next.js');
+  });
 });

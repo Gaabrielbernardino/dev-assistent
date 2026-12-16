@@ -118,6 +118,15 @@ function tryParseGitCommandLine(text: string): DirectGitCommandPlan | null {
   }
 
   let argv = parsed.argv;
+  // `git commit -m/-am …` vira o fluxo de commit da mesa: a mensagem é
+  // extraída da fala (inclusive sem aspas) e mostrada/editável na confirmação.
+  if (
+    argv[0]?.toLowerCase() === 'commit' &&
+    /^\s*git\b/i.test(text) &&
+    isSimpleCommitArgv(argv)
+  ) {
+    return null;
+  }
   // `git add` sem paths → stage all (atalho da mesa).
   if (
     argv[0]?.toLowerCase() === 'add' &&
@@ -131,6 +140,21 @@ function tryParseGitCommandLine(text: string): DirectGitCommandPlan | null {
     argv,
     label: ['git', ...argv].join(' '),
   };
+}
+
+/** `commit` só com -m/-a/-am (sem --amend, --no-verify, paths…): cabe no fluxo da mesa. */
+function isSimpleCommitArgv(argv: string[]): boolean {
+  const rest = argv.slice(1);
+  let afterMessageFlag = false;
+  for (const token of rest) {
+    if (afterMessageFlag) continue; // resto da linha é a mensagem
+    if (/^-[am]+$/i.test(token)) {
+      if (/m/i.test(token)) afterMessageFlag = true;
+      continue;
+    }
+    return false;
+  }
+  return true;
 }
 
 function resolveGitCommandPhrase(text: string): DirectGitCommandPlan | null {
@@ -198,7 +222,10 @@ export function extractExplicitCommitMessage(
     /\bmessage\s*[:=]\s*["“]?([^"”\n]+)["”]?/i,
     /\bcom(?:\s+a)?\s+mensagem\s+["“]([^"”]+)["”]/i,
     /\bcommit(?:ar|a)?\s+(?:com\s+)?["“]([^"”]+)["”]/i,
-    /\b-m\s+["']([^"']+)["']/i,
+    /(?:^|\s)-[a-z]*m\s+["“']([^"”']+)["”']/i,
+    /\b--message[=\s]+["“']?([^"”'\n]+)["”']?/i,
+    // `git commit -am fix: add chat` (mensagem sem aspas até o fim da linha)
+    /\bgit\s+commit\b[^\n]*?\s-[a-z]*m\s+([^\n"“']+)$/i,
   ];
   for (const pattern of patterns) {
     const match = text.match(pattern);
