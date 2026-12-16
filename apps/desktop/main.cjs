@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, dialog, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, screen, shell } = require('electron');
 const { exec, spawn } = require('node:child_process');
 const http = require('node:http');
 const path = require('node:path');
@@ -627,6 +627,39 @@ ipcMain.handle('desk:window-is-maximized', (event) => {
 
 ipcMain.handle('desk:get-version', () => {
   return app.getVersion();
+});
+
+ipcMain.handle('desk:is-packaged', () => {
+  return IS_PACKAGED;
+});
+
+ipcMain.handle('desk:get-platform', () => {
+  return { platform: process.platform, arch: process.arch };
+});
+
+ipcMain.handle('desk:open-external', async (_event, url) => {
+  if (typeof url !== 'string' || !url.trim()) {
+    throw new Error('URL inválida');
+  }
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error('URL inválida');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Somente HTTPS');
+  }
+  // Releases e download do instalador ficam neste repo.
+  const allowedHost = parsed.hostname === 'github.com';
+  const allowedPath =
+    parsed.pathname.startsWith('/Gaabrielbernardino/dev-assistent/') ||
+    parsed.pathname === '/Gaabrielbernardino/dev-assistent';
+  if (!allowedHost || !allowedPath) {
+    throw new Error('URL não permitida');
+  }
+  await shell.openExternal(parsed.toString());
+  return true;
 });
 
 ipcMain.handle('confirm-popup:get-payload', () => {

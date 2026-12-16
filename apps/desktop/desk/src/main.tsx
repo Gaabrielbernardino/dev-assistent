@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import AskPage from "./ask/page";
 import SettingsPage from "./settings/page";
 import { OnboardingFlow } from "./onboarding/onboarding-flow";
+import { UpdateChecker } from "./components/UpdateChecker";
 import { readOnboardingCompleted } from "./onboarding/storage";
 import "./index.css";
 
@@ -40,10 +41,12 @@ function App() {
     );
   }
 
-  if (view === "settings") {
-    return <SettingsPage />;
-  }
-  return <AskPage />;
+  return (
+    <>
+      {view === "settings" ? <SettingsPage /> : <AskPage />}
+      <UpdateChecker enabled={onboardingDone} />
+    </>
+  );
 }
 
 const root = document.getElementById("root");

@@ -29,6 +29,9 @@ interface DeskAssistantBridge {
   isNative?: boolean;
   pickDirectory?: () => Promise<{ path: string; name: string } | null>;
   getVersion?: () => Promise<string>;
+  isPackaged?: () => Promise<boolean>;
+  getPlatform?: () => Promise<{ platform: string; arch: string }>;
+  openExternal?: (url: string) => Promise<boolean>;
   windowMinimize?: () => Promise<void>;
   windowMaximizeToggle?: () => Promise<boolean>;
   windowClose?: () => Promise<void>;

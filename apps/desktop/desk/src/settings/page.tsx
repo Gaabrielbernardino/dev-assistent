@@ -8,10 +8,16 @@ import {
   type AppSettings,
 } from "@/lib/api";
 import {
+  fetchLatestAppUpdate,
+  openUpdateDownload,
+  type AppUpdateOffer,
+} from "@/lib/app-update";
+import {
   TELEMETRY_COLLECTS,
   TELEMETRY_NEVER,
   telemetryStatusLabel,
 } from "@/lib/privacy-copy";
+import { UpdateAvailableDialog } from "@/components/UpdateAvailableDialog";
 import { ReliabilityPanel } from "./reliability-panel";
 import { useEffect, useState } from "react";
 
@@ -153,6 +159,10 @@ export default function SettingsPage() {
   const [exportBusy, setExportBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [updateCheckBusy, setUpdateCheckBusy] = useState(false);
+  const [updateOffer, setUpdateOffer] = useState<AppUpdateOffer | null>(null);
+  const [updateMessage, setUpdateMessage] = useState<string | null>(null);
+  const [updateDownloadBusy, setUpdateDownloadBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -193,6 +203,61 @@ export default function SettingsPage() {
     }
   }
 
+  async function checkForUpdates() {
+    setUpdateCheckBusy(true);
+    setUpdateMessage(null);
+    setError(null);
+    try {
+      if (!window.deskAssistant?.getVersion) {
+        setUpdateMessage(
+          "A verificação de atualização só funciona no app instalado.",
+        );
+        return;
+      }
+      const offer = await fetchLatestAppUpdate({ respectDismissed: false });
+      if (offer) {
+        setUpdateOffer(offer);
+        setUpdateMessage(null);
+      } else {
+        setUpdateMessage(
+          appVersion
+            ? `Você já está na versão mais recente (${appVersion}).`
+            : "Você já está na versão mais recente.",
+        );
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Falha ao verificar atualizações",
+      );
+    } finally {
+      setUpdateCheckBusy(false);
+    }
+  }
+
+  async function downloadUpdate() {
+    if (!updateOffer) return;
+    setUpdateDownloadBusy(true);
+    try {
+      await openUpdateDownload(updateOffer.downloadUrl);
+      setUpdateOffer(null);
+    } catch {
+      try {
+        await openUpdateDownload(updateOffer.releaseUrl);
+        setUpdateOffer(null);
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Não foi possível abrir o download",
+        );
+      }
+    } finally {
+      setUpdateDownloadBusy(false);
+    }
+  }
+
   async function downloadAuditTrail() {
     setExportBusy(true);
     setError(null);
@@ -217,6 +282,7 @@ export default function SettingsPage() {
   }
 
   return (
+    <>
     <main className="flex h-dvh flex-col overflow-hidden bg-transparent text-fg">
       <header className="desk-drag relative z-50 shrink-0 border-b border-line/70 bg-surface/75 backdrop-blur-xl">
         <div className="flex h-11 items-center gap-2 px-3 sm:px-4">
@@ -342,6 +408,21 @@ export default function SettingsPage() {
                     <span className="font-medium text-fg">{appVersion}</span>
                   </p>
                 ) : null}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={updateCheckBusy}
+                    onClick={() => void checkForUpdates()}
+                    className="ui-btn ui-btn-secondary ui-btn-sm"
+                  >
+                    {updateCheckBusy
+                      ? "Verificando…"
+                      : "Verificar atualizações"}
+                  </button>
+                  {updateMessage ? (
+                    <p className="text-xs text-fg-muted">{updateMessage}</p>
+                  ) : null}
+                </div>
               </div>
             </div>
           ) : section === "metrics" ? (
@@ -483,5 +564,13 @@ export default function SettingsPage() {
         </section>
       </div>
     </main>
+    <UpdateAvailableDialog
+      open={Boolean(updateOffer)}
+      offer={updateOffer}
+      busy={updateDownloadBusy}
+      onLater={() => setUpdateOffer(null)}
+      onDownload={() => void downloadUpdate()}
+    />
+    </>
   );
 }
