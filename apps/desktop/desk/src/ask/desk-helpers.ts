@@ -104,12 +104,19 @@ export function writeProjectTabMemories(map: Record<string, ProjectTabMemory>) {
   }
 }
 
+function subAgentsSignature(order: Order): string {
+  return (order.subAgents ?? [])
+    .map((run) => `${run.subOrderId}:${run.status}:${run.finishedAt ?? ""}`)
+    .join("|");
+}
+
 /** Campos que mudam durante a execução; se nenhum mudou, o poll é ignorado. */
 export function orderSnapshotChanged(a: Order, b: Order): boolean {
   const pa = a.agentProgress;
   const pb = b.agentProgress;
   return (
     a.status !== b.status ||
+    subAgentsSignature(a) !== subAgentsSignature(b) ||
     a.updatedAt !== b.updatedAt ||
     a.executionState !== b.executionState ||
     (pa?.eventCount ?? -1) !== (pb?.eventCount ?? -1) ||

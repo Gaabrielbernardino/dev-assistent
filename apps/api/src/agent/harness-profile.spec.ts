@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildCliSystemExtras,
+  buildSubAgentsHint,
   resolveCliHarnessProfile,
   shouldIncludeFollowUpsHint,
 } from './harness-profile.js';
@@ -31,6 +32,24 @@ describe('harness-profile', () => {
     expect(light).not.toMatch(/git commit use sempre -m/i);
     expect(light).not.toMatch(/login\/OAuth/i);
     expect(light).toMatch(/apps\/data/i);
+  });
+
+  it('hint de sub-agents entra nos perfis light e full, só quando informado', () => {
+    const hint = buildSubAgentsHint('ord-1', 3001);
+    expect(hint).toMatch(/ord-1\/sub-agents/);
+    expect(hint).toMatch(/NÃO use sub-agents\/ferramentas nativas/);
+    expect(hint).toMatch(/UTF-8/);
+    expect(hint).toMatch(/--data-binary @/);
+    for (const intent of ['question', 'review', 'implement']) {
+      const withHint = buildCliSystemExtras({
+        intent,
+        utterance: 'x',
+        subAgentsHint: hint,
+      });
+      expect(withHint).toContain(hint);
+      const without = buildCliSystemExtras({ intent, utterance: 'x' });
+      expect(without).not.toContain(hint);
+    }
   });
 
   it('extras full mantêm headless completo', () => {

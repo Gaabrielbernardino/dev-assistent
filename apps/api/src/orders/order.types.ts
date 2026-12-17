@@ -128,6 +128,18 @@ export type OrderAgentUsage = {
   }>;
 };
 
+/** Sub-agent read-only (research/review) acionado pelo agente desta solicitação. */
+export type OrderSubAgentRun = {
+  subOrderId: string;
+  capability: string;
+  provider: string | null;
+  status: 'running' | 'done' | 'failed' | 'cancelled' | 'rejected';
+  task: string;
+  summary: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+};
+
 export type Order = {
   id: string;
   utterance: string;
@@ -188,6 +200,8 @@ export type Order = {
   agentProgress: OrderAgentProgress | null;
   /** Modelo/tokens/custo do run concluído. */
   agentUsage: OrderAgentUsage | null;
+  /** Sub-agents read-only acionados durante a execução (visibilidade na mesa). */
+  subAgents?: OrderSubAgentRun[];
   /** Início real da execução do agente (timer estável). */
   executionStartedAt: string | null;
   /** Snapshot do modelo usado nesta solicitação (chips/Detalhes após failover). */

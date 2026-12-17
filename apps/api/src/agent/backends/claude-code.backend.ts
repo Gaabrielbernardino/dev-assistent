@@ -5,7 +5,10 @@ import {
   extractClaudeUsage,
   mapClaudeProgressLine,
 } from './claude-result.js';
-import { cliSkipPermissionsEnabled } from './cli-permissions.js';
+import {
+  claudePermissionArgs,
+  cliSkipPermissionsEnabled,
+} from './cli-permissions.js';
 import { resolveBackendExecutable } from './cli-status.js';
 import {
   cancelCliBackend,
@@ -51,8 +54,7 @@ async function config(): Promise<CliBackendConfig> {
       const args = [
         '-p',
         bundle.prompt,
-        '--permission-mode',
-        permissionMode,
+        ...claudePermissionArgs(input.readOnly, permissionMode),
         '--output-format',
         outputFormat,
       ];
@@ -82,6 +84,7 @@ export const claudeCodeBackend: AgentBackend = {
   id: 'claude-code',
   label: 'Claude Code',
   supportsModels: true,
+  enforcesReadOnly: true,
 
   async run(orderId, input) {
     return runCliBackend(orderId, input, await config());

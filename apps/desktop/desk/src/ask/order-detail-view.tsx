@@ -15,6 +15,7 @@ import {
   providerIconSrc,
 } from "./agent-icons";
 import { AgentUsagePanel } from "./agent-usage-ui";
+import { SubAgentsPanel } from "./sub-agents-panel";
 import { LoadingLabel } from "./loading-ui";
 import {
   AgentRunningPanel,
@@ -531,6 +532,10 @@ export const OrderDetailView = memo(function OrderDetailView({
           </button>
         </div>
       </div>
+    ) : null}
+
+    {order.subAgents && order.subAgents.length > 0 ? (
+      <SubAgentsPanel runs={order.subAgents} />
     ) : null}
 
     {order.agentSummary ? (

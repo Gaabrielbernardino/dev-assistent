@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -21,6 +22,7 @@ import type { AuditTrailExport } from './audit-export.js';
 import type { ReliabilityMetrics } from '../metrics/reliability.js';
 import { fetchUrlAsAttachment } from './fetch-url-attachment.js';
 import { OrdersService } from './orders.service.js';
+import type { SubAgentRequest, SubAgentResult } from '../agent/sub-agents.js';
 
 @Controller('orders')
 export class OrdersController {
@@ -165,6 +167,18 @@ export class OrdersController {
     @Body() body: DeferOrderDto = {},
   ): Promise<Order> {
     return this.ordersService.defer(id, body);
+  }
+
+  /** Sub-agents read-only (research/review) acionados pelo agente em execução. */
+  @Post(':id/sub-agents')
+  subAgents(
+    @Param('id') id: string,
+    @Body() body: { requests?: SubAgentRequest[] },
+  ): Promise<SubAgentResult[]> {
+    if (!Array.isArray(body?.requests) || body.requests.length === 0) {
+      throw new BadRequestException('requests deve ser uma lista não vazia');
+    }
+    return this.ordersService.runSubAgents(id, body.requests);
   }
 
   @Post(':id/cancel')

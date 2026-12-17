@@ -34,6 +34,19 @@ describe('foldContextSummary', () => {
     expect(summary).not.toContain('solicitação 0');
   });
 
+  it('sinaliza o corte do corpo e não corta no meio de palavra', () => {
+    const body = 'palavra '.repeat(400);
+    const out = foldContextSummary(null, 'x', body);
+    expect(out.endsWith('…')).toBe(true);
+    expect(out).not.toMatch(/palav…$/);
+  });
+
+  it('preserva respostas de até 1500 caracteres sem cortar', () => {
+    const body = 'a'.repeat(1500);
+    const out = foldContextSummary(null, 'x', body);
+    expect(out).toContain(body);
+  });
+
   it('respeita o teto default', () => {
     const huge = foldContextSummary(
       null,

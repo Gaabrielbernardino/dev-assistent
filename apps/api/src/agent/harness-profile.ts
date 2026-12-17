@@ -27,9 +27,26 @@ export function resolveCliHarnessProfile(
   return 'full';
 }
 
+/**
+ * Instrução para o agente pai chamar sub-agents read-only (research/review)
+ * pelo endpoint local da API.
+ */
+export function buildSubAgentsHint(orderId: string, apiPort: number): string {
+  const body =
+    '{"requests":[{"capability":"research","task":"...","context":"..."}]}';
+  return [
+    `Sub-agents (somente leitura): quando quiser delegar pesquisa ou revisão em paralelo, use SEMPRE este endpoint da mesa — NÃO use sub-agents/ferramentas nativas do CLI (Task, Agent, etc.), pois só as chamadas por aqui aparecem no painel da solicitação.`,
+    `Grave o JSON ${body} (capability: "research" ou "review") em um arquivo temporário fora do repositório, em UTF-8 sem BOM (acentos preservados), e rode`,
+    `curl -s -m 600 -X POST -H "Content-Type: application/json; charset=utf-8" --data-binary @ARQUIVO.json http://127.0.0.1:${apiPort}/orders/${orderId}/sub-agents`,
+    '(não passe texto com acentos direto em -d: o terminal do Windows corrompe a codificação). A chamada bloqueia até todos terminarem (pode levar vários minutos: use timeout de Bash ≥ 10 min) e devolve JSON com um resumo por sub-agent.',
+    'Máx. 4 por solicitação, 2 ao mesmo tempo; nunca editam — você segue como único que edita. Use só se ajudar de fato e espere o retorno antes de concluir.',
+  ].join(' ');
+}
+
 export function buildCliSystemExtras(input: {
   intent: string | null;
   utterance: string;
+  subAgentsHint?: string | null;
 }): string[] {
   const profile = resolveCliHarnessProfile(input.intent, input.utterance);
   const shared = [
@@ -41,6 +58,7 @@ export function buildCliSystemExtras(input: {
     return [
       'Ambiente headless: responda direto; não explore o repo além do necessário para a solicitação.',
       'Não rode test suite nem lint/build a menos que o usuário peça.',
+      ...(input.subAgentsHint ? [input.subAgentsHint] : []),
       ...shared,
     ];
   }
@@ -58,6 +76,7 @@ export function buildCliSystemExtras(input: {
       ? 'Solicitação de commit/push: faça só git status → git add -A → git commit -m "…" → git push (se solicitado). Não rode testes nem leia dezenas de arquivos antes.'
       : 'Prefira a menor sequência de ferramentas que cumpra a solicitação.',
     'Se a solicitação for login/OAuth (codex login, claude auth, etc.): execute o comando, imprima a URL de autorização assim que existir (texto puro, sem esperar o usuário terminar), e deixe o processo em background até o login concluir. A mesa abre o navegador automaticamente.',
+    ...(input.subAgentsHint ? [input.subAgentsHint] : []),
     ...shared,
   ];
 }

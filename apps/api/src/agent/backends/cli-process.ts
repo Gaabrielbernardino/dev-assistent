@@ -7,7 +7,7 @@ import type { Readable } from 'node:stream';
 import type { AgentProgress } from '../agent-progress.js';
 import type { AgentRunInput, AgentRunResult } from '../backend.js';
 import { extractFollowUps } from '../follow-ups.js';
-import { buildCliSystemExtras } from '../harness-profile.js';
+import { buildCliSystemExtras, buildSubAgentsHint } from '../harness-profile.js';
 import {
   buildAgentHarnessText,
   buildLayeredAgentPrompt,
@@ -153,10 +153,14 @@ function headlessCliEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return env;
 }
 
-function cliSystemExtras(input: AgentRunInput): string[] {
+function cliSystemExtras(input: AgentRunInput, orderId?: string): string[] {
+  const port = Number(process.env.API_PORT ?? process.env.PORT ?? 3001);
   return buildCliSystemExtras({
     intent: input.intent,
     utterance: input.utterance,
+    // Só o agente pai (não read-only) pode acionar sub-agents.
+    subAgentsHint:
+      orderId && !input.readOnly ? buildSubAgentsHint(orderId, port) : null,
   });
 }
 
@@ -166,7 +170,7 @@ function cliSystemExtras(input: AgentRunInput): string[] {
  */
 export function buildCliPromptBundle(
   input: AgentRunInput,
-  opts?: { supportsAppendSystemPrompt?: boolean },
+  opts?: { supportsAppendSystemPrompt?: boolean; orderId?: string },
 ): CliPromptBundle {
   const append = Boolean(opts?.supportsAppendSystemPrompt);
   const layers = {
@@ -181,7 +185,7 @@ export function buildCliPromptBundle(
     mcpsBlock: null as string | null,
     priorSummaries: input.priorSummaries,
     attachments: input.attachments,
-    systemExtras: cliSystemExtras(input),
+    systemExtras: cliSystemExtras(input, opts?.orderId),
     thinNativeCli: append,
   };
 
@@ -210,6 +214,7 @@ export async function runCliBackend(
 ): Promise<AgentRunResult> {
   const bundle = buildCliPromptBundle(input, {
     supportsAppendSystemPrompt: config.supportsAppendSystemPrompt,
+    orderId,
   });
   const cmd = config.buildCommand(bundle, input);
 

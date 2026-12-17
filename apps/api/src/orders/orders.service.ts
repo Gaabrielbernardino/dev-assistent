@@ -37,6 +37,12 @@ import {
 import { cancelCliBackend } from '../agent/backends/cli-process.js';
 import { listAgentBackendStatuses } from '../agent/backends/cli-status.js';
 import { getAgentBackend } from '../agent/backends/registry.js';
+import {
+  SubAgentRunner,
+  type SubAgentEvent,
+  type SubAgentRequest,
+  type SubAgentResult,
+} from '../agent/sub-agents.js';
 import { trustsNativeProjectContext } from '../agent/native-cli-context.js';
 import { resolveOnDemandTooling } from '../agent/on-demand-tooling.js';
 import { loadProjectPolicy } from '../agent/project-policy.js';
@@ -119,6 +125,7 @@ import type {
   OrderInbox,
   OrderInboxItem,
   OrderStatus,
+  OrderSubAgentRun,
 } from './order.types.js';
 import {
   RETRYABLE_ORDER_STATUSES,
@@ -167,6 +174,16 @@ export class OrdersService implements OnModuleInit {
     ReturnType<typeof setTimeout>
   >();
 
+  /** Sub-agents read-only (research/review); teto de concorrência global. */
+  private readonly subAgents = new SubAgentRunner({
+    getBackend: (id) => getAgentBackend(id),
+    readyBackends: () => listReadyBackendIds(),
+    quotaBlocked: () => this.listQuotaBlockedNow(),
+    onEvent: (parentOrderId, event) => {
+      void this.recordSubAgentEvent(parentOrderId, event);
+    },
+  });
+
   constructor(
     private readonly projectsService: ProjectsService,
     private readonly sessionService: SessionService,
@@ -178,6 +195,86 @@ export class OrdersService implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     await this.reclaimOrphanedRuns();
+  }
+
+  /**
+   * Sub-agents de uma Order em execução: só research/review, somente leitura.
+   * O pai segue sendo o único que edita. Rejeições vêm no resultado (não lança).
+   */
+  async runSubAgents(
+    orderId: string,
+    requests: SubAgentRequest[],
+  ): Promise<SubAgentResult[]> {
+    const order = await this.getById(orderId);
+    if (order.status !== 'running') {
+      throw new ConflictException(
+        'Sub-agents só rodam dentro de uma solicitação em execução (running)',
+      );
+    }
+    const project = order.projectSlug
+      ? await this.projectsService.getBySlug(order.projectSlug)
+      : null;
+    if (!project?.localPath) {
+      throw new ConflictException(
+        'Projeto sem caminho local — sub-agents não podem rodar',
+      );
+    }
+    return this.subAgents.runBatch(
+      {
+        orderId,
+        projectName: project.name,
+        localPath: project.localPath,
+        modelSelection: order.modelSelection ?? null,
+      },
+      requests,
+      order.utterance,
+    );
+  }
+
+  /** Grava o ciclo de vida do sub-agent na Order pai (best-effort). */
+  private async recordSubAgentEvent(
+    parentOrderId: string,
+    event: SubAgentEvent,
+  ): Promise<void> {
+    const now = new Date().toISOString();
+    try {
+      await this.store.update((orders) => {
+        const index = orders.findIndex((item) => item.id === parentOrderId);
+        if (index < 0) return orders;
+        const current = this.normalize(orders[index]);
+        const runs = [...(current.subAgents ?? [])];
+        const key =
+          event.type === 'started'
+            ? event.subOrderId
+            : event.result.subOrderId;
+        const at = runs.findIndex((run) => run.subOrderId === key);
+        if (event.type === 'started') {
+          const run: OrderSubAgentRun = {
+            subOrderId: event.subOrderId,
+            capability: event.capability,
+            provider: event.provider,
+            status: 'running',
+            task: event.task,
+            summary: null,
+            startedAt: now,
+            finishedAt: null,
+          };
+          if (at >= 0) runs[at] = run;
+          else runs.push(run);
+        } else if (at >= 0) {
+          runs[at] = {
+            ...runs[at],
+            status: event.result.status,
+            summary: event.result.summary,
+            finishedAt: now,
+          };
+        }
+        orders[index] = { ...current, subAgents: runs, updatedAt: now };
+        return orders;
+      });
+    } catch {
+      // Visibilidade é best-effort; não derruba o sub-agent.
+    }
   }
 
   /**
@@ -203,6 +300,21 @@ export class OrdersService implements OnModuleInit {
           errorClass: classified.errorClass,
           errorNextStep: classified.errorNextStep,
           agentProgress: null,
+          // Sub-agents ainda "running" morreram junto com a API.
+          ...(order.subAgents?.some((run) => run.status === 'running')
+            ? {
+                subAgents: order.subAgents.map((run) =>
+                  run.status === 'running'
+                    ? {
+                        ...run,
+                        status: 'cancelled' as const,
+                        summary: run.summary ?? ORPHANED_RUN_MESSAGE,
+                        finishedAt: now,
+                      }
+                    : run,
+                ),
+              }
+            : {}),
           updatedAt: now,
         };
       });
@@ -1113,6 +1225,8 @@ export class OrdersService implements OnModuleInit {
         error as Error,
       );
     }
+    await this.subAgents.cancelAll(id);
+    this.subAgents.forget(id);
     // Login CLI direto (e qualquer spawn em cli-process) usa o mesmo mapa.
     try {
       await cancelCliBackend(id);
@@ -2261,6 +2375,9 @@ export class OrdersService implements OnModuleInit {
     },
   ): Promise<void> {
     this.clearProgressDebounce(orderId);
+    // A execução terminou: não deixa sub-agents órfãos e libera o contador.
+    await this.subAgents.cancelAll(orderId);
+    this.subAgents.forget(orderId);
     const changesResultTree = result.changesResultTree ?? null;
     const followUps = Array.isArray(result.followUps) ? result.followUps : [];
     const agentUsage = result.runUsage ?? null;
@@ -2393,17 +2510,23 @@ export class OrdersService implements OnModuleInit {
           shouldQuotaFailover = true;
         }
       }
+      // Perguntas estruturadas (mesa-ask) só existem no Modo Construir
+      // (solicitação ligada a um passo do plano). No Ask/Chat a resposta do
+      // agente é texto normal — um "?" na prosa não deve virar formulário.
+      const isBuildOrder = Boolean(current.buildStepRef);
       const userAsk =
-        result.ok && !result.limitViolation
+        isBuildOrder && result.ok && !result.limitViolation
           ? parseMesaAsk(result.summary)
           : null;
       const needsUserInput = Boolean(userAsk);
       const needsDiffConfirm =
         Boolean(diffGate) && result.ok && !needsUserInput && !result.limitViolation;
-      let cleanSummary =
-        needsUserInput && result.summary
-          ? stripMesaAskBlock(result.summary) || result.summary
-          : result.summary;
+      // O bloco :::mesa-ask nunca aparece cru no resumo — nem quando o JSON
+      // é inválido ou a solicitação não é do Construir.
+      let cleanSummary = result.summary
+        ? stripMesaAskBlock(result.summary) ||
+          (needsUserInput ? userAsk!.title : '')
+        : result.summary;
       // Para failover: preserva o último progresso no resumo (agentProgress zera).
       if (failoverHit && current.agentProgress?.phase) {
         const progressLine = [
@@ -2535,6 +2658,19 @@ export class OrdersService implements OnModuleInit {
     const missing = current.userAsk.items.filter(
       (item) => !cleaned.some((a) => a.itemId === item.id),
     );
+    const invalid = current.userAsk.items.filter((item) => {
+      if (item.allowCustom !== false || !item.options?.length) return false;
+      const value = cleaned.find((a) => a.itemId === item.id)?.value;
+      return (
+        value !== undefined &&
+        !item.options.some((o) => o.id === value || o.label === value)
+      );
+    });
+    if (invalid.length > 0) {
+      throw new BadRequestException(
+        `Resposta fora das opções: ${invalid.map((m) => m.prompt).join('; ')}`,
+      );
+    }
     if (missing.length > 0) {
       throw new BadRequestException(
         `Faltam respostas: ${missing.map((m) => m.prompt).join('; ')}`,
@@ -2547,46 +2683,17 @@ export class OrdersService implements OnModuleInit {
     });
     const buildStepRef = current.buildStepRef ?? null;
 
-    // Continuidade primeiro: última solicitação do passo passa a ser o novo run.
-    const continuation = await this.create(
-      {
-        utterance,
-        source: current.source,
-        projectSlug: current.projectSlug,
-        workSessionId: current.workSessionId,
-      },
-      {
-        interpretation: {
-          projectSlug: current.projectSlug,
-          intent: current.intent ?? 'implement',
-          interpretedAction:
-            current.interpretedAction ?? current.intent ?? 'implement',
-          confidence: 1,
-          risk: 'low',
-          reason: 'Respostas do usuário à etapa (mesa-ask)',
-          alternatives: [],
-          highImpact: false,
-          status: 'accepted_stub',
-          confirmationPrompt: null,
-          message: null,
-          source: current.source,
-          interpretationErrorCode: null,
-        },
-        buildStepRef,
-        capability: current.routeCapability ?? undefined,
-        providerPin: current.providerPin ?? null,
-      },
-    );
-
-    if (buildStepRef) {
-      await this.linkOrderToBuildStep(buildStepRef, continuation.id);
-    }
-
+    // Reivindica a pergunta antes de criar a continuação: dois envios
+    // simultâneos (duplo clique/duas abas) não podem gerar duas execuções.
+    let claimed = false;
+    let previous: Order | null = null;
     await this.store.update((orders) => {
       const index = orders.findIndex((item) => item.id === id);
       if (index < 0) return orders;
       const row = this.normalize(orders[index]);
       if (row.status !== 'needs_confirmation' || !row.userAsk) return orders;
+      claimed = true;
+      previous = orders[index];
       orders[index] = {
         ...row,
         status: 'done',
@@ -2598,6 +2705,56 @@ export class OrdersService implements OnModuleInit {
       };
       return orders;
     });
+    if (!claimed) {
+      throw new ConflictException(
+        'Esta solicitação não está aguardando respostas estruturadas.',
+      );
+    }
+
+    let continuation: Order;
+    try {
+      continuation = await this.create(
+        {
+          utterance,
+          source: current.source,
+          projectSlug: current.projectSlug,
+          workSessionId: current.workSessionId,
+        },
+        {
+          interpretation: {
+            projectSlug: current.projectSlug,
+            intent: current.intent ?? 'implement',
+            interpretedAction:
+              current.interpretedAction ?? current.intent ?? 'implement',
+            confidence: 1,
+            risk: 'low',
+            reason: 'Respostas do usuário à etapa (mesa-ask)',
+            alternatives: [],
+            highImpact: false,
+            status: 'accepted_stub',
+            confirmationPrompt: null,
+            message: null,
+            source: current.source,
+            interpretationErrorCode: null,
+          },
+          buildStepRef,
+          capability: current.routeCapability ?? undefined,
+          providerPin: current.providerPin ?? null,
+        },
+      );
+    } catch (err) {
+      // Falhou criar a continuação: devolve a pergunta para o usuário tentar de novo.
+      await this.store.update((orders) => {
+        const index = orders.findIndex((item) => item.id === id);
+        if (index >= 0 && previous) orders[index] = previous;
+        return orders;
+      });
+      throw err;
+    }
+
+    if (buildStepRef) {
+      await this.linkOrderToBuildStep(buildStepRef, continuation.id);
+    }
 
     return continuation;
   }

@@ -11,6 +11,38 @@ export function cliSkipPermissionsEnabled(
 }
 
 /**
+ * Somente leitura (sub-agents). Claude Code: modo `default` (sem prompt, o que
+ * não está liberado é negado em headless) + allow só de leitura + deny de escrita/shell.
+ * Ignora `CLAUDE_CODE_PERMISSION_MODE` / bypass: sub-agent nunca edita.
+ */
+export const CLAUDE_READ_ONLY_ALLOWED_TOOLS = 'Read,Grep,Glob,LS';
+export const CLAUDE_READ_ONLY_DENIED_TOOLS =
+  'Edit,Write,MultiEdit,NotebookEdit,Bash';
+
+export function claudePermissionArgs(
+  readOnly: boolean | undefined,
+  permissionMode: string,
+): string[] {
+  if (!readOnly) return ['--permission-mode', permissionMode];
+  return [
+    '--permission-mode',
+    'default',
+    '--allowedTools',
+    CLAUDE_READ_ONLY_ALLOWED_TOOLS,
+    '--disallowedTools',
+    CLAUDE_READ_ONLY_DENIED_TOOLS,
+  ];
+}
+
+/** Codex: somente leitura sempre vence `CODEX_SANDBOX` / skip de permissões. */
+export function codexSandboxMode(
+  readOnly: boolean | undefined,
+  configured: string,
+): string {
+  return readOnly ? 'read-only' : configured;
+}
+
+/**
  * Só mensagens claras de espera interativa — NÃO a palavra solta "permission"
  * (stream-json do agy/Claude traz campos `permission*` e gerava falso positivo
  * “aguardando você” sem nada para aprovar na mesa).

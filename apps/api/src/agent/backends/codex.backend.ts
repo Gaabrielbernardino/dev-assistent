@@ -4,7 +4,10 @@ import {
   withAssistantText,
 } from '../agent-progress.js';
 import { cliModelFlags } from '../provider-models.js';
-import { cliSkipPermissionsEnabled } from './cli-permissions.js';
+import {
+  cliSkipPermissionsEnabled,
+  codexSandboxMode,
+} from './cli-permissions.js';
 import { resolveBackendExecutable } from './cli-status.js';
 import {
   cancelCliBackend,
@@ -34,7 +37,7 @@ async function config(): Promise<CliBackendConfig> {
       const args = [
         'exec',
         '--sandbox',
-        sandbox,
+        codexSandboxMode(input.readOnly, sandbox),
         '--json',
         '--skip-git-repo-check',
         '-c',
@@ -202,6 +205,7 @@ export const codexBackend: AgentBackend = {
   id: 'codex',
   label: 'Codex',
   supportsModels: true,
+  enforcesReadOnly: true,
 
   async run(orderId, input) {
     const cfg = await config();

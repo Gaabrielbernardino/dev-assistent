@@ -14,6 +14,7 @@ import { AgentMarkdown } from "@/components/AgentMarkdown";
 import type { Order } from "@/lib/api";
 import { headerStatus } from "./agent-activity";
 import { StatusPill } from "./order-status-ui";
+import { SubAgentsPanel } from "./sub-agents-panel";
 import { ThinkingOrbs } from "./panel-thinking-orbs";
 import { ThinkingText } from "./thinking-orb";
 
@@ -151,6 +152,7 @@ const ChatMessage = memo(function ChatMessage({
       <DaySeparator label={dayText} />
     ) : null}
     <article
+      data-order-id={item.id}
       data-focused={focused ? "true" : undefined}
       className="flex flex-col gap-5"
     >
@@ -233,6 +235,12 @@ const ChatMessage = memo(function ChatMessage({
               content={body}
               onOpenProjectFile={canOpenFile ? onOpenProjectFile : undefined}
             />
+          </div>
+        ) : null}
+
+        {item.subAgents && item.subAgents.length > 0 ? (
+          <div className={body ? "mt-3" : ""}>
+            <SubAgentsPanel runs={item.subAgents} />
           </div>
         ) : null}
 
@@ -345,6 +353,35 @@ export function ChatThread({
     if (!el) return;
     el.scrollTop = el.scrollHeight;
   }, [orders, thread.length]);
+
+  // Ao selecionar uma solicitação, rola o chat até a pergunta dela.
+  const lastFocusedRef = useRef<string | null>(focusedOrderId);
+  useEffect(() => {
+    if (!focusedOrderId || lastFocusedRef.current === focusedOrderId) return;
+    lastFocusedRef.current = focusedOrderId;
+    const el = scrollerRef.current;
+    if (!el) return;
+    // Solicitação nova (a mais recente): mantém o chat no fim, sem empurrar para cima.
+    if (thread[thread.length - 1]?.id === focusedOrderId) {
+      stickToEndRef.current = true;
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    const target = Array.from(
+      el.querySelectorAll<HTMLElement>("[data-order-id]"),
+    ).find((n) => n.dataset.orderId === focusedOrderId);
+    if (!target) return;
+    stickToEndRef.current = false;
+    // Rola só o contêiner do chat (scrollIntoView também move ancestrais e
+    // empurrava o composer para cima).
+    const top =
+      target.getBoundingClientRect().top -
+      el.getBoundingClientRect().top +
+      el.scrollTop -
+      16;
+    el.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusedOrderId]);
 
   function onScroll() {
     const el = scrollerRef.current;

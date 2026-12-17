@@ -311,6 +311,17 @@ export type MesaAsk = {
   items: MesaAskItem[];
 };
 
+export type OrderSubAgentRun = {
+  subOrderId: string;
+  capability: string;
+  provider: string | null;
+  status: "running" | "done" | "failed" | "cancelled" | "rejected";
+  task: string;
+  summary: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+};
+
 export type Order = {
   id: string;
   utterance: string;
@@ -353,6 +364,8 @@ export type Order = {
   followUps?: OrderFollowUp[];
   agentProgress?: OrderAgentProgress | null;
   agentUsage?: OrderAgentUsage | null;
+  /** Sub-agents read-only (research/review) acionados pelo agente. */
+  subAgents?: OrderSubAgentRun[];
   executionStartedAt?: string | null;
   /** Snapshot do modelo desta solicitação (Detalhes após failover). */
   modelSelection?: ModelSelection | null;

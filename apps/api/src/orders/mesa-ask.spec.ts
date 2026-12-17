@@ -87,9 +87,119 @@ describe('parseMesaAsk', () => {
     expect(parseMesaAsk(empty)).toBeNull();
   });
 
+  it('não vira Ask com lista numerada de relatório sem pergunta', () => {
+    expect(
+      parseMesaAsk(
+        'Já pronto: runner.\nO que falta\n1. Testes.\n2. Autenticação.\n3. Porta.',
+      ),
+    ).toBeNull();
+  });
+
   it('ignora relatório longo sem bloco', () => {
     const wall = `${'x'.repeat(3000)}?`;
     expect(parseMesaAsk(wall)).toBeNull();
+  });
+
+  it('ignora pergunta retórica no meio do relatório', () => {
+    expect(
+      parseMesaAsk(
+        'Por que isso falhava antes?\nO runner não liberava o contador.\nCorrigi e o fluxo está estável.',
+      ),
+    ).toBeNull();
+  });
+
+  it('ignora pergunta dentro de código, citação ou título', () => {
+    expect(
+      parseMesaAsk('Resumo.\n```\nVocê quer continuar com isso?\n```'),
+    ).toBeNull();
+    expect(
+      parseMesaAsk('Resumo.\n> Você quer continuar com isso?\nFeito.'),
+    ).toBeNull();
+    expect(parseMesaAsk('Resumo.\n## E agora o que fazer?\nFeito.')).toBeNull();
+  });
+
+  it('ignora pergunta curta sem conteúdo', () => {
+    expect(parseMesaAsk('Terminei a etapa.\nOk?')).toBeNull();
+  });
+
+  it('não trata item de lista de relatório com "?" como pergunta', () => {
+    expect(
+      parseMesaAsk(
+        'O que falta:\n1. Testes do controller.\n2. Decidir se precisa de token?',
+      ),
+    ).toBeNull();
+  });
+
+  it('pergunta solta no fim vira opções quando seguida de lista', () => {
+    const ask = parseMesaAsk(
+      'Etapa quase pronta.\nQual stack você prefere?\n- Next.js\n- Vite',
+    );
+    expect(ask?.items).toHaveLength(1);
+    expect(ask?.items[0]?.options?.map((o) => o.label)).toEqual([
+      'Next.js',
+      'Vite',
+    ]);
+    expect(ask?.summary).toBe('Etapa quase pronta.');
+  });
+
+  it('"avançar" fora da pergunta não vira gate', () => {
+    const ask = parseMesaAsk(
+      'Vou avançar para a próxima etapa depois.\nQual nome você quer para o produto?',
+    );
+    expect(ask?.kind).toBe('questions');
+  });
+
+  it('gate solto ganha opções de aprovação', () => {
+    const ask = parseMesaAsk('Brief pronto.\nPosso avançar para a próxima etapa?');
+    expect(ask?.kind).toBe('gate');
+    expect(ask?.items[0]?.options?.some((o) => o.recommended)).toBe(true);
+  });
+
+  it('ignora bloco mesa-ask citado dentro de cerca de código', () => {
+    const text = [
+      'O formato é:',
+      '```',
+      ':::mesa-ask',
+      '{"kind":"questions","items":[{"id":"a","prompt":"Qual stack você prefere?"}]}',
+      ':::',
+      '```',
+    ].join('\n');
+    expect(parseMesaAsk(text)).toBeNull();
+    expect(stripMesaAskBlock(text)).toBe(text);
+  });
+
+  it('desduplica ids de perguntas e opções', () => {
+    const ask = parseMesaAsk(
+      [
+        ':::mesa-ask',
+        JSON.stringify({
+          kind: 'questions',
+          items: [
+            {
+              id: 'q',
+              prompt: 'Primeira pergunta?',
+              options: [
+                { id: 'a', label: 'A', recommended: true },
+                { id: 'a', label: 'B', recommended: true },
+              ],
+            },
+            { id: 'q', prompt: 'Segunda pergunta?' },
+          ],
+        }),
+        ':::',
+      ].join('\n'),
+    );
+    expect(new Set(ask?.items.map((i) => i.id)).size).toBe(2);
+    const options = ask?.items[0]?.options ?? [];
+    expect(new Set(options.map((o) => o.id)).size).toBe(options.length);
+    expect(options.filter((o) => o.recommended)).toHaveLength(1);
+  });
+
+  it('aceita JSON embrulhado em ```json dentro do bloco', () => {
+    const ask = parseMesaAsk(
+      ':::mesa-ask\n```json\n{"kind":"questions","items":[{"prompt":"Qual nome você quer?"}]}\n```\n:::',
+    );
+    expect(ask?.items).toHaveLength(1);
   });
 
   it('strip remove o bloco', () => {

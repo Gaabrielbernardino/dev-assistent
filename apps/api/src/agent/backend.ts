@@ -61,6 +61,11 @@ export type AgentRunInput = {
   modelSelection?: AgentModelSelection | null;
   /** Arquivos/imagens anexados à solicitação. */
   attachments?: AgentRunAttachment[];
+  /**
+   * Execução somente leitura (sub-agents). Só honrada por backends com
+   * `enforcesReadOnly`; os demais nunca devem receber `readOnly: true`.
+   */
+  readOnly?: boolean;
   onProgress?: (progress: AgentProgress) => void | Promise<void>;
 };
 
@@ -86,6 +91,8 @@ export interface AgentBackend {
   readonly id: AgentBackendId;
   readonly label: string;
   readonly supportsModels: boolean;
+  /** O CLI impõe somente leitura (sandbox/permissões) quando `input.readOnly`. */
+  readonly enforcesReadOnly?: boolean;
   run(orderId: string, input: AgentRunInput): Promise<AgentRunResult>;
   cancel(orderId: string): Promise<boolean>;
 }

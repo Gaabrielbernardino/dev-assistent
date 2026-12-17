@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  claudePermissionArgs,
   cliSkipPermissionsEnabled,
+  codexSandboxMode,
   looksLikeCliPermissionWait,
 } from './cli-permissions.js';
 
@@ -41,5 +43,31 @@ describe('cli-permissions', () => {
         'Get-ChildItem -Path apps\\web\\src | Select-String',
       ),
     ).toBe(false);
+  });
+});
+
+describe('somente leitura (sub-agents)', () => {
+  it('Claude: readOnly ignora bypass e nega escrita/shell', () => {
+    const args = claudePermissionArgs(true, 'bypassPermissions');
+    expect(args).not.toContain('bypassPermissions');
+    expect(args.slice(0, 2)).toEqual(['--permission-mode', 'default']);
+    const denied = args[args.indexOf('--disallowedTools') + 1];
+    for (const tool of ['Edit', 'Write', 'Bash']) {
+      expect(denied.split(',')).toContain(tool);
+    }
+  });
+
+  it('Claude: sem readOnly mantém o modo configurado', () => {
+    expect(claudePermissionArgs(false, 'acceptEdits')).toEqual([
+      '--permission-mode',
+      'acceptEdits',
+    ]);
+  });
+
+  it('Codex: readOnly força sandbox read-only', () => {
+    expect(codexSandboxMode(true, 'danger-full-access')).toBe('read-only');
+    expect(codexSandboxMode(undefined, 'workspace-write')).toBe(
+      'workspace-write',
+    );
   });
 });

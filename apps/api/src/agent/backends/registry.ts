@@ -39,6 +39,13 @@ export function resolveAgentBackendId(
   return 'cursor';
 }
 
+/** Backends que impõem somente leitura (elegíveis a sub-agents). */
+export function listReadOnlyBackendIds(): AgentBackendId[] {
+  return Object.values(backends)
+    .filter((backend) => backend.enforcesReadOnly === true)
+    .map((backend) => backend.id);
+}
+
 export function getAgentBackend(preferred?: string | null): AgentBackend {
   const id = resolveAgentBackendId(preferred);
   return backends[id];
