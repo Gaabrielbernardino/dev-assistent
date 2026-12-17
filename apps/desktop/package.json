@@ -1,6 +1,6 @@
 {
   "name": "desktop",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "private": true,
   "description": "Electron shell + mesa UI for Dev Assistant",
   "author": "Dev Assistant",

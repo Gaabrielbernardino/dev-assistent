@@ -7,8 +7,11 @@ e este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+## [0.0.9] - 2026-12-16
+
 ### Changed
 - Mesa Vite movida de `apps/desk` para `apps/desktop/desk` (UI do Electron no mesmo package)
+- `ask/page.tsx` dividido em componentes/hooks menores; composer e chat com menos re-renders
 
 ### Removed
 - `apps/web` (landing Next.js) — LP de marketing passa a viver fora do monorepo
