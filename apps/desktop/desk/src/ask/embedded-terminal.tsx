@@ -86,6 +86,7 @@ function TerminalSession({
     let capture = "";
     let runningCommand = "";
     let line = "";
+    let cursor = 0;
     const history: string[] = [];
     let histIdx = 0;
     let disposed = false;
@@ -153,6 +154,7 @@ function TerminalSession({
         term.write("\r\n");
         const cmd = line;
         line = "";
+        cursor = 0;
         if (cmd.trim()) {
           history.push(cmd);
           histIdx = history.length;
@@ -166,26 +168,48 @@ function TerminalSession({
           void run(cmd);
         }
       } else if (data === "\x7f") {
-        if (line.length) {
-          line = line.slice(0, -1);
-          term.write("\b \b");
+        if (cursor > 0) {
+          line = line.slice(0, cursor - 1) + line.slice(cursor);
+          cursor--;
+          const tail = line.slice(cursor);
+          term.write("\b" + tail + " " + `\x1b[${tail.length + 1}D`);
         }
       } else if (data === "\x03") {
         line = "";
+        cursor = 0;
         term.write("^C\r\n");
         prompt();
-      } else if (data === "\x1b[A" || data === "\x1b[B") {
+      } else if (
+        data === "\x1b[A" ||
+        data === "\x1b[B" ||
+        data === "\x1bOA" ||
+        data === "\x1bOB"
+      ) {
+        const up = data.endsWith("A");
         histIdx = Math.max(
           0,
-          Math.min(history.length, histIdx + (data === "\x1b[A" ? -1 : 1)),
+          Math.min(history.length, histIdx + (up ? -1 : 1)),
         );
         term.write("\r\x1b[2K");
         prompt();
         line = history[histIdx] ?? "";
+        cursor = line.length;
         term.write(line);
+      } else if (data === "\x1b[D" || data === "\x1bOD") {
+        if (cursor > 0) {
+          cursor--;
+          term.write("\x1b[D");
+        }
+      } else if (data === "\x1b[C" || data === "\x1bOC") {
+        if (cursor < line.length) {
+          cursor++;
+          term.write("\x1b[C");
+        }
       } else if (data >= " " && !data.startsWith("\x1b")) {
-        line += data;
-        term.write(data);
+        line = line.slice(0, cursor) + data + line.slice(cursor);
+        cursor += data.length;
+        const tail = line.slice(cursor);
+        term.write(data + tail + (tail ? `\x1b[${tail.length}D` : ""));
       }
     });
 
