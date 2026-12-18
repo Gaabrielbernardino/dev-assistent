@@ -46,7 +46,7 @@ export function MentionMenu({
       role="listbox"
       id={listId}
       aria-label="Mencionar arquivo ou link"
-      className="absolute bottom-[calc(100%-0.25rem)] left-2 right-2 z-30 max-h-56 overflow-hidden rounded-xl border border-line bg-surface shadow-card sm:left-3 sm:right-auto sm:w-[min(100%,22rem)]"
+      className="absolute bottom-[calc(100%-0.25rem)] left-2 right-2 z-30 max-h-56 overflow-hidden rounded-xl border border-line bg-[var(--glass-bg-strong)] shadow-card backdrop-blur-xl sm:left-3 sm:right-auto sm:w-[min(100%,22rem)]"
     >
       <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-1.5">
         <p className="truncate text-[11px] text-fg-muted">

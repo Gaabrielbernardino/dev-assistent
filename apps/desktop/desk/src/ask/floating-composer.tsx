@@ -10,6 +10,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from "react";
+import { EmbeddedTerminal } from "./embedded-terminal";
 import {
   fetchUrlAttachment,
   getProjectFile,
@@ -163,6 +164,7 @@ export function FloatingComposer({
   variant = "dock",
 }: FloatingComposerProps) {
   const fileInputId = useId();
+  const [terminalOpen, setTerminalOpen] = useState(false);
   // O texto vive aqui: digitar re-renderiza só o composer, não a página inteira.
   const [value, setValue] = useState(externalValue);
   const onChange = setValue;
@@ -608,14 +610,23 @@ export function FloatingComposer({
     !attaching &&
     (value.trim().length > 0 || attachments.length > 0);
 
+  const shellClass =
+    variant === "centered"
+      ? "shrink-0 py-3 pl-8 pr-20 sm:px-12 lg:px-16"
+      : "shrink-0 border-t border-line/60 bg-sidebar/80 px-3 py-3 backdrop-blur-xl sm:px-4";
+
+  if (terminalOpen) {
+    return (
+      <div className={shellClass}>
+        <div className={variant === "centered" ? "mx-auto w-full max-w-3xl" : "w-full"}>
+          <EmbeddedTerminal onClose={() => setTerminalOpen(false)} />
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div
-      className={
-        variant === "centered"
-          ? "shrink-0 py-3 pl-8 pr-20 sm:px-12 lg:px-16"
-          : "shrink-0 border-t border-line/60 bg-sidebar/80 px-3 py-3 backdrop-blur-xl sm:px-4"
-      }
-    >
+    <div className={shellClass}>
       <form
         onSubmit={(e) => void handleSubmit(e)}
         onDragEnter={(e) => {
@@ -881,6 +892,15 @@ export function FloatingComposer({
               >
                 <AtIcon />
               </button>
+              <button
+                type="button"
+                onClick={() => setTerminalOpen(true)}
+                title="Abrir terminal"
+                aria-label="Abrir terminal"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-fg-muted transition hover:bg-[var(--glass-hover)] hover:text-fg"
+              >
+                <TerminalGlyph />
+              </button>
               <span
                 title="Ações de alto impacto pedem confirmação antes de executar"
                 className="flex h-8 w-8 items-center justify-center rounded-lg text-fg-muted"
@@ -929,6 +949,15 @@ export function FloatingComposer({
         ) : null}
       </form>
     </div>
+  );
+}
+
+function TerminalGlyph() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <rect x="3" y="5" width="18" height="14" rx="2" stroke="currentColor" strokeWidth="1.75" />
+      <path d="M7 10l3 2-3 2M12 14h5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
 

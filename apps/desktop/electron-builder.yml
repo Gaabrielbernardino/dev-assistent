@@ -11,6 +11,7 @@ files:
   - preload.cjs
   - confirm-preload.cjs
   - confirm-popup.html
+  - terminal.cjs
   - ensure-electron.cjs
   - package.json
 extraResources:

@@ -81,6 +81,20 @@ interface DeskAssistantBridge {
     payload: DeskDecisionPayload,
   ) => Promise<DeskDecisionResult>;
   closeDecisionPrompt?: () => Promise<void>;
+  termStart?: (
+    cwd?: string | null,
+  ) => Promise<{ id: string; cwd: string; shell: string }>;
+  termExec?: (
+    id: string,
+    command: string,
+  ) => Promise<{ ok: boolean; cwd: string; code: number | null; busy?: boolean }>;
+  termWrite?: (id: string, data: string) => Promise<void>;
+  termInterrupt?: (id: string) => Promise<void>;
+  termDispose?: (id: string) => Promise<void>;
+  termPorts?: () => Promise<
+    { port: number; address: string; pid: number | null }[]
+  >;
+  onTermData?: (callback: (id: string, data: string) => void) => () => void;
   notifyAttention?: (payload: {
     title: string;
     body: string;

@@ -1077,6 +1077,8 @@ async function createWindow() {
   return win;
 }
 
+require('./terminal.cjs').registerTerminalIpc();
+
 ipcMain.handle('desk:pick-directory', async (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   const result = await dialog.showOpenDialog(win ?? undefined, {

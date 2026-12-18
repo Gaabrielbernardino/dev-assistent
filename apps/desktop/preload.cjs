@@ -28,6 +28,17 @@ contextBridge.exposeInMainWorld('deskAssistant', {
   showDecisionPrompt: (payload) =>
     ipcRenderer.invoke('desk:show-decision-prompt', payload),
   closeDecisionPrompt: () => ipcRenderer.invoke('desk:close-decision-prompt'),
+  termStart: (cwd) => ipcRenderer.invoke('desk:term-start', cwd),
+  termExec: (id, command) => ipcRenderer.invoke('desk:term-exec', id, command),
+  termWrite: (id, data) => ipcRenderer.invoke('desk:term-write', id, data),
+  termInterrupt: (id) => ipcRenderer.invoke('desk:term-interrupt', id),
+  termDispose: (id) => ipcRenderer.invoke('desk:term-dispose', id),
+  termPorts: () => ipcRenderer.invoke('desk:term-ports'),
+  onTermData: (callback) => {
+    const handler = (_event, id, data) => callback(id, data);
+    ipcRenderer.on('desk:term-data', handler);
+    return () => ipcRenderer.removeListener('desk:term-data', handler);
+  },
   notifyAttention: (payload) =>
     ipcRenderer.invoke('desk:notify-attention', payload),
 });
