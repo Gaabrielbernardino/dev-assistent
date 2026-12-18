@@ -1,4 +1,8 @@
 import type { AgentBackendId } from '../agent/backend.js';
+import type {
+  RoutingMode,
+  RoutingPreference,
+} from '../agent/model-routing.js';
 
 export type ModelParam = { id: string; value: string };
 
@@ -19,6 +23,10 @@ export type DeskSession = {
   > | null;
   /** Provider de execução escolhido na mesa. */
   agentProvider: AgentBackendId | null;
+  /** Manual = agente e modelo escolhidos na mesa; Inteligente = roteador. */
+  routingMode: RoutingMode;
+  /** Só vale no modo Inteligente. */
+  routingPreference: RoutingPreference;
   updatedAt: string | null;
 };
 

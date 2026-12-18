@@ -43,6 +43,10 @@ function section(title: string, body: string | null | undefined): string[] {
   return ['', `## ${title}`, text];
 }
 
+/** Idioma padrão das respostas de todos os agentes. */
+export const LANGUAGE_INSTRUCTION =
+  'Responda sempre em português do Brasil (inclusive o resumo final e textos intermediários), mesmo que o código, o contexto ou instruções anteriores estejam em inglês — a menos que o usuário peça explicitamente outro idioma.';
+
 function baseSystem(
   projectName: string,
   intent: string | null,
@@ -59,6 +63,7 @@ function baseSystem(
     `Você é o agente de execução do Dev Assistant no projeto "${projectName}".`,
     intentHint,
     'Execute a solicitação do usuário neste repositório local.',
+    LANGUAGE_INSTRUCTION,
   ];
   if (variant === 'cursor') {
     lines.push(
@@ -110,7 +115,7 @@ export function buildLayeredAgentPrompt(input: AgentPromptLayers): string {
     ...section(
       'Contexto da sessão',
       input.sessionContextSummary
-        ? `Resumo acumulado (decisões e estado — não é transcript completo).\n${input.sessionContextSummary.trim()}`
+        ? `Resumo acumulado das solicitações anteriores (trechos das respostas; "[…]" marca trecho omitido — não é transcript completo).\n${input.sessionContextSummary.trim()}`
         : null,
     ),
   );

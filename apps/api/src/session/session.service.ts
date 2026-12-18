@@ -34,6 +34,14 @@ import {
 } from '../agent/project-tooling.js';
 import { isAgentBackendId, type AgentBackendId } from '../agent/backend.js';
 import { getCurrentBranch } from '../agent/git-undo.js';
+import {
+  DEFAULT_ROUTING_MODE,
+  DEFAULT_ROUTING_PREFERENCE,
+  isRoutingMode,
+  isRoutingPreference,
+  type RoutingMode,
+  type RoutingPreference,
+} from '../agent/model-routing.js';
 import { ProjectsService } from '../projects/projects.service.js';
 import { SessionStore } from './session.store.js';
 import type {
@@ -103,6 +111,43 @@ export class SessionService {
     return session.agentProvider;
   }
 
+  async getRouting(): Promise<{
+    mode: RoutingMode;
+    preference: RoutingPreference;
+  }> {
+    const session = await this.store.read();
+    return {
+      mode: session.routingMode ?? DEFAULT_ROUTING_MODE,
+      preference: session.routingPreference ?? DEFAULT_ROUTING_PREFERENCE,
+    };
+  }
+
+  async setRouting(patch: {
+    mode?: unknown;
+    preference?: unknown;
+  }): Promise<DeskSessionView> {
+    if (patch.mode !== undefined && !isRoutingMode(patch.mode)) {
+      throw new BadRequestException('mode inválido. Use manual ou smart.');
+    }
+    if (
+      patch.preference !== undefined &&
+      !isRoutingPreference(patch.preference)
+    ) {
+      throw new BadRequestException(
+        'preference inválida. Use economy, balanced ou quality.',
+      );
+    }
+    const mode = patch.mode as RoutingMode | undefined;
+    const preference = patch.preference as RoutingPreference | undefined;
+    const session = await this.store.update((current) => ({
+      ...current,
+      routingMode: mode ?? current.routingMode,
+      routingPreference: preference ?? current.routingPreference,
+      updatedAt: current.updatedAt ?? new Date().toISOString(),
+    }));
+    return this.toView(session);
+  }
+
   async touchProject(
     slug: string,
     workSessionId?: string | null,
@@ -121,6 +166,8 @@ export class SessionService {
         modelSelection: current.modelSelection,
         modelSelectionByProvider: current.modelSelectionByProvider,
         agentProvider: current.agentProvider,
+        routingMode: current.routingMode,
+        routingPreference: current.routingPreference,
         updatedAt: new Date().toISOString(),
       };
     });
@@ -187,6 +234,8 @@ export class SessionService {
       modelSelection: current.modelSelection,
       modelSelectionByProvider: current.modelSelectionByProvider,
       agentProvider: current.agentProvider,
+      routingMode: current.routingMode,
+      routingPreference: current.routingPreference,
       updatedAt: null,
     }));
     return this.toView(session);
@@ -349,6 +398,9 @@ export class SessionService {
   private async toView(session: DeskSession): Promise<DeskSessionView> {
     const ttlMinutes = this.ttlMinutes();
     const agentProvider = session.agentProvider ?? null;
+    const routingMode = session.routingMode ?? DEFAULT_ROUTING_MODE;
+    const routingPreference =
+      session.routingPreference ?? DEFAULT_ROUTING_PREFERENCE;
     if (!session.activeProjectSlug || !session.updatedAt) {
       return {
         activeProjectSlug: null,
@@ -356,6 +408,8 @@ export class SessionService {
         modelSelection: session.modelSelection ?? null,
         modelSelectionByProvider: session.modelSelectionByProvider ?? null,
         agentProvider,
+        routingMode,
+        routingPreference,
         updatedAt: session.updatedAt,
         expiresAt: null,
         ttlMinutes,
@@ -378,6 +432,8 @@ export class SessionService {
       modelSelection: session.modelSelection ?? null,
       modelSelectionByProvider: session.modelSelectionByProvider ?? null,
       agentProvider,
+      routingMode,
+      routingPreference,
       updatedAt: session.updatedAt,
       expiresAt: Number.isFinite(expiresMs)
         ? new Date(expiresMs).toISOString()

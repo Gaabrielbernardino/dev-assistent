@@ -75,7 +75,14 @@ export class BuildService {
     const goals = (await this.store.readAll())
       .filter((goal) => !slug || goal.projectSlug === slug)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    return Promise.all(goals.map((goal) => this.withDerivedStatus(goal)));
+    // Um objetivo com falha ao auto-avançar não pode derrubar a lista inteira.
+    return Promise.all(
+      goals.map((goal) =>
+        this.withDerivedStatus(goal).catch(() =>
+          this.withDerivedStatus(goal, { autoAdvance: false }),
+        ),
+      ),
+    );
   }
 
   async getById(id: string): Promise<BuildGoal> {
@@ -299,31 +306,53 @@ export class BuildService {
 
   /**
    * Confirma o plano e inicia o passo 1. Idempotente: confirmar de novo um plano
-   * já ativo não cria outra solicitação.
+   * já ativo não cria outra solicitação — mas, se o passo 1 nunca chegou a ser
+   * criado (falha ou queda entre ativar e iniciar), confirmar de novo o retoma.
    */
   async confirmPlan(id: string): Promise<BuildGoal> {
-    let toStart: BuildGoal | null = null;
-    await this.store.update((goals) => {
-      const index = goals.findIndex((goal) => goal.id === id);
-      if (index < 0) throw new NotFoundException('Objetivo não encontrado');
-      const goal = goals[index];
-      if (goal.status === 'cancelled') {
-        throw new ConflictException('Objetivo cancelado: crie um novo.');
-      }
-      if (goal.status !== 'awaiting_plan_confirmation') return goals;
-      const now = new Date().toISOString();
-      goals[index] = {
-        ...goal,
-        status: 'active',
-        planConfirmedAt: now,
-        updatedAt: now,
-      };
-      toStart = goals[index];
-      return goals;
-    });
+    const initial = await this.findOrThrow(id);
+    if (initial.status === 'cancelled') {
+      throw new ConflictException('Objetivo cancelado: crie um novo.');
+    }
+    const firstStep = initial.steps[0];
+    const lockKey = firstStep ? `${id}:${firstStep.id}` : null;
+    if (lockKey && this.advancing.has(lockKey)) return this.getById(id);
+    if (lockKey) this.advancing.add(lockKey);
+    try {
+      await this.store.update((goals) => {
+        const index = goals.findIndex((goal) => goal.id === id);
+        if (index < 0) throw new NotFoundException('Objetivo não encontrado');
+        const goal = goals[index];
+        if (goal.status === 'cancelled') {
+          throw new ConflictException('Objetivo cancelado: crie um novo.');
+        }
+        if (goal.status !== 'awaiting_plan_confirmation') return goals;
+        const now = new Date().toISOString();
+        goals[index] = {
+          ...goal,
+          status: 'active',
+          planConfirmedAt: now,
+          updatedAt: now,
+        };
+        return goals;
+      });
 
-    if (toStart) {
-      await this.startStep(toStart, 0);
+      // Reconcilia antes de decidir: uma solicitação já criada (buildStepRef)
+      // sem vínculo em orderIds não pode gerar um passo 1 duplicado.
+      const current = await this.withDerivedStatus(await this.findOrThrow(id), {
+        autoAdvance: false,
+      });
+      const first = current.steps[0];
+      if (
+        current.status === 'active' &&
+        first &&
+        first.orderIds.length === 0 &&
+        first.status === 'pending'
+      ) {
+        await this.startStep(current, 0);
+      }
+    } finally {
+      if (lockKey) this.advancing.delete(lockKey);
     }
     return this.getById(id);
   }
@@ -345,8 +374,9 @@ export class BuildService {
     );
     if (nextIndex < 0) return goal;
 
-    const previous = goal.steps[nextIndex - 1];
-    if (!previous || previous.status !== 'done') {
+    // Passo 0 não tem anterior: chega aqui se o início do plano foi interrompido.
+    const previous = nextIndex > 0 ? goal.steps[nextIndex - 1] : null;
+    if (nextIndex > 0 && previous?.status !== 'done') {
       throw new ConflictException(
         previous?.status === 'failed'
           ? 'O passo anterior falhou: corrija ou cancele o objetivo antes de avançar.'
@@ -366,12 +396,30 @@ export class BuildService {
   }
 
   async cancel(id: string): Promise<BuildGoal> {
-    const current = await this.withDerivedStatus(await this.findOrThrow(id));
+    const current = await this.withDerivedStatus(await this.findOrThrow(id), {
+      autoAdvance: false,
+    });
+    if (current.status === 'cancelled') return current;
+    // "completed" é derivado das solicitações (nunca persistido): checar só o
+    // valor guardado deixaria cancelar um objetivo já concluído.
+    if (current.status === 'completed') {
+      throw new ConflictException('Objetivo já concluído.');
+    }
+    // Grupos de alto impacto compartilham a mesma solicitação: cancela uma vez.
+    // Aguardando confirmação também conta — senão ela ainda poderia ser aprovada
+    // e rodar trabalho de um objetivo cancelado.
+    const openOrderIds = new Set<string>();
     for (const item of current.steps) {
       const lastOrderId = item.orderIds.at(-1);
-      if (lastOrderId && item.status === 'running') {
-        await this.ordersService.cancel(lastOrderId).catch(() => undefined);
+      if (
+        lastOrderId &&
+        (item.status === 'running' || item.status === 'needs_confirmation')
+      ) {
+        openOrderIds.add(lastOrderId);
       }
+    }
+    for (const orderId of openOrderIds) {
+      await this.ordersService.cancel(orderId).catch(() => undefined);
     }
     await this.store.update((goals) => {
       const index = goals.findIndex((goal) => goal.id === id);
@@ -477,10 +525,12 @@ export class BuildService {
     );
 
     const groupIds = new Set(group.map((s) => s.id));
+    let cancelledMeanwhile = false;
     await this.store.update((goals) => {
       const index = goals.findIndex((item) => item.id === goal.id);
       if (index < 0) return goals;
       const stored = goals[index];
+      cancelledMeanwhile = stored.status === 'cancelled';
       goals[index] = {
         ...stored,
         workSessionId: stored.workSessionId ?? order.workSessionId,
@@ -497,6 +547,11 @@ export class BuildService {
       };
       return goals;
     });
+    // O objetivo foi cancelado enquanto a solicitação era criada: não deixa
+    // trabalho de um objetivo cancelado rodando (ou aguardando aprovação).
+    if (cancelledMeanwhile) {
+      await this.ordersService.cancel(order.id).catch(() => undefined);
+    }
     return order;
   }
 
@@ -553,7 +608,9 @@ export class BuildService {
       if (project?.methodologyId === 'auto') {
         const nextId = suggestNextAutoStage({
           currentStageId: project.currentStageId,
-          hasActiveGoal: status === 'active' || status === 'awaiting_plan_confirmation',
+          // A razão exibida diz “você confirmou o plano”: só vale após a confirmação.
+          hasActiveGoal:
+            goal.planConfirmedAt != null && status !== 'cancelled',
           allMilestonesDone: milestones.every((m) => m.status === 'done'),
         });
         if (nextId) {
@@ -618,32 +675,41 @@ export class BuildService {
    * `orderIds` do passo correspondente.
    */
   private async reconcileStepOrders(goal: BuildGoal): Promise<BuildGoal['steps']> {
-    let changed = false;
-    const steps = await Promise.all(
+    const missingByStep = new Map<string, string[]>();
+    await Promise.all(
       goal.steps.map(async (item) => {
         const linked = await this.ordersService.listOrdersForBuildStep(
           goal.id,
           item.id,
         );
-        if (linked.length === 0) return item;
         const missing = linked
           .map((order) => order.id)
           .filter((id) => !item.orderIds.includes(id));
-        if (missing.length === 0) return item;
-        changed = true;
-        return { ...item, orderIds: [...item.orderIds, ...missing] };
+        if (missing.length > 0) missingByStep.set(item.id, missing);
       }),
     );
-    if (!changed) return goal.steps;
+    if (missingByStep.size === 0) return goal.steps;
 
-    const now = new Date().toISOString();
+    // Mescla dentro do update, sobre o estado gravado: reescrever o array de
+    // passos lido antes apagaria vínculos que outro request gravou nesse meio-tempo.
+    let merged = goal.steps;
     await this.store.update((goals) => {
       const index = goals.findIndex((item) => item.id === goal.id);
       if (index < 0) return goals;
-      goals[index] = { ...goals[index], steps, updatedAt: now };
+      const stored = goals[index];
+      const steps = stored.steps.map((item) => {
+        const missing = (missingByStep.get(item.id) ?? []).filter(
+          (id) => !item.orderIds.includes(id),
+        );
+        return missing.length > 0
+          ? { ...item, orderIds: [...item.orderIds, ...missing] }
+          : item;
+      });
+      merged = steps;
+      goals[index] = { ...stored, steps, updatedAt: new Date().toISOString() };
       return goals;
     });
-    return steps;
+    return merged;
   }
 
   private async resolveProjectSlug(

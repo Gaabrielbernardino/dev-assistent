@@ -138,6 +138,7 @@ function makeDeps() {
       getActiveProjectSlug: vi.fn(async () => null),
       getModelSelection: vi.fn(async () => null),
       getAgentProvider: vi.fn(async () => null),
+      getRouting: vi.fn(async () => ({ mode: 'manual', preference: 'balanced' })),
       setModelSelection: vi.fn(async (selection: unknown) => ({
         activeProjectSlug: null,
         activeWorkSessionId: null,

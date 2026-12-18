@@ -4,6 +4,7 @@ import {
   buildCliPromptBundle,
   resolveBin,
 } from './cli-process.js';
+import { LANGUAGE_INSTRUCTION } from '../prompt-layers.js';
 
 describe('cli-process helpers', () => {
   it('prompt fino CLI: não reinjeta política/skills/MCP mesmo se vierem no input', () => {
@@ -59,6 +60,7 @@ describe('cli-process helpers', () => {
     expect(bundle.prompt).toContain('## Contexto da sessão');
     expect(bundle.appendSystemPrompt).toBeTruthy();
     expect(bundle.appendSystemPrompt).toContain('Você é o agente');
+    expect(bundle.appendSystemPrompt).toContain(LANGUAGE_INSTRUCTION);
     expect(bundle.appendSystemPrompt).toContain('git commit use sempre -m');
     expect(bundle.appendSystemPrompt).toContain('```followups');
   });
@@ -119,6 +121,7 @@ describe('cli-process helpers', () => {
     });
     expect(prompt).toContain('Você é o agente');
     expect(prompt).toContain('últimas');
+    expect(prompt).toContain(LANGUAGE_INSTRUCTION);
     expect(prompt).not.toContain('Não faça git commit, git push');
     // argv inteiro: um string só — spawn(shell:false) preserva; shell:true no Win quebra
     expect(prompt.split(/\s+/).includes('é')).toBe(true);

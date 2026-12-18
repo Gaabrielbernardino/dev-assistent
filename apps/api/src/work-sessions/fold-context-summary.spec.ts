@@ -34,11 +34,34 @@ describe('foldContextSummary', () => {
     expect(summary).not.toContain('solicitação 0');
   });
 
-  it('sinaliza o corte do corpo e não corta no meio de palavra', () => {
-    const body = 'palavra '.repeat(400);
+  it('resposta longa mantém início e fim e sinaliza o corte com […]', () => {
+    const body = `INICIO ${'meio '.repeat(500)}CONCLUSAO final`;
     const out = foldContextSummary(null, 'x', body);
-    expect(out.endsWith('…')).toBe(true);
-    expect(out).not.toMatch(/palav…$/);
+    expect(out).toContain('INICIO');
+    expect(out).toContain('CONCLUSAO final');
+    expect(out).toContain('[…]');
+  });
+
+  it('remove o bloco followups da resposta', () => {
+    const body = 'Feito.\n```followups\n[{"label":"x"}]\n```';
+    const out = foldContextSummary(null, 'x', body);
+    expect(out).toContain('Feito.');
+    expect(out).not.toContain('followups');
+  });
+
+  it('encurta respostas antigas antes de descartar o bloco', () => {
+    let summary: string | null = null;
+    for (let i = 0; i < 5; i += 1) {
+      summary = foldContextSummary(
+        summary,
+        `pedido ${i}`,
+        `início ${i} ${'z '.repeat(700)} fim ${i}`,
+        4000,
+      );
+    }
+    expect(summary!.length).toBeLessThanOrEqual(4000);
+    expect(summary).toContain('pedido 0');
+    expect(summary).toContain('fim 4');
   });
 
   it('preserva respostas de até 1500 caracteres sem cortar', () => {

@@ -31,6 +31,10 @@ import {
   type RoutingDecision,
 } from '../agent/capability-routing.js';
 import {
+  routeModel,
+  type ModelRoutingDecision,
+} from '../agent/model-routing.js';
+import {
   resolveCliLoginFromUtterance,
   runDirectCliLogin,
 } from '../agent/backends/cli-login.js';
@@ -119,6 +123,7 @@ import type {
   DeferOrderDto,
   FileDiff,
   ListOrdersQuery,
+  ModelSelection,
   Order,
   OrderChanges,
   OrderExecutionState,
@@ -167,6 +172,8 @@ export class OrdersService implements OnModuleInit {
   private readonly logger = new Logger(OrdersService.name);
   /** Provider → epoch ms até quando considerar sem cota (processo da API). */
   private readonly quotaBlockedUntil = new Map<AgentBackendId, number>();
+  /** Epoch ms até o qual modelos third-party do Antigravity estão bloqueados. */
+  private antigravityThirdPartyBlockedUntil = 0;
   /** Debounce de escrita de progresso (stream de assistantText). */
   private readonly pendingProgress = new Map<string, Order['agentProgress']>();
   private readonly progressFlushTimers = new Map<
@@ -377,6 +384,11 @@ export class OrdersService implements OnModuleInit {
       /** Ligação com a solicitação anterior (retry/failover) — antes do beginExecution. */
       retriedFromOrderId?: string | null;
       quotaFailover?: boolean;
+      /**
+       * Modelo fixado na solicitação (ex.: failover Antigravity → Gemini).
+       * Vale também no modo Inteligente: o roteador não o substitui.
+       */
+      modelSelectionPin?: ModelSelection | null;
     } = {},
   ): Promise<Order> {
     const attachmentInputs = Array.isArray(dto.attachments)
@@ -443,6 +455,9 @@ export class OrdersService implements OnModuleInit {
     const attachments = await saveOrderAttachments(orderId, attachmentInputs);
 
     const projects = await this.projectsService.list();
+    // Modo da mesa no momento do envio: Inteligente deixa o roteador escolher
+    // agente e modelo, então nada herdado do chip manual/pai pode travar isso.
+    const { mode: routingMode } = await this.sessionService.getRouting();
     const inheritFromId = dto.inheritFromOrderId?.trim() || null;
     let inheritedParent: Order | null = null;
     if (inheritFromId) {
@@ -465,7 +480,8 @@ export class OrdersService implements OnModuleInit {
       null;
 
     // Próximo passo: alinha chip da mesa ao modelo/provider que já funcionou.
-    if (inheritedParent) {
+    // No modo Inteligente os chips manuais ficam como estão.
+    if (inheritedParent && routingMode === 'manual') {
       const parentProvider = asAgentBackendId(
         inheritedParent.agentProvider ?? inheritedParent.providerPin,
       );
@@ -526,6 +542,9 @@ export class OrdersService implements OnModuleInit {
     ) {
       interpreted = { ...interpreted, projectSlug: contextProjectSlug };
     }
+
+    // Branch atual roda em paralelo com work session/settings (nunca rejeita).
+    const gitBranchPromise = this.resolveGitBranch(interpreted.projectSlug);
 
     let workSessionId: string | null = explicitWorkSessionId;
     if (interpreted.projectSlug) {
@@ -684,7 +703,7 @@ export class OrdersService implements OnModuleInit {
       interpretationErrorCode,
       retriedFromOrderId: options.retriedFromOrderId ?? null,
       quotaFailover: Boolean(options.quotaFailover),
-      gitBranch: await this.resolveGitBranch(interpreted.projectSlug),
+      gitBranch: await gitBranchPromise,
       deferredUntil: null,
       deferReason: null,
       confirmationPrompt,
@@ -695,15 +714,23 @@ export class OrdersService implements OnModuleInit {
       agentProgress: null,
       agentUsage: null,
       executionStartedAt: null,
-      modelSelection: inheritedParent?.modelSelection ?? null,
+      modelSelection:
+        options.modelSelectionPin ??
+        (routingMode === 'smart'
+          ? null
+          : (inheritedParent?.modelSelection ?? null)),
       agentProvider: inheritedParent?.agentProvider ?? null,
       routing: null,
+      routingMode,
+      modelRouting: null,
       routeCapability: options.capability ?? null,
       providerPin:
         options.providerPin ??
-        asAgentBackendId(
-          inheritedParent?.providerPin ?? inheritedParent?.agentProvider,
-        ) ??
+        (routingMode === 'smart'
+          ? null
+          : asAgentBackendId(
+              inheritedParent?.providerPin ?? inheritedParent?.agentProvider,
+            )) ??
         parseOrderProviderPin(utterance),
       agentRunId: null,
       agentId: null,
@@ -722,7 +749,7 @@ export class OrdersService implements OnModuleInit {
     });
 
     if (order.status === 'accepted_stub') {
-      order = await this.beginExecution(order.id);
+      order = await this.beginExecution(order.id, order);
     }
 
     return order;
@@ -1604,9 +1631,19 @@ export class OrdersService implements OnModuleInit {
     return this.normalize(updatedList.find((item) => item.id === id)!);
   }
 
-  private async beginExecution(orderId: string): Promise<Order> {
-    const orders = await this.store.readAll();
-    const current = orders.find((item) => item.id === orderId);
+  /**
+   * `known`: ordem recém-gravada pelo chamador — evita reler/parsear o orders.json
+   * inteiro (MBs) só para achar a mesma solicitação.
+   */
+  private async beginExecution(
+    orderId: string,
+    known?: Order,
+  ): Promise<Order> {
+    let current: Order | undefined = known;
+    if (!current) {
+      const orders = await this.store.readAll();
+      current = orders.find((item) => item.id === orderId);
+    }
     if (!current) {
       throw new NotFoundException('Solicitação não encontrada');
     }
@@ -1786,7 +1823,39 @@ export class OrdersService implements OnModuleInit {
     const { models: providerModels } = await listProviderModels(
       input.backendId,
     );
+    // Modo Inteligente: o texto da solicitação decide modelo + esforço.
+    // Failover de modelo grava o modelo na própria solicitação: respeita.
+    let modelRouting: ModelRoutingDecision | null = null;
+    const modelPinnedByFailover =
+      Boolean(current.quotaFailover) && Boolean(current.modelSelection?.id);
+    if (
+      current.routingMode === 'smart' &&
+      !skipAgentReadyCheck &&
+      !modelPinnedByFailover
+    ) {
+      const { preference } = await this.sessionService.getRouting();
+      // Cota third-party ativa no Antigravity: só considera modelos Gemini.
+      const thirdPartyBlocked =
+        input.backendId === 'antigravity' &&
+        this.isAntigravityThirdPartyBlocked();
+      modelRouting = routeModel({
+        utterance: input.utterance,
+        intent: input.intent,
+        preference,
+        provider: input.backendId,
+        models: thirdPartyBlocked
+          ? providerModels.filter((model) => isGeminiModelSelection(model.id))
+          : providerModels,
+        attachmentCount: input.attachments?.length ?? 0,
+        retryAfterFailure:
+          Boolean(current.retriedFromOrderId) && !current.quotaFailover,
+      });
+    }
+    const routedSelection = modelRouting?.model
+      ? sanitizePreferredSelection(modelRouting.model, providerModels)
+      : null;
     const modelSelection =
+      routedSelection ??
       sanitizePreferredSelection(preferredModel, providerModels) ??
       sanitizePreferredSelection(rawModelSelection, providerModels) ??
       (input.backendId === 'antigravity'
@@ -1897,6 +1966,7 @@ export class OrdersService implements OnModuleInit {
             : `Executando no ${input.backendLabel}…`,
       agentProvider: skipAgentReadyCheck ? 'local' : input.backendId,
       modelSelection: skipAgentReadyCheck ? null : (modelSelection ?? null),
+      modelRouting,
       agentId: skipAgentReadyCheck ? null : resumeAgentId,
       undoBaseline,
       changesBaseTree,
@@ -2620,14 +2690,17 @@ export class OrdersService implements OnModuleInit {
     if (shouldQuotaFailover && failoverProvider) {
       const summary = finished.agentSummary || '';
       // Third-party no Antigravity: primeiro tenta Gemini no mesmo agente
-      // (não bloqueia o provider ainda).
+      // (não bloqueia o provider ainda). Decide pelo modelo que rodou.
+      const usedModelId =
+        finished.modelSelection?.id ??
+        (await this.sessionService.getModelSelection())?.id;
       const deferProviderBlock =
         failoverProvider === 'antigravity' &&
-        isAntigravityThirdPartyQuota(null, summary) &&
-        !isGeminiModelSelection(
-          (await this.sessionService.getModelSelection())?.id,
-        );
-      if (!deferProviderBlock) {
+        isAntigravityThirdPartyQuota(finished.message, summary) &&
+        !isGeminiModelSelection(usedModelId);
+      if (deferProviderBlock) {
+        this.markAntigravityThirdPartyBlocked(summary);
+      } else {
         this.markProviderQuotaBlocked(failoverProvider, summary);
       }
       void this.tryQuotaFailover(orderId, failoverProvider);
@@ -2833,6 +2906,8 @@ export class OrdersService implements OnModuleInit {
       routing: order.routing ?? null,
       routeCapability: order.routeCapability ?? null,
       providerPin: order.providerPin ?? null,
+      routingMode: order.routingMode ?? null,
+      modelRouting: order.modelRouting ?? null,
       agentRunId: order.agentRunId ?? null,
       agentId: order.agentId ?? null,
       workSessionId: order.workSessionId ?? null,
@@ -2859,6 +2934,19 @@ export class OrdersService implements OnModuleInit {
     return [...this.quotaBlockedUntil.keys()];
   }
 
+  /** Bloqueio só dos modelos third-party (Claude etc.) do Antigravity até o reset. */
+  private markAntigravityThirdPartyBlocked(detail: string): void {
+    const until = estimateQuotaResetAtMs(detail);
+    this.antigravityThirdPartyBlockedUntil = until;
+    this.logger.warn(
+      `Cota third-party no Antigravity até ${new Date(until).toISOString()} — roteando direto para Gemini.`,
+    );
+  }
+
+  private isAntigravityThirdPartyBlocked(): boolean {
+    return Date.now() < this.antigravityThirdPartyBlockedUntil;
+  }
+
   private markProviderQuotaBlocked(
     provider: AgentBackendId,
     detail: string,
@@ -2880,15 +2968,18 @@ export class OrdersService implements OnModuleInit {
     const capability =
       order.routeCapability ?? capabilityFromIntent(order.intent);
     const ready = await listReadyBackendIds();
-    const fromBuild = Boolean(order.buildStepRef);
+    // Inteligente: só um pedido explícito na própria solicitação (“usa o Codex”)
+    // trava o agente; chip da mesa e agente do projeto deixam de valer.
+    const ignoreDeskPins =
+      Boolean(order.buildStepRef) || order.routingMode === 'smart';
     return routeCapability({
       capability,
       ready,
       quotaBlocked: this.listQuotaBlockedNow(),
       pins: {
         order: order.providerPin ?? parseOrderProviderPin(order.utterance),
-        session: fromBuild ? null : pins.sessionProvider,
-        project: fromBuild ? null : pins.projectProvider,
+        session: ignoreDeskPins ? null : pins.sessionProvider,
+        project: ignoreDeskPins ? null : pins.projectProvider,
       },
     });
   }
@@ -2928,6 +3019,26 @@ export class OrdersService implements OnModuleInit {
       id = normalized.retriedFromOrderId;
     }
     return hops;
+  }
+
+  /** Algum failover da cadeia já rodou no Antigravity com Gemini? */
+  private async chainTriedGemini(orderId: string): Promise<boolean> {
+    let id: string | null = orderId;
+    let guard = 0;
+    while (id && guard < MAX_QUOTA_FAILOVERS + 2) {
+      guard += 1;
+      const order: Order | null = await this.getById(id).catch(() => null);
+      if (!order) break;
+      const normalized = this.normalize(order);
+      if (
+        normalized.agentProvider === 'antigravity' &&
+        isGeminiModelSelection(normalized.modelSelection?.id)
+      ) {
+        return true;
+      }
+      id = normalized.retriedFromOrderId ?? null;
+    }
+    return false;
   }
 
   private pickFailoverProvider(input: {
@@ -2979,23 +3090,38 @@ export class OrdersService implements OnModuleInit {
       if (existingChild) return;
 
       const summary = failed.agentSummary || '';
-      const currentModel = await this.sessionService.getModelSelection();
-      const canSwitchToGemini =
+      const thirdPartyQuota =
         failedProvider === 'antigravity' &&
-        isAntigravityThirdPartyQuota(null, summary) &&
-        !isGeminiModelSelection(currentModel?.id);
+        isAntigravityThirdPartyQuota(failed.message, summary);
+      // Modelo que de fato rodou na solicitação; o chip da sessão é reserva.
+      const usedModelId =
+        failed.modelSelection?.id ??
+        (await this.sessionService.getModelSelection())?.id;
+      const smartMode = failed.routingMode === 'smart';
+      // Gemini só uma vez por cadeia: se já tentou (ou o Antigravity está
+      // bloqueado), segue para outro provedor.
+      const canSwitchToGemini =
+        thirdPartyQuota &&
+        !isGeminiModelSelection(usedModelId) &&
+        !this.listQuotaBlockedNow().includes('antigravity') &&
+        !(await this.chainTriedGemini(failedOrderId));
+      const geminiSelection: ModelSelection = {
+        id: ANTIGRAVITY_GEMINI_FAILOVER_MODEL.id,
+        params: [...ANTIGRAVITY_GEMINI_FAILOVER_MODEL.params],
+      };
 
       let nextProvider: AgentBackendId;
       let notice: string | null;
 
       if (canSwitchToGemini) {
-        // Provider primeiro, depois modelo — setAgentProvider restaura
-        // byProvider e apagaria o Gemini se viesse antes.
-        await this.sessionService.setAgentProvider('antigravity');
-        await this.sessionService.setModelSelection({
-          id: ANTIGRAVITY_GEMINI_FAILOVER_MODEL.id,
-          params: [...ANTIGRAVITY_GEMINI_FAILOVER_MODEL.params],
-        });
+        // Modo Inteligente: o Gemini vai fixado na filha e os chips manuais
+        // ficam como estão. Modo Manual: alinha os chips ao Gemini.
+        if (!smartMode) {
+          // Provider primeiro, depois modelo — setAgentProvider restaura
+          // byProvider e apagaria o Gemini se viesse antes.
+          await this.sessionService.setAgentProvider('antigravity');
+          await this.sessionService.setModelSelection(geminiSelection);
+        }
         nextProvider = 'antigravity';
         notice =
           'Antigravity: cota third-party — trocando para Gemini 4 Neon (High).';
@@ -3003,11 +3129,9 @@ export class OrdersService implements OnModuleInit {
           `Failover de modelo Antigravity → Gemini (${failedOrderId})`,
         );
       } else {
-        if (
-          failedProvider === 'antigravity' &&
-          isAntigravityThirdPartyQuota(null, summary)
-        ) {
-          // Já estava em Gemini (ou troca falhou) — bloqueia o provider.
+        if (failedProvider === 'antigravity') {
+          // Gemini também sem cota (ou troca já tentada) — bloqueia o
+          // Antigravity inteiro e passa para outro provedor (Claude, Cursor…).
           this.markProviderQuotaBlocked(failedProvider, summary);
         }
 
@@ -3036,8 +3160,11 @@ export class OrdersService implements OnModuleInit {
         }
 
         nextProvider = picked.provider;
-        // Atualiza chips da mesa para o agente que vai assumir.
-        await this.sessionService.setAgentProvider(nextProvider);
+        // Modo Manual: atualiza chips da mesa para o agente que vai assumir.
+        // No Inteligente o pin na filha basta; o roteador escolhe o modelo.
+        if (!smartMode) {
+          await this.sessionService.setAgentProvider(nextProvider);
+        }
         notice =
           picked.notice ??
           `${providerLabel(nextProvider)} assumiu: ${providerLabel(failedProvider)} sem cota.`;
@@ -3065,6 +3192,7 @@ export class OrdersService implements OnModuleInit {
           skipStageGate: true,
           retriedFromOrderId: failedOrderId,
           quotaFailover: true,
+          modelSelectionPin: canSwitchToGemini ? geminiSelection : null,
           interpretation: {
             projectSlug: stickySlug,
             intent: failed.intent ?? 'implement',

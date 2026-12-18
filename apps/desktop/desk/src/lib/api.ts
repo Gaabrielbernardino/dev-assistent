@@ -239,6 +239,23 @@ export type ModelSelection = {
   params?: ModelParam[];
 };
 
+/** Manual = agente/modelo escolhidos na mesa; Inteligente = roteador por solicitação. */
+export type RoutingMode = "manual" | "smart";
+export type RoutingPreference = "economy" | "balanced" | "quality";
+export type ModelTier = "light" | "standard" | "heavy";
+
+export type OrderModelRouting = {
+  tier: ModelTier;
+  baseTier: ModelTier;
+  preference: RoutingPreference;
+  provider: AgentBackendId;
+  score: number;
+  signals: string[];
+  reason: string;
+  model: ModelSelection | null;
+  policyVersion: number;
+};
+
 export type OrderAgentUsage = {
   modelId: string | null;
   usage: {
@@ -371,6 +388,9 @@ export type Order = {
   modelSelection?: ModelSelection | null;
   agentProvider?: AgentBackendId | "local" | null;
   routing?: RoutingDecision | null;
+  routingMode?: RoutingMode | null;
+  /** Decisão do roteador de modelo (só no modo Inteligente). */
+  modelRouting?: OrderModelRouting | null;
   agentRunId: string | null;
   agentId: string | null;
   workSessionId: string | null;
@@ -1015,6 +1035,8 @@ export type DeskSession = {
     Record<AgentBackendId, ModelSelection>
   > | null;
   agentProvider?: AgentBackendId | null;
+  routingMode?: RoutingMode;
+  routingPreference?: RoutingPreference;
   activeBranch: string | null;
   updatedAt: string | null;
   expiresAt: string | null;
@@ -1373,6 +1395,16 @@ export function setSessionModel(selection: ModelSelection) {
   return request<DeskSession>("/session/model", {
     method: "PUT",
     body: JSON.stringify(selection),
+  });
+}
+
+export function setSessionRouting(patch: {
+  mode?: RoutingMode;
+  preference?: RoutingPreference;
+}) {
+  return request<DeskSession>("/session/routing", {
+    method: "PUT",
+    body: JSON.stringify(patch),
   });
 }
 

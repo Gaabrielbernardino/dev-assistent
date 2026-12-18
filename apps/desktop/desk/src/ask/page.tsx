@@ -91,6 +91,7 @@ import {
   setSessionBranch,
   setSessionModel,
   setSessionProvider,
+  setSessionRouting,
   undoOrder,
   refreshOrderChanges,
   getSessionConflicts,
@@ -99,6 +100,8 @@ import {
   type CursorModelInfo,
   type DeskSession,
   type ModelSelection,
+  type RoutingMode,
+  type RoutingPreference,
   type Order,
   type OrderInbox,
   type OrderInboxItem,
@@ -1593,6 +1596,31 @@ function AskPageContent() {
     }
   }
 
+  async function onRoutingChange(patch: {
+    mode?: RoutingMode;
+    preference?: RoutingPreference;
+  }) {
+    // Otimista: o chip troca na hora; reverte se a API recusar.
+    setSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            routingMode: patch.mode ?? prev.routingMode,
+            routingPreference: patch.preference ?? prev.routingPreference,
+          }
+        : prev,
+    );
+    setError(null);
+    try {
+      setSession(await setSessionRouting(patch));
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao salvar o modo de escolha",
+      );
+      void refreshSession();
+    }
+  }
+
   const {
     loginAuthPrompt,
     authCode,
@@ -1667,6 +1695,53 @@ function AskPageContent() {
   }, [effectiveProvider]);
 
   const showModelPicker = agentModels.length > 0;
+
+  // Modo Inteligente: o picker de agente/modelo fica bloqueado e espelha a
+  // última decisão do roteador (agente + modelo + esforço).
+  const smartMode = session?.routingMode === "smart";
+  const smartRouted = useMemo(() => {
+    if (!smartMode) return null;
+    let best: Order | null = null;
+    for (const item of order ? [order, ...history] : history) {
+      // Filha de failover de cota também conta: ela trocou agente/modelo.
+      if (!item.modelRouting && !item.quotaFailover) continue;
+      if (!best || item.createdAt > best.createdAt) best = item;
+    }
+    if (!best) return null;
+    const base = best.modelRouting;
+    if (!best.quotaFailover) return base ?? null;
+    // Failover: o chip precisa refletir o agente/modelo que realmente entrou.
+    const provider = best.agentProvider ?? base?.provider ?? null;
+    const model = best.modelSelection ?? base?.model ?? null;
+    if (!provider) return base ?? null;
+    return { ...(base ?? {}), provider, model } as NonNullable<typeof base>;
+  }, [smartMode, order, history]);
+  const [smartModels, setSmartModels] = useState<CursorModelInfo[]>([]);
+  const smartProvider = smartRouted?.provider ?? null;
+  useEffect(() => {
+    if (!smartProvider || smartProvider === effectiveProvider) {
+      setSmartModels([]);
+      return;
+    }
+    let cancelled = false;
+    void listAgentModels(smartProvider)
+      .then((payload) => {
+        if (!cancelled) setSmartModels(payload.models);
+      })
+      .catch(() => {
+        if (!cancelled) setSmartModels([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [smartProvider, effectiveProvider]);
+  const headerProvider = smartProvider ?? effectiveProvider;
+  const headerModels =
+    smartProvider && smartProvider !== effectiveProvider
+      ? smartModels
+      : agentModels;
+  const headerModelSelection =
+    smartMode && smartRouted?.model ? smartRouted.model : modelSelection;
   const modelFocusLabel = formatModelSelectionLabel(
     modelSelection,
     agentModels,
@@ -2647,6 +2722,11 @@ function AskPageContent() {
   const onModelChangeStable = useStableCallback((next: ModelSelection) => {
     void onModelChange(next);
   });
+  const onRoutingChangeStable = useStableCallback(
+    (patch: { mode?: RoutingMode; preference?: RoutingPreference }) => {
+      void onRoutingChange(patch);
+    },
+  );
   const onSelectProjectStable = useStableCallback((slug: string) => {
     void onSelectProject(slug);
   });
@@ -2745,11 +2825,11 @@ function AskPageContent() {
         runningCount={runningCount}
         deskLocked={deskLocked}
         agentBackends={agentBackends}
-        effectiveProvider={effectiveProvider}
+        effectiveProvider={headerProvider}
         agentBackendsRefreshing={agentBackendsRefreshing}
-        showModelPicker={showModelPicker}
-        agentModels={agentModels}
-        modelSelection={modelSelection}
+        showModelPicker={headerModels.length > 0}
+        agentModels={headerModels}
+        modelSelection={headerModelSelection}
         deskToolingEnabled={deskToolingEnabled}
         deskProjectLabel={deskProjectLabel}
         stageHint={stageHint}
@@ -2763,6 +2843,9 @@ function AskPageContent() {
         onRefreshBackends={onRefreshBackends}
         onAgentLogin={onAgentLoginStable}
         onModelChange={onModelChangeStable}
+        routingMode={session?.routingMode ?? "manual"}
+        routingPreference={session?.routingPreference ?? "balanced"}
+        onRoutingChange={onRoutingChangeStable}
         onOpenConflict={onOpenConflict}
       />
 
@@ -3001,6 +3084,7 @@ function AskPageContent() {
           ) : deskSurface === "chat" ? (
             <ChatThread
               orders={filteredQueue}
+              models={agentModels}
               focusedOrderId={order?.id ?? null}
               onSelectOrder={(item) => {
                 setOrder(item);

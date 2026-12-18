@@ -71,7 +71,9 @@ export function isAntigravityThirdPartyQuota(
   if (!text.trim()) return false;
   return (
     /\bthird[-\s]?party\s+quota\b/.test(text) ||
-    /\bplease switch to\b[\s\S]{0,40}\bgemini\b/.test(text)
+    // "5-hour third-party usage limit reached. Switch to Gemini models…"
+    /\bthird[-\s]?party\s+(?:usage\s+)?limit\b/.test(text) ||
+    /\b(?:please\s+)?switch\s+to\b[\s\S]{0,40}\bgemini\b/.test(text)
   );
 }
 

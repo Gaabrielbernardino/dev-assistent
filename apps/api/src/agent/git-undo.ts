@@ -1,5 +1,12 @@
 import { execFile } from 'node:child_process';
-import { mkdir, copyFile, readdir, rm, access } from 'node:fs/promises';
+import {
+  mkdir,
+  copyFile,
+  readdir,
+  readFile,
+  rm,
+  access,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -68,6 +75,15 @@ export async function readHeadSha(cwd: string): Promise<string | null> {
 
 /** Nome da branch atual (`HEAD` detached → null ou SHA curto). */
 export async function getCurrentBranch(cwd: string): Promise<string | null> {
+  // Caminho rápido: raiz do repo com `.git/HEAD` apontando para uma branch —
+  // evita 2 spawns de git (~100ms no Windows). Worktree/submódulo/detached caem no fallback.
+  try {
+    const head = await readFile(path.join(cwd, '.git', 'HEAD'), 'utf8');
+    const match = /^ref:\s*refs\/heads\/(.+?)\s*$/.exec(head.trim());
+    if (match?.[1]) return match[1];
+  } catch {
+    // sem .git/HEAD legível — fallback abaixo
+  }
   if (!(await isGitRepo(cwd))) return null;
   const named = await git(cwd, ['branch', '--show-current']);
   if (named.code === 0 && named.stdout) return named.stdout;

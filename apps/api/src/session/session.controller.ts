@@ -159,6 +159,16 @@ export class SessionController {
     return this.sessionService.setAgentProvider(id);
   }
 
+  @Put('routing')
+  setRouting(
+    @Body() body: { mode?: unknown; preference?: unknown } = {},
+  ): Promise<DeskSessionView> {
+    return this.sessionService.setRouting({
+      mode: body?.mode,
+      preference: body?.preference,
+    });
+  }
+
   @Delete()
   clear(): Promise<DeskSessionView> {
     return this.sessionService.clear();

@@ -1,5 +1,9 @@
 import type { AgentBackendId } from '../agent/backend.js';
 import type { RoutingDecision } from '../agent/capability-routing.js';
+import type {
+  ModelRoutingDecision,
+  RoutingMode,
+} from '../agent/model-routing.js';
 import type { Capability } from '../build/build.types.js';
 import type { ChangedFile, FileDiff } from '../agent/git-changes.js';
 import type { ModelSelection } from '../session/session.types.js';
@@ -214,6 +218,10 @@ export type Order = {
   routeCapability?: Capability | null;
   /** Pin de agente nesta solicitação (“usa o Codex”); vence sessão/projeto. */
   providerPin?: AgentBackendId | null;
+  /** Modo da mesa quando a solicitação foi criada (null = anterior ao recurso). */
+  routingMode?: RoutingMode | null;
+  /** Decisão do roteador de modelo (só no modo Inteligente). */
+  modelRouting?: ModelRoutingDecision | null;
   agentRunId: string | null;
   /** Sessão nativa do provider usada nesta solicitação. */
   agentId: string | null;

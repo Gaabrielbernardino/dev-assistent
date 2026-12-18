@@ -107,6 +107,7 @@ function makeDeps() {
       getActiveProjectSlug: vi.fn(async () => 'dev-assistent'),
       getModelSelection: vi.fn(async () => null),
       getAgentProvider: vi.fn(async () => null),
+      getRouting: vi.fn(async () => ({ mode: 'manual', preference: 'balanced' })),
       touchProject: vi.fn(async () => ({})),
     },
     workSessionsService: {

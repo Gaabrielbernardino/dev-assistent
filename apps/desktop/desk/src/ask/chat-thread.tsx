@@ -9,10 +9,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { TriangleAlert } from "lucide-react";
+import { ArrowRightLeft, TriangleAlert } from "lucide-react";
 import { AgentMarkdown } from "@/components/AgentMarkdown";
-import type { Order } from "@/lib/api";
+import type { CursorModelInfo, Order } from "@/lib/api";
 import { headerStatus } from "./agent-activity";
+import { modelNameForId } from "./model-picker";
 import { StatusPill } from "./order-status-ui";
 import { SubAgentsPanel } from "./sub-agents-panel";
 import { ThinkingOrbs } from "./panel-thinking-orbs";
@@ -40,6 +41,38 @@ function workedForLabel(order: Order, nowMs: number): string | null {
   if (!Number.isFinite(end)) return null;
   const secs = Math.max(1, Math.round((end - start) / 1000));
   return `Worked for ${secs}s`;
+}
+
+/** Modelo que esta solicitação usou (snapshot gravado; senão o reportado pelo agente). */
+function orderModelId(order: Order): string | null {
+  return (
+    order.modelSelection?.id?.trim() ||
+    order.agentUsage?.modelId?.trim() ||
+    null
+  );
+}
+
+/**
+ * Failover de cota: segue a cadeia de filhas até a última e devolve o modelo
+ * dela (null se não houve troca ou se a troca manteve o mesmo modelo).
+ */
+function replacementModelId(
+  order: Order,
+  failoverChildByParent: Map<string, Order>,
+): string | null {
+  const original = orderModelId(order);
+  let last: Order | null = null;
+  let cursor = failoverChildByParent.get(order.id);
+  const seen = new Set<string>([order.id]);
+  while (cursor && !seen.has(cursor.id)) {
+    seen.add(cursor.id);
+    last = cursor;
+    cursor = failoverChildByParent.get(cursor.id);
+  }
+  if (!last) return null;
+  const replacement = orderModelId(last);
+  if (!replacement || replacement === original) return null;
+  return replacement;
 }
 
 function dayKey(iso: string): string | null {
@@ -112,6 +145,12 @@ type ChatMessageProps = {
   focused: boolean;
   /** Só muda a cada segundo para ordens em execução; 0 nas demais. */
   nowMs: number;
+  /** Modelo que executou (ou foi escolhido para) esta solicitação. */
+  modelLabel: string | null;
+  /** Modelo que entrou no lugar após failover (null = sem troca). */
+  replacementModelLabel: string | null;
+  /** Oculta a bolha da pergunta (continuação automática após failover). */
+  hideUserPrompt?: boolean;
   canOpenFile: boolean;
   decisionBusy: boolean;
   onSelectOrder: (order: Order) => void;
@@ -130,6 +169,9 @@ const ChatMessage = memo(function ChatMessage({
   dayText,
   focused,
   nowMs,
+  modelLabel,
+  replacementModelLabel,
+  hideUserPrompt = false,
   canOpenFile,
   decisionBusy,
   onSelectOrder,
@@ -156,18 +198,42 @@ const ChatMessage = memo(function ChatMessage({
       data-focused={focused ? "true" : undefined}
       className="flex flex-col gap-5"
     >
-      <button
-        type="button"
-        onClick={() => onSelectOrder(item)}
-        className="ml-auto max-w-[88%] rounded-2xl rounded-br-md bg-subtle px-3.5 py-2 text-left text-[15px] leading-relaxed text-fg transition hover:bg-[var(--glass-hover)]"
-      >
-        {item.utterance || "(vazio)"}
-      </button>
+      {!hideUserPrompt ? (
+        <button
+          type="button"
+          onClick={() => onSelectOrder(item)}
+          className="ml-auto max-w-[88%] rounded-2xl rounded-br-md bg-subtle px-3.5 py-2 text-left text-[15px] leading-relaxed text-fg transition hover:bg-[var(--glass-hover)]"
+        >
+          {item.utterance || "(vazio)"}
+        </button>
+      ) : null}
 
       <div className="mr-auto w-full text-left">
         <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[12px] text-fg-muted">
           {worked ? (
             <span className="tabular-nums">{worked}</span>
+          ) : null}
+          {replacementModelLabel ? (
+            <span
+              className="inline-flex items-center gap-1"
+              title={
+                modelLabel
+                  ? `${modelLabel} foi substituído por ${replacementModelLabel}`
+                  : `Substituído por ${replacementModelLabel}`
+              }
+            >
+              {worked ? <span aria-hidden="true">·</span> : null}
+              <ArrowRightLeft
+                aria-label="Modelo substituído"
+                className="h-3 w-3 shrink-0 text-warning"
+              />
+              <span>{replacementModelLabel}</span>
+            </span>
+          ) : modelLabel ? (
+            <span className="inline-flex items-center gap-1">
+              {worked ? <span aria-hidden="true">·</span> : null}
+              <span>{modelLabel}</span>
+            </span>
           ) : null}
           {item.status !== "running" &&
           item.status !== "done" &&
@@ -281,7 +347,11 @@ type ChatThreadProps = {
   decisionBusy?: boolean;
   composer: ReactNode;
   emptyHint?: string;
+  /** Catálogo de modelos do agente atual (nomes legíveis; ids fora dele saem crus). */
+  models?: CursorModelInfo[];
 };
+
+const EMPTY_MODELS: CursorModelInfo[] = [];
 
 export function ChatThread({
   orders,
@@ -293,6 +363,7 @@ export function ChatThread({
   decisionBusy = false,
   composer,
   emptyHint = "Envie uma mensagem para começar o chat desta sessão.",
+  models = EMPTY_MODELS,
 }: ChatThreadProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const stickToEndRef = useRef(true);
@@ -335,6 +406,18 @@ export function ChatThread({
 
   // Chronological (oldest → newest).
   const thread = useMemo(() => [...orders].reverse(), [orders]);
+
+  const orderIds = useMemo(() => new Set(orders.map((o) => o.id)), [orders]);
+
+  const failoverChildByParent = useMemo(() => {
+    const map = new Map<string, Order>();
+    for (const o of orders) {
+      if (o.quotaFailover && o.retriedFromOrderId) {
+        map.set(o.retriedFromOrderId, o);
+      }
+    }
+    return map;
+  }, [orders]);
 
   const hasRunning = useMemo(
     () => orders.some((o) => o.status === "running"),
@@ -418,6 +501,11 @@ export function ChatThread({
               const prevKey =
                 index > 0 ? dayKey(thread[index - 1].createdAt) : null;
               const showDay = key !== null && key !== prevKey;
+              const hideUserPrompt = Boolean(
+                item.quotaFailover &&
+                  item.retriedFromOrderId &&
+                  orderIds.has(item.retriedFromOrderId),
+              );
               return (
                 <ChatMessage
                   key={item.id}
@@ -426,6 +514,12 @@ export function ChatThread({
                   dayText={showDay ? dayLabel(item.createdAt, nowMs) : ""}
                   focused={item.id === focusedOrderId}
                   nowMs={item.status === "running" ? nowMs : 0}
+                  modelLabel={modelNameForId(orderModelId(item), models)}
+                  replacementModelLabel={modelNameForId(
+                    replacementModelId(item, failoverChildByParent),
+                    models,
+                  )}
+                  hideUserPrompt={hideUserPrompt}
                   canOpenFile={canOpenFile}
                   decisionBusy={decisionBusy}
                   onSelectOrder={selectOrder}

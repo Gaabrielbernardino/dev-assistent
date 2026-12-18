@@ -88,6 +88,19 @@ describe('isAntigravityThirdPartyQuota', () => {
     expect(isGeminiModelSelection('gemini-4-neon')).toBe(true);
     expect(isGeminiModelSelection('claude-opus-5-5-high')).toBe(false);
   });
+
+  it('detecta o limite de uso third-party de 5h (mensagem real)', () => {
+    const summary =
+      'Antigravity saiu com código 3. 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 2h27m38s.';
+    expect(isAntigravityThirdPartyQuota(null, summary)).toBe(true);
+    expect(isQuotaLimitError(null, summary)).toBe(true);
+  });
+
+  it('não confunde cota comum com third-party', () => {
+    expect(
+      isAntigravityThirdPartyQuota(null, "You've hit your 5-hour limit"),
+    ).toBe(false);
+  });
 });
 
 describe('estimateQuotaResetAtMs', () => {

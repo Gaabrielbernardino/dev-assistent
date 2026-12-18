@@ -5,6 +5,8 @@ import type {
   DeskSession,
   ModelSelection,
   Project,
+  RoutingMode,
+  RoutingPreference,
 } from "@/lib/api";
 import { BrandLogo } from "@/components/BrandLogo";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -17,6 +19,10 @@ import { ModelPicker } from "./model-picker";
 import { StatusOrb } from "./panel-thinking-orbs";
 import { ProjectToolingPanel } from "./project-tooling-panel";
 import { ProviderPicker } from "./provider-picker";
+import {
+  RoutingModePicker,
+  type RoutingPatch,
+} from "./routing-picker";
 import { CloseIcon } from "./page-icons";
 
 function openSettings() {
@@ -52,6 +58,9 @@ export type DeskHeaderProps = {
   onRefreshBackends: () => void | Promise<void>;
   onAgentLogin: NonNullable<ComponentProps<typeof ProviderPicker>["onLogin"]>;
   onModelChange: ComponentProps<typeof ModelPicker>["onChange"];
+  routingMode: RoutingMode;
+  routingPreference: RoutingPreference;
+  onRoutingChange: (patch: RoutingPatch) => void;
   onOpenConflict: (path: string) => void;
 };
 
@@ -84,6 +93,9 @@ export const DeskHeader = memo(function DeskHeader({
   onRefreshBackends,
   onAgentLogin,
   onModelChange,
+  routingMode,
+  routingPreference,
+  onRoutingChange,
   onOpenConflict,
 }: DeskHeaderProps) {
   return (
@@ -251,11 +263,17 @@ export const DeskHeader = memo(function DeskHeader({
               className="ui-divider-v mx-0.5 hidden sm:block"
             />
           ) : null}
+          <RoutingModePicker
+            mode={routingMode}
+            preference={routingPreference}
+            disabled={deskLocked}
+            onChange={onRoutingChange}
+          />
           {agentBackends.length > 0 ? (
             <ProviderPicker
               backends={agentBackends}
               selectedId={effectiveProvider}
-              disabled={deskLocked}
+              disabled={deskLocked || routingMode === "smart"}
               refreshing={agentBackendsRefreshing}
               onChange={onProviderChange}
               onRefresh={onRefreshBackends}
@@ -266,10 +284,11 @@ export const DeskHeader = memo(function DeskHeader({
             <ModelPicker
               models={agentModels}
               selection={modelSelection}
-              disabled={deskLocked}
+              disabled={deskLocked || routingMode === "smart"}
               onChange={onModelChange}
               label="Modelos"
               provider={effectiveProvider}
+              locked={routingMode === "smart"}
             />
           ) : null}
           <span aria-hidden className="ui-divider-v mx-0.5 hidden sm:block" />

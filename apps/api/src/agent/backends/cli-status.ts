@@ -36,12 +36,27 @@ const authProbeCache = new Map<
 export function invalidateCliAuthCache(id?: AgentBackendId): void {
   if (!id) {
     authProbeCache.clear();
+    binResolveCache.clear();
     return;
   }
   for (const key of [...authProbeCache.keys()]) {
     if (key.startsWith(`${id}:`)) authProbeCache.delete(key);
   }
+  for (const key of [...binResolveCache.keys()]) {
+    if (key.startsWith(`${id}:`)) binResolveCache.delete(key);
+  }
 }
+
+/**
+ * Resolução do binário (varre PATH × PATHEXT, às vezes `where.exe`) custava
+ * ~150–200ms a cada envio (roteamento). Cache: achou = longo; não achou = curto.
+ */
+const BIN_RESOLVE_OK_TTL_MS = 5 * 60_000;
+const BIN_RESOLVE_MISS_TTL_MS = 12_000;
+const binResolveCache = new Map<
+  string,
+  { at: number; value: Promise<string | null>; found: boolean | null }
+>();
 
 async function cachedCliAuth(
   id: AgentBackendId,
@@ -391,6 +406,44 @@ async function resolveCommandPath(bin: string): Promise<string | null> {
 }
 
 async function resolveCliBinary(
+  id: AgentBackendId,
+  preferredBins: string[],
+): Promise<string | null> {
+  const key = `${id}:${preferredBins.join('|')}`;
+  const hit = binResolveCache.get(key);
+  if (hit) {
+    // found === null: ainda resolvendo (compartilha a mesma promessa).
+    const ttl = hit.found
+      ? BIN_RESOLVE_OK_TTL_MS
+      : BIN_RESOLVE_MISS_TTL_MS;
+    if (hit.found === null || Date.now() - hit.at < ttl) {
+      return hit.value;
+    }
+  }
+  const entry: {
+    at: number;
+    value: Promise<string | null>;
+    found: boolean | null;
+  } = {
+    at: Date.now(),
+    found: null,
+    value: resolveCliBinaryUncached(id, preferredBins).then(
+      (resolved) => {
+        entry.at = Date.now();
+        entry.found = Boolean(resolved);
+        return resolved;
+      },
+      (error) => {
+        if (binResolveCache.get(key) === entry) binResolveCache.delete(key);
+        throw error;
+      },
+    ),
+  };
+  binResolveCache.set(key, entry);
+  return entry.value;
+}
+
+async function resolveCliBinaryUncached(
   id: AgentBackendId,
   preferredBins: string[],
 ): Promise<string | null> {

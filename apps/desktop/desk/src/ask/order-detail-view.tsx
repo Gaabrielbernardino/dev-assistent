@@ -22,6 +22,7 @@ import {
   OrderOutcomeHint,
 } from "./order-status-ui";
 import { StatusOrb } from "./panel-thinking-orbs";
+import { routingPreferenceLabel } from "./routing-picker";
 import { orderNeedsCommitMessage, sourceLabel } from "./desk-helpers";
 import {
   CheckIcon,
@@ -145,6 +146,19 @@ const OrderDetailsCard = memo(function OrderDetailsCard({
         "—"
       )}
     </DetailItem>
+    {order.modelRouting ? (
+      <DetailItem label="Escolha">
+        <span
+          className="inline-flex min-w-0 flex-col gap-0.5"
+          title="Agente, modelo e esforço escolhidos automaticamente (modo Inteligente)"
+        >
+          <span className="font-medium text-accent">
+            Inteligente · {routingPreferenceLabel(order.modelRouting.preference)}
+          </span>
+          <span className="text-fg-muted">{order.modelRouting.reason}</span>
+        </span>
+      </DetailItem>
+    ) : null}
     <DetailItem label="Alto impacto">
       {order.highImpact ? (
         <span className="text-warning">

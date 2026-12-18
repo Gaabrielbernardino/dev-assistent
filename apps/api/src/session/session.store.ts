@@ -1,6 +1,12 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { isAgentBackendId, type AgentBackendId } from '../agent/backend.js';
 import {
+  DEFAULT_ROUTING_MODE,
+  DEFAULT_ROUTING_PREFERENCE,
+  isRoutingMode,
+  isRoutingPreference,
+} from '../agent/model-routing.js';
+import {
   JsonFileStore,
   JsonFileStoreFactory,
 } from '../storage/json-file.store.js';
@@ -55,6 +61,8 @@ const EMPTY: DeskSession = {
   modelSelection: null,
   modelSelectionByProvider: null,
   agentProvider: null,
+  routingMode: DEFAULT_ROUTING_MODE,
+  routingPreference: DEFAULT_ROUTING_PREFERENCE,
   updatedAt: null,
 };
 
@@ -82,6 +90,12 @@ function parseSession(raw: string): DeskSession {
     modelSelection,
     modelSelectionByProvider,
     agentProvider,
+    routingMode: isRoutingMode(parsed.routingMode)
+      ? parsed.routingMode
+      : DEFAULT_ROUTING_MODE,
+    routingPreference: isRoutingPreference(parsed.routingPreference)
+      ? parsed.routingPreference
+      : DEFAULT_ROUTING_PREFERENCE,
     updatedAt: parsed.updatedAt ?? null,
   };
 }

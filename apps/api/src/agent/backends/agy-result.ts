@@ -116,11 +116,12 @@ function summaryFromResult(parsed: AgyJsonResult | null): string | null {
   if (!parsed) return null;
   const response =
     typeof parsed.response === 'string' ? parsed.response.trim() : '';
-  if (response) return response;
-  if (typeof parsed.error === 'string' && parsed.error.trim()) {
-    return parsed.error.trim();
-  }
-  return null;
+  const error =
+    typeof parsed.error === 'string' ? parsed.error.trim() : '';
+  // Resposta parcial + erro (ex.: cota third-party): mantém os dois, para o
+  // failover enxergar o erro mesmo quando houve texto antes.
+  if (response && error) return `${response}\n\n${error}`;
+  return response || error || null;
 }
 
 export function extractAgySummary(stdout: string, stderr: string): string | null {
