@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef } from "react";
 
-export type MentionOption =
+export type MentionOption = (
   | { id: string; kind: "file"; path: string; label: string; detail?: string }
+  | { id: string; kind: "dir"; path: string; label: string; detail?: string }
   | { id: string; kind: "web"; label: string; detail?: string }
-  | { id: string; kind: "upload"; label: string; detail?: string };
+  | { id: string; kind: "upload"; label: string; detail?: string }
+) & { section?: string };
 
 type MentionMenuProps = {
   open: boolean;
@@ -55,7 +57,7 @@ export function MentionMenu({
               Filtrar: <span className="font-mono text-fg">@{query}</span>
             </>
           ) : (
-            "Arquivos do projeto ou link da web"
+            "Link, diretórios e arquivos"
           )}
         </p>
         <button
@@ -78,6 +80,12 @@ export function MentionMenu({
             const active = index === activeIndex;
             return (
               <li key={option.id}>
+                {option.section &&
+                options[index - 1]?.section !== option.section ? (
+                  <p className="px-3 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-fg-muted">
+                    {option.section}
+                  </p>
+                ) : null}
                 <button
                   type="button"
                   role="option"
@@ -97,9 +105,11 @@ export function MentionMenu({
                   >
                     {option.kind === "file"
                       ? "F"
-                      : option.kind === "web"
-                        ? "W"
-                        : "+"}
+                      : option.kind === "dir"
+                        ? "D"
+                        : option.kind === "web"
+                          ? "W"
+                          : "+"}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[12px] font-medium leading-tight">

@@ -16,6 +16,7 @@ import {
   getProjectFile,
   getProjectTree,
 } from "@/lib/api";
+import { canPickDirectory, pickDirectory } from "@/lib/pick-directory";
 import { renderTextWithProjectFileLinks } from "@/lib/project-file-links";
 import { UiSpinner } from "./loading-ui";
 import {
@@ -201,6 +202,25 @@ export function FloatingComposer({
   const [webPrompt, setWebPrompt] = useState(false);
   const [webUrl, setWebUrl] = useState("");
   const treeLoadedFor = useRef<string | null>(null);
+  const recentKey = `desk.recentMentions.${projectSlug ?? ""}`;
+  const [recentPaths, setRecentPaths] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(recentKey);
+      setRecentPaths(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch {
+      setRecentPaths([]);
+    }
+  }, [recentKey]);
+  function rememberRecent(path: string) {
+    const next = [path, ...recentPaths.filter((p) => p !== path)].slice(0, 5);
+    setRecentPaths(next);
+    try {
+      localStorage.setItem(recentKey, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+  }
 
   useEffect(() => {
     return () => {
@@ -284,29 +304,72 @@ export function FloatingComposer({
           : `https://${q}`
         : "Baixa a página ou arquivo e anexa",
     });
-    options.push({
-      id: "upload",
-      kind: "upload",
-      label: "Anexar do computador…",
-      detail: "Abre o seletor de arquivos",
-    });
+    options[0].section = "Web";
+    if (canPickDirectory()) {
+      options.push({
+        id: "open-dir",
+        kind: "upload",
+        label: "Abrir diretório…",
+        detail: "Escolher uma pasta do computador",
+        section: "Web",
+      });
+    }
 
     if (!projectSlug?.trim()) {
       return options;
     }
 
-    for (const path of filterProjectFiles(projectFiles, q)) {
-      const base = path.split("/").pop() || path;
+    const fileSet = new Set(projectFiles);
+    const seen = new Set<string>();
+    const pushFile = (path: string, section: string) => {
+      if (seen.has(path)) return;
+      seen.add(path);
       options.push({
         id: `file:${path}`,
         kind: "file",
         path,
-        label: base,
+        label: path.split("/").pop() || path,
         detail: path,
+        section,
+      });
+    };
+
+    if (!q) {
+      for (const path of recentPaths.filter((p) => fileSet.has(p)).slice(0, 5)) {
+        pushFile(path, "Recentes");
+      }
+    }
+
+    const dirs = new Set<string>();
+    for (const f of projectFiles) {
+      const parts = f.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        dirs.add(parts.slice(0, i).join("/"));
+      }
+    }
+    const dirList = filterProjectFiles(
+      [...dirs].filter((d) => q || !d.includes("/")),
+      q,
+      q ? 5 : 6,
+    );
+    for (const dir of dirList) {
+      options.push({
+        id: `dir:${dir}`,
+        kind: "dir",
+        path: dir,
+        label: dir.split("/").pop() || dir,
+        detail: dir,
+        section: "Diretórios",
       });
     }
+
+    if (q) {
+      for (const path of filterProjectFiles(projectFiles, q, 8)) {
+        pushFile(path, "Arquivos");
+      }
+    }
     return options;
-  }, [mentionQuery, projectFiles, projectSlug]);
+  }, [mentionQuery, projectFiles, projectSlug, recentPaths]);
 
   useEffect(() => {
     if (mentionIndex >= mentionOptions.length) {
@@ -463,8 +526,18 @@ export function FloatingComposer({
 
   function onSelectMention(option: MentionOption) {
     if (option.kind === "upload") {
-      closeMention();
-      fileInputRef.current?.click();
+      void (async () => {
+        const picked = await pickDirectory();
+        if (picked) {
+          replaceMentionWith(`@${picked.path} `);
+        } else {
+          closeMention();
+        }
+      })();
+      return;
+    }
+    if (option.kind === "dir") {
+      replaceMentionWith(`@${option.path}/ `);
       return;
     }
     if (option.kind === "web") {
@@ -477,6 +550,7 @@ export function FloatingComposer({
       setWebUrl("");
       return;
     }
+    rememberRecent(option.path);
     void attachProjectFile(option.path);
   }
 
