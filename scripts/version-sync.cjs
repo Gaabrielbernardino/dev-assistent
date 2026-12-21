@@ -26,6 +26,13 @@ const args = process.argv.slice(2);
 const wantTag = args.includes('--tag');
 const explicit = args.find((a) => /^\d+\.\d+\.\d+(-[\w.]+)?$/.test(a));
 
+// Argumento inválido (ex.: tag "v.0.0.10") não pode cair na versão antiga em silêncio.
+const invalid = args.find((a) => a !== '--tag' && a !== explicit);
+if (invalid !== undefined) {
+  console.error(`[version-sync] Versão inválida: "${invalid}". Use X.Y.Z (tag vX.Y.Z).`);
+  process.exit(1);
+}
+
 const rootPkg = JSON.parse(fs.readFileSync(rootPkgPath, 'utf8'));
 if (explicit) {
   rootPkg.version = explicit;
