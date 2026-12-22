@@ -28,6 +28,8 @@ export type AgentPromptLayers = {
   mcpsBlock?: string | null;
   priorSummaries?: string[];
   attachments?: AgentRunAttachment[];
+  /** Mensagem de commit confirmada na mesa. */
+  commitMessage?: string | null;
   /** Extra lines já resolvidas (ex.: gitFast / limits) injetadas no system. */
   systemExtras?: string[];
   /**
@@ -139,6 +141,11 @@ export function buildLayeredAgentPrompt(input: AgentPromptLayers): string {
     '## Solicitação do usuário',
     input.utterance,
   );
+
+  const commitMessage = input.commitMessage?.trim();
+  if (commitMessage) {
+    parts.push('', `Mensagem de commit confirmada: “${commitMessage}”`);
+  }
 
   return parts.join('\n');
 }

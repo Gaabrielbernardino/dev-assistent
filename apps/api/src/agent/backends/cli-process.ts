@@ -185,6 +185,7 @@ export function buildCliPromptBundle(
     mcpsBlock: null as string | null,
     priorSummaries: input.priorSummaries,
     attachments: input.attachments,
+    commitMessage: input.commitMessage,
     systemExtras: cliSystemExtras(input, opts?.orderId),
     thinNativeCli: append,
   };

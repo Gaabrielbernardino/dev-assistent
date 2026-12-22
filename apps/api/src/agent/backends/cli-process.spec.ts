@@ -126,4 +126,15 @@ describe('cli-process helpers', () => {
     // argv inteiro: um string só — spawn(shell:false) preserva; shell:true no Win quebra
     expect(prompt.split(/\s+/).includes('é')).toBe(true);
   });
+
+  it('inclui a mensagem de commit confirmada no prompt', () => {
+    const prompt = buildAgentPrompt({
+      utterance: 'commita as alterações',
+      intent: 'commit',
+      projectName: 'demo',
+      localPath: '/tmp/demo',
+      commitMessage: 'feat: login',
+    });
+    expect(prompt).toContain('Mensagem de commit confirmada: “feat: login”');
+  });
 });

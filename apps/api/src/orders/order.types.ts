@@ -194,7 +194,7 @@ export type Order = {
   limitsSummary?: string | null;
   /** O agente mudou o HEAD numa solicitação cujo limite proibia escrita em git. */
   limitViolation?: boolean;
-  /** Mensagem de commit proposta/confirmada (git local). */
+  /** Mensagem de commit proposta/confirmada na mesa. */
   commitMessage: string | null;
   message: string | null;
   agentSummary: string | null;
@@ -212,7 +212,7 @@ export type Order = {
   modelSelection?: ModelSelection | null;
   /** Provider que executou (ou está executando) esta solicitação. */
   agentProvider: OrderAgentProvider | null;
-  /** Decisão do roteador de capability (null = git direto / sem roteamento). */
+  /** Decisão do roteador de capability. */
   routing?: RoutingDecision | null;
   /** Capability pedida (passo de plano); Ask deriva do intent se ausente. */
   routeCapability?: Capability | null;

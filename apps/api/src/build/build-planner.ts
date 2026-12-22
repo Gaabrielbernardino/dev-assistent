@@ -134,7 +134,7 @@ export function planFromMethodology(input: MethodologyPlannerInput): PlannerOutp
     return {
       index: 0,
       title: stage.label,
-      // Não citar “commit/push” na instruction: isso dispara git direto na mesa.
+      // Não citar “commit/push” na instruction: isso classificaria o passo como alto impacto.
       instruction:
         `Etapa “${stage.label}” da metodologia ${methodology.label} para ${goal} em ${project}. ` +
         `${stage.description} Critério de saída: ${stage.exit}.` +

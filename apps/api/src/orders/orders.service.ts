@@ -65,19 +65,13 @@ import { BuildStore } from '../build/build.store.js';
 import type { Capability } from '../build/build.types.js';
 import {
   proposeCommitMessage,
-  isDirectGitWorkflow,
-  resolveDirectGitPlan,
-  runDirectGit,
-} from '../agent/direct-git.js';
+  utteranceAsksCommit,
+} from '../agent/commit-message.js';
 import {
   describeOrderEffect,
   detectGitLimitViolation,
   LIMIT_VIOLATION_MESSAGE,
 } from './effect-summary.js';
-import {
-  resolveDirectPkgPlanAsync,
-  runDirectPkg,
-} from '../agent/direct-pkg.js';
 import {
   captureUndoBaseline,
   getCurrentBranch,
@@ -617,20 +611,14 @@ export class OrdersService implements OnModuleInit {
       interpretationErrorCode = null;
     }
 
-    const directGitPlan = resolveDirectGitPlan(resolvedIntent, utterance);
-
     // Soft-gate da metodologia: só com confirmações ligadas.
-    // Comandos git locais (add/status/diff/…) nunca passam por stage gate.
-    const skipStageForLocalGitCommand =
-      Boolean(directGitPlan) && directGitPlan!.kind === 'command';
     if (
       status === 'accepted_stub' &&
       interpreted.projectSlug &&
       !options.buildStepRef &&
       !options.skipStageGate &&
       !confirmationsRelaxed &&
-      !dispensedSoftGate &&
-      !skipStageForLocalGitCommand
+      !dispensedSoftGate
     ) {
       const project = await this.projectsService.getBySlug(interpreted.projectSlug);
       const allow = allowForIntent(resolvedIntent);
@@ -646,7 +634,7 @@ export class OrdersService implements OnModuleInit {
       }
     }
     let commitMessage: string | null = null;
-    if (isDirectGitWorkflow(directGitPlan) && directGitPlan.commit) {
+    if (utteranceAsksCommit(resolvedIntent)) {
       let localPath: string | null = null;
       if (interpreted.projectSlug) {
         const project = await this.projectsService.getBySlug(
@@ -1702,7 +1690,6 @@ export class OrdersService implements OnModuleInit {
       });
     }
 
-    // git direto: o prepareAndExecute troca para `local`; qualquer id serve de placeholder.
     const backend = getAgentBackend(
       routing.provider ??
         sessionProvider ??
@@ -1801,15 +1788,6 @@ export class OrdersService implements OnModuleInit {
       input.utterance,
       input.backendId,
     );
-    const directGitPlan = resolveDirectGitPlan(input.intent, input.utterance);
-    const directPkgPlan = await resolveDirectPkgPlanAsync(
-      input.intent,
-      input.utterance,
-      input.localPath,
-    );
-    const skipAgentReadyCheck =
-      (Boolean(directGitPlan) || Boolean(directPkgPlan)) &&
-      !(input.attachments && input.attachments.length > 0);
 
     const [{ backends: backendStatuses }, rawModelSelection] =
       await Promise.all([
@@ -1830,7 +1808,6 @@ export class OrdersService implements OnModuleInit {
       Boolean(current.quotaFailover) && Boolean(current.modelSelection?.id);
     if (
       current.routingMode === 'smart' &&
-      !skipAgentReadyCheck &&
       !modelPinnedByFailover
     ) {
       const { preference } = await this.sessionService.getRouting();
@@ -1874,8 +1851,7 @@ export class OrdersService implements OnModuleInit {
     if (
       status &&
       !status.ready &&
-      !allowLoginWhileUnready &&
-      !skipAgentReadyCheck
+      !allowLoginWhileUnready
     ) {
       const steps = status.installSteps
         .map((step, i) => `${i + 1}. ${step}`)
@@ -1953,39 +1929,29 @@ export class OrdersService implements OnModuleInit {
     const still = this.normalize(await this.getById(orderId));
     if (still.status !== 'running') return;
 
-    const continuing = Boolean(resumeAgentId) && !skipAgentReadyCheck;
+    const continuing = Boolean(resumeAgentId);
     const fromFailover = failoverPriors.length > 0;
     const now = new Date().toISOString();
     await this.patchOrder(orderId, {
-      message: skipAgentReadyCheck
-        ? 'Executando na mesa (sem agente)…'
-        : fromFailover
-          ? `Retomando no ${input.backendLabel} com contexto do agente anterior…`
-          : continuing
-            ? `Continuando no ${input.backendLabel} (mesma sessão)…`
-            : `Executando no ${input.backendLabel}…`,
-      agentProvider: skipAgentReadyCheck ? 'local' : input.backendId,
-      modelSelection: skipAgentReadyCheck ? null : (modelSelection ?? null),
+      message: fromFailover
+        ? `Retomando no ${input.backendLabel} com contexto do agente anterior…`
+        : continuing
+          ? `Continuando no ${input.backendLabel} (mesma sessão)…`
+          : `Executando no ${input.backendLabel}…`,
+      agentProvider: input.backendId,
+      modelSelection: modelSelection ?? null,
       modelRouting,
-      agentId: skipAgentReadyCheck ? null : resumeAgentId,
+      agentId: resumeAgentId,
       undoBaseline,
       changesBaseTree,
       agentProgress: {
-        phase: skipAgentReadyCheck
-          ? directPkgPlan
-            ? 'Instalação local…'
-            : 'Git local…'
-          : fromFailover
-            ? `Failover → ${input.backendLabel} (com contexto parcial)…`
-            : continuing
-              ? `Retomando sessão ${input.backendLabel}…`
-              : `Iniciando agente ${input.backendLabel}…`,
+        phase: fromFailover
+          ? `Failover → ${input.backendLabel} (com contexto parcial)…`
+          : continuing
+            ? `Retomando sessão ${input.backendLabel}…`
+            : `Iniciando agente ${input.backendLabel}…`,
         detail: null,
-        toolName: skipAgentReadyCheck
-          ? directPkgPlan
-            ? 'pkg'
-            : 'git'
-          : null,
+        toolName: null,
         lastEventAt: now,
         eventCount: still.agentProgress?.eventCount ?? 0,
       },
@@ -2331,47 +2297,16 @@ export class OrdersService implements OnModuleInit {
         priorSummaries: input.priorSummaries,
         modelSelection: input.modelSelection,
         attachments: input.attachments ?? [],
+        commitMessage: input.commitMessage ?? null,
         onProgress: (progress: AgentProgress) =>
           this.reportProgress(orderId, progress),
       };
-      // Git / install claros: execução local na mesa (sem Claude/Codex).
-      const directGit = resolveDirectGitPlan(input.intent, input.utterance);
-      const directPkg = await resolveDirectPkgPlanAsync(
-        input.intent,
-        input.utterance,
-        input.localPath,
-      );
-      const hasAttachments = (input.attachments?.length ?? 0) > 0;
       let limitViolation = false;
       let result;
-      let resultProvider: AgentBackendId | 'local' | null = effectiveProvider;
+      const resultProvider = effectiveProvider;
       if (loginRequest) {
         // Login OAuth dos CLIs: processo direto (servidor :1455 vivo até o callback).
         result = await runDirectCliLogin(orderId, runInput, loginRequest);
-      } else if (directGit && !hasAttachments) {
-        resultProvider = 'local';
-        await this.patchOrder(orderId, {
-          message: 'Executando no agente local (git na mesa)…',
-          agentProvider: 'local',
-        });
-        result = await runDirectGit({
-          localPath: input.localPath,
-          utterance: input.utterance,
-          plan: directGit,
-          commitMessage: input.commitMessage,
-          onProgress: runInput.onProgress,
-        });
-      } else if (directPkg && !hasAttachments) {
-        resultProvider = 'local';
-        await this.patchOrder(orderId, {
-          message: 'Executando na mesa (instalação local)…',
-          agentProvider: 'local',
-        });
-        result = await runDirectPkg({
-          localPath: input.localPath,
-          plan: directPkg,
-          onProgress: runInput.onProgress,
-        });
       } else {
         const headBefore = await readHeadSha(input.localPath);
         result = await backend.run(orderId, runInput);
@@ -2386,14 +2321,14 @@ export class OrdersService implements OnModuleInit {
         }
       }
       if (result.cancelled || result.stalled || !result.ok) {
-        if (resultProvider && resultProvider !== 'local') {
+        if (resultProvider) {
           await this.workSessionsService.setProviderSession(
             input.workSessionId,
             null,
             resultProvider,
           );
         }
-      } else if (result.agentId && resultProvider && resultProvider !== 'local') {
+      } else if (result.agentId && resultProvider) {
         await this.workSessionsService.setProviderSession(
           input.workSessionId,
           result.agentId,
@@ -3047,7 +2982,6 @@ export class OrdersService implements OnModuleInit {
     blocked: Set<AgentBackendId>;
   }): { provider: AgentBackendId; notice: string | null } | null {
     const capability = input.capability;
-    if (capability === 'git') return null;
     const preference = CAPABILITY_PREFERENCE[capability];
     const ready = new Set(input.ready);
     const next = preference.find(

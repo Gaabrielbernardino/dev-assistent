@@ -99,10 +99,11 @@ describe('routeCapability', () => {
     );
   });
 
-  it('git → mesa direta', () => {
+  it('git no composer roteia para o agente', () => {
     expect(routeCapability({ capability: 'git', ready: ALL })).toMatchObject({
-      provider: null,
-      reason: 'direct_git',
+      provider: 'claude-code',
+      reason: 'preferred',
+      fallbackFrom: null,
     });
   });
 

@@ -15,8 +15,9 @@ export type RoutingReason =
 
 export type RoutingDecision = {
   capability: Capability;
-  /** null = capability `git` (mesa direta) ou nenhum agente pronto. */
+  /** null = nenhum agente pronto. */
   provider: AgentBackendId | null;
+  /** `direct_git` permanece só em solicitações antigas persistidas. */
   reason: RoutingReason | 'none_ready' | 'direct_git';
   fallbackFrom: AgentBackendId | null;
   policyVersion: number;
@@ -42,10 +43,10 @@ export type RoutingInput = {
 
 /**
  * Preferência fixa por capability (MVP). Ajuste aqui — não por UI.
- * `git` não entra: a mesa usa direct-git.
+ * Git e instalação de pacotes no composer seguem o mesmo caminho do agente.
  */
 export const CAPABILITY_PREFERENCE: Record<
-  Exclude<Capability, 'git'>,
+  Capability,
   readonly AgentBackendId[]
 > = {
   code: ['claude-code', 'cursor', 'codex', 'antigravity'],
@@ -54,6 +55,7 @@ export const CAPABILITY_PREFERENCE: Record<
   ui: ['cursor', 'claude-code', 'antigravity', 'codex'],
   docs: ['claude-code', 'antigravity', 'cursor', 'codex'],
   research: ['antigravity', 'claude-code', 'cursor', 'codex'],
+  git: ['claude-code', 'cursor', 'codex', 'antigravity'],
 };
 
 const PROVIDER_LABEL: Record<AgentBackendId, string> = {
@@ -95,17 +97,6 @@ function asSet(
 export function routeCapability(input: RoutingInput): RoutingDecision {
   const policyVersion = ROUTING_POLICY_VERSION;
   const { capability } = input;
-
-  if (capability === 'git') {
-    return {
-      capability,
-      provider: null,
-      reason: 'direct_git',
-      fallbackFrom: null,
-      policyVersion,
-      notice: null,
-    };
-  }
 
   const ready = asSet(input.ready);
   const quotaBlocked = asSet(input.quotaBlocked);

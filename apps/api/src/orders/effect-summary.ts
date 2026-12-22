@@ -1,7 +1,3 @@
-import {
-  isDirectGitWorkflow,
-  resolveDirectGitPlan,
-} from '../agent/direct-git.js';
 import type { Order } from './order.types.js';
 
 export type OrderEffect = {
@@ -74,34 +70,6 @@ export function describeOrderEffect(order: EffectInput): OrderEffect {
     };
   }
 
-  const gitPlan = resolveDirectGitPlan(intent, order.utterance);
-  if (isDirectGitWorkflow(gitPlan)) {
-    const branch = onBranch(order.gitBranch);
-    const message = withMessage(order.commitMessage);
-    if (gitPlan.commit && gitPlan.push) {
-      return {
-        effectSummary: `Vou fazer commit${message} e push em ${project}${branch}.`,
-        limitsSummary: 'Não vou fazer force push nem merge.',
-      };
-    }
-    if (gitPlan.commit) {
-      return {
-        effectSummary: `Vou fazer commit das mudanças em ${project}${branch}${message}.`,
-        limitsSummary: 'Não vou fazer push.',
-      };
-    }
-    return {
-      effectSummary: `Vou enviar os commits de ${project}${branch} para o remoto.`,
-      limitsSummary: 'Não vou fazer force push.',
-    };
-  }
-  if (gitPlan?.kind === 'command') {
-    return {
-      effectSummary: `Vou rodar ${gitPlan.label} em ${project}.`,
-      limitsSummary: null,
-    };
-  }
-
   const request = `“${preview(order.utterance)}”`;
   switch (intent) {
     case 'review':
@@ -124,11 +92,19 @@ export function describeOrderEffect(order: EffectInput): OrderEffect {
         effectSummary: `Vou alterar ${project}: ${request}.`,
         limitsSummary: NO_GIT_WRITE_LIMIT,
       };
-    case 'commit':
+    case 'commit': {
+      const alsoPush = /\b(push|pushe|sobe|subir|suba|subas|subo)\b/i.test(
+        order.utterance,
+      );
+      const branch = onBranch(order.gitBranch);
+      const message = withMessage(order.commitMessage);
       return {
-        effectSummary: `Vou fazer commit em ${project}${onBranch(order.gitBranch)}${withMessage(order.commitMessage)}.`,
+        effectSummary: alsoPush
+          ? `Vou fazer commit${message} e push em ${project}${branch}.`
+          : `Vou fazer commit em ${project}${branch}${message}.`,
         limitsSummary: null,
       };
+    }
     case 'push':
       return {
         effectSummary: FORCE_PUSH_RE.test(order.utterance)

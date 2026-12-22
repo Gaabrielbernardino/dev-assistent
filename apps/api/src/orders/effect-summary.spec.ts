@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   agentLimitsInstruction,
   describeOrderEffect,
@@ -16,10 +16,6 @@ const base = {
 };
 
 describe('describeOrderEffect', () => {
-  afterEach(() => {
-    delete process.env.AGENT_DIRECT_GIT;
-  });
-
   it('implementação: efeito com a solicitação e limite de git', () => {
     const effect = describeOrderEffect({
       ...base,
@@ -41,7 +37,7 @@ describe('describeOrderEffect', () => {
     }
   });
 
-  it('commit direto: branch e mensagem, sem push', () => {
+  it('commit: branch e mensagem, sem push', () => {
     const effect = describeOrderEffect({
       ...base,
       intent: 'commit',
@@ -49,12 +45,12 @@ describe('describeOrderEffect', () => {
       commitMessage: 'feat: login',
     });
     expect(effect.effectSummary).toBe(
-      'Vou fazer commit das mudanças em loja na branch main com a mensagem “feat: login”.',
+      'Vou fazer commit em loja na branch main com a mensagem “feat: login”.',
     );
-    expect(effect.limitsSummary).toBe('Não vou fazer push.');
+    expect(effect.limitsSummary).toBeNull();
   });
 
-  it('commit e push direto: uma linha com as duas ações', () => {
+  it('commit e push: uma linha com as duas ações', () => {
     const effect = describeOrderEffect({
       ...base,
       intent: 'commit',
@@ -64,7 +60,7 @@ describe('describeOrderEffect', () => {
     expect(effect.effectSummary).toBe(
       'Vou fazer commit com a mensagem “fix: x” e push em loja na branch main.',
     );
-    expect(effect.limitsSummary).toBe('Não vou fazer force push nem merge.');
+    expect(effect.limitsSummary).toBeNull();
   });
 
   it('force push vai pelo agente e avisa que reescreve histórico, sem prometer limites', () => {
@@ -78,8 +74,7 @@ describe('describeOrderEffect', () => {
     expect(effect.limitsSummary).toBeNull();
   });
 
-  it('push comum sem git direto não vira force push', () => {
-    process.env.AGENT_DIRECT_GIT = '0';
+  it('push comum não vira force push', () => {
     const effect = describeOrderEffect({
       ...base,
       intent: 'push',
@@ -88,6 +83,23 @@ describe('describeOrderEffect', () => {
     expect(effect.effectSummary).toBe(
       'Vou fazer push de loja na branch main para o remoto.',
     );
+  });
+
+  it('git status e npm install seguem o efeito da intenção, sem atalho local', () => {
+    const gitStatus = describeOrderEffect({
+      ...base,
+      intent: 'review',
+      utterance: 'git status',
+    });
+    expect(gitStatus.effectSummary).toMatch(/revisar/);
+    expect(gitStatus.limitsSummary).toBe('Não vou fazer commit, push nem merge.');
+
+    const install = describeOrderEffect({
+      ...base,
+      intent: 'implement',
+      utterance: 'npm install lodash',
+    });
+    expect(install.effectSummary).toBe('Vou alterar loja: “npm install lodash”.');
   });
 
   it('sem projeto: nada roda', () => {

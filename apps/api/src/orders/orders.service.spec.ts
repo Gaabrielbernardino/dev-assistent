@@ -40,6 +40,11 @@ vi.mock('../agent/git-undo.js', () => ({
     recoveryRef: 'refs/dev-assistent/pre-undo/test',
   })),
   getCurrentBranch: vi.fn(async () => 'main'),
+  isGitRepo: vi.fn(async () => false),
+}));
+
+vi.mock('../agent/ready-backends.js', () => ({
+  listReadyBackendIds: vi.fn(async () => ['cursor']),
 }));
 
 const { interpretUtteranceMock } = vi.hoisted(() => ({
@@ -133,6 +138,10 @@ function makeDeps() {
       }),
       setCursorAgentId: vi.fn(async () => project),
       setProviderSessionId: vi.fn(async () => project),
+      resolveExecutionPath: vi.fn(async (item: { localPath?: string | null }) => {
+        if (!item.localPath) throw new Error('Pasta local inválida');
+        return item.localPath;
+      }),
     },
     sessionService: {
       getActiveProjectSlug: vi.fn(async () => null),

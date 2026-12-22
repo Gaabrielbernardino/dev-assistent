@@ -131,7 +131,7 @@ export function orderSnapshotChanged(a: Order, b: Order): boolean {
 
 export function orderNeedsCommitMessage(current: Order | null | undefined): boolean {
   if (!current) return false;
-  // A API propõe a mensagem sempre que a mesa vai rodar o commit; sem
-  // `commitMessage` não há o que exigir (ex.: commit feito pelo agente).
+  // A API propõe a mensagem sempre que a solicitação pede commit; sem
+  // `commitMessage` não há o que exigir.
   return Boolean(current.commitMessage?.trim());
 }

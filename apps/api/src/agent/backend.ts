@@ -61,6 +61,8 @@ export type AgentRunInput = {
   modelSelection?: AgentModelSelection | null;
   /** Arquivos/imagens anexados à solicitação. */
   attachments?: AgentRunAttachment[];
+  /** Mensagem de commit confirmada na mesa, quando a solicitação pede commit. */
+  commitMessage?: string | null;
   /**
    * Execução somente leitura (sub-agents). Só honrada por backends com
    * `enforcesReadOnly`; os demais nunca devem receber `readOnly: true`.

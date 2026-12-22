@@ -156,8 +156,7 @@ export class AgentController {
     });
     return {
       ...decision,
-      preference:
-        capability === 'git' ? null : [...CAPABILITY_PREFERENCE[capability]],
+      preference: [...CAPABILITY_PREFERENCE[capability]],
     };
   }
 

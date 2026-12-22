@@ -36,13 +36,9 @@ vi.mock('../agent/git-undo.js', () => ({
   isGitRepo: vi.fn(async () => false),
 }));
 
-vi.mock('../agent/direct-git.js', () => ({
-  resolveDirectGitPlan: vi.fn(() => null),
-  isDirectGitWorkflow: vi.fn(
-    (plan: { kind?: string } | null) => plan?.kind === 'workflow',
-  ),
+vi.mock('../agent/commit-message.js', () => ({
+  utteranceAsksCommit: (intent: string | null | undefined) => intent === 'commit',
   proposeCommitMessage: vi.fn(async () => null),
-  runDirectGit: vi.fn(async () => ({ ok: true, summary: 'ok' })),
 }));
 
 const { interpretUtteranceMock } = vi.hoisted(() => ({
