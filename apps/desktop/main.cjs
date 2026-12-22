@@ -7,8 +7,11 @@ const https = require('node:https');
 const path = require('node:path');
 const fs = require('node:fs');
 
-const GITHUB_RELEASES_API =
-  'https://api.github.com/repos/Gaabrielbernardino/dev-assistent/releases?per_page=10';
+// Para testar o popup de atualização sem afetar usuários: defina
+// DEV_ASSISTANT_RELEASES_REPO="dono/repo-de-teste" ao iniciar o app.
+const RELEASES_REPO =
+  process.env.DEV_ASSISTANT_RELEASES_REPO || 'Gaabrielbernardino/dev-assistent';
+const GITHUB_RELEASES_API = `https://api.github.com/repos/${RELEASES_REPO}/releases?per_page=10`;
 
 function normalizeProductVersion(raw) {
   return String(raw || '')
@@ -358,17 +361,19 @@ async function downloadAndInstallUpdate(offer) {
     });
 
     if (isWin) {
-      // NSIS: /S = silencioso (pode pedir UAC). Fecha o app para liberar arquivos.
-      const child = spawn(destPath, ['/S'], {
+      // Sem /S de propósito: a instalação leva minutos e, silenciosa, o app
+      // some sem aviso e não reabre (parece desinstalado). `--updated` pula as
+      // perguntas do assistente, mantém os atalhos e mostra só o progresso.
+      // Não usar windowsHide: esconderia a janela do instalador.
+      const child = spawn(destPath, ['--updated'], {
         detached: true,
         stdio: 'ignore',
-        windowsHide: true,
       });
       child.unref();
       setTimeout(() => {
         app.quit();
       }, 400);
-      return { ok: true, mode: 'silent-nsis', path: destPath };
+      return { ok: true, mode: 'nsis-wizard', path: destPath };
     }
 
     // macOS: após o app fechar, monta o DMG, substitui o .app e reabre.

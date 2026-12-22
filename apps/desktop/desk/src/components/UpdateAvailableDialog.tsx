@@ -98,7 +98,8 @@ export function UpdateAvailableDialog({
             <p className="text-xs leading-relaxed text-fg-muted">{offer.notes}</p>
           ) : (
             <p className="text-xs text-fg-muted">
-              No Windows o instalador roda em silêncio; no Mac o app é
+              No Windows o app fecha e o instalador mostra o progresso (pode
+              levar alguns minutos) e reabre o app ao terminar; no Mac o app é
               substituído e reabre sozinho.
             </p>
           )}
@@ -115,7 +116,7 @@ export function UpdateAvailableDialog({
               </div>
               <p className="text-[11px] text-fg-muted">
                 {progress?.phase === "installing"
-                  ? "Instalando e reiniciando…"
+                  ? "Fechando o app para instalar…"
                   : progressLabel(progress)}
               </p>
             </div>

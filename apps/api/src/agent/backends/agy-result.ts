@@ -184,6 +184,18 @@ export function mapAgyIdleBackgroundLine(line: string): AgentProgress | null {
     };
   }
 
+  if (!/https?:\/\//i.test(line)) {
+    return {
+      phase: task
+        ? `Aguardando tarefa em segundo plano: ${task}`
+        : 'Aguardando tarefa em segundo plano',
+      detail: 'Nenhuma ação sua é necessária; os limites de tempo continuam ativos.',
+      toolName: task || 'background',
+      lastEventAt: new Date().toISOString(),
+      eventCount: 0,
+    };
+  }
+
   return {
     phase: task
       ? `Aguardando você: ${task}`

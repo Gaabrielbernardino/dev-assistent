@@ -445,7 +445,7 @@ export async function runCliBackend(
     }
 
     if (
-      /background task/i.test(trimmed) ||
+      (/background task/i.test(trimmed) && /https?:\/\//i.test(trimmed)) ||
       looksLikeInteractiveLogin(trimmed)
     ) {
       waitingUserAction = true;

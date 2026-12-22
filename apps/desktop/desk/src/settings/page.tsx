@@ -550,7 +550,7 @@ export default function SettingsPage() {
                         </div>
                         <p className="text-[11px] text-fg-muted">
                           {updateProgress?.phase === "installing"
-                            ? "Instalando e reiniciando…"
+                            ? "Fechando o app para instalar…"
                             : typeof updateProgress?.percent === "number"
                               ? `Baixando ${updateProgress.percent}%`
                               : "Preparando download…"}
