@@ -95,6 +95,45 @@ export function actionToArgv(action: GitActionId): string[] {
   }
 }
 
+const READ_ONLY_SUBCOMMANDS = new Set([
+  'status',
+  'diff',
+  'log',
+  'show',
+  'fetch',
+  'push',
+  'blame',
+  'grep',
+  'describe',
+  'shortlog',
+  'ls-files',
+  'rev-parse',
+]);
+
+const BRANCH_LIST_FLAGS = new Set([
+  '-a',
+  '-r',
+  '-v',
+  '-vv',
+  '--all',
+  '--list',
+  '--remotes',
+  '--show-current',
+]);
+
+/**
+ * Não altera arquivos, index nem HEAD — seguro com um agente trabalhando.
+ * Na dúvida é `false`: o comando espera o agente terminar.
+ */
+export function isReadOnlyGitArgv(argv: string[]): boolean {
+  const [sub, ...args] = argv;
+  if (!sub) return true;
+  if (READ_ONLY_SUBCOMMANDS.has(sub)) return true;
+  if (sub === 'stash') return args[0] === 'list' || args[0] === 'show';
+  if (sub === 'branch') return args.every((arg) => BRANCH_LIST_FLAGS.has(arg));
+  return false;
+}
+
 export function parseGitInput(line: string):
   | { ok: true; argv: string[] }
   | { ok: false; error: string } {

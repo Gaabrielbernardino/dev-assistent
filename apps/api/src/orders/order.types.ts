@@ -208,6 +208,19 @@ export type Order = {
   agentUsage: OrderAgentUsage | null;
   /** Sub-agents read-only acionados durante a execução (visibilidade na mesa). */
   subAgents?: OrderSubAgentRun[];
+  /**
+   * Entrou na fila do projeto (outro agente está usando a pasta). Só existe com
+   * status=accepted_stub; zera quando começa, falha ou é removida.
+   */
+  queuedAt?: string | null;
+  /**
+   * Cópia isolada da sessão onde esta solicitação roda; null = pasta do projeto.
+   * Fica gravada aqui para desfazer/diff nunca caírem na pasta errada, mesmo
+   * depois que a sessão for removida.
+   */
+  worktreePath?: string | null;
+  /** Recusar o diff devolveu os arquivos ao estado anterior. */
+  changesReverted?: boolean;
   /** Início real da execução do agente (timer estável). */
   executionStartedAt: string | null;
   /** Snapshot do modelo usado nesta solicitação (chips/Detalhes após failover). */
@@ -258,6 +271,28 @@ export type CreateOrderDto = {
   inheritFromOrderId?: string | null;
   /** Anexos (base64) — imagens, docs, etc. */
   attachments?: CreateOrderAttachmentDto[];
+};
+
+/** Solicitação citada na atividade do projeto. */
+export type ProjectActivityItem = {
+  orderId: string;
+  title: string;
+  projectSlug: string | null;
+  workSessionId: string | null;
+};
+
+/** Quem usa a pasta da sessão (projeto ou cópia isolada) e quem espera a vez. */
+export type ProjectActivity = {
+  /**
+   * running = agente trabalhando; decision = diff amplo esperando o usuário
+   * manter ou desfazer (a fila só anda depois disso).
+   */
+  current: (ProjectActivityItem & { kind: 'running' | 'decision' }) | null;
+  queue: ProjectActivityItem[];
+  /** Solicitações ativas nas outras pastas deste projeto: não seguram esta fila. */
+  parallel: (ProjectActivityItem & {
+    kind: 'running' | 'decision' | 'queued';
+  })[];
 };
 
 export type ListOrdersQuery = {

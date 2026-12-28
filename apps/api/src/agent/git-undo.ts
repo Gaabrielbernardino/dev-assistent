@@ -9,6 +9,7 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { withTemporaryIndex } from './git-temp-index.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -36,15 +37,25 @@ export type UndoResult = {
   recoveryRef?: string;
 };
 
-async function git(
+/** Identidade dos snapshots: não depende do user.name/email do repositório. */
+const SNAPSHOT_IDENTITY: NodeJS.ProcessEnv = {
+  GIT_AUTHOR_NAME: 'dev-assistent',
+  GIT_AUTHOR_EMAIL: 'snapshot@dev-assistent.local',
+  GIT_COMMITTER_NAME: 'dev-assistent',
+  GIT_COMMITTER_EMAIL: 'snapshot@dev-assistent.local',
+};
+
+export async function git(
   cwd: string,
   args: string[],
+  env?: NodeJS.ProcessEnv,
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   try {
     const { stdout, stderr } = await execFileAsync('git', args, {
       cwd,
       windowsHide: true,
       maxBuffer: 8 * 1024 * 1024,
+      env: env ? { ...process.env, ...env } : process.env,
     });
     return { stdout: stdout.trim(), stderr: stderr.trim(), code: 0 };
   } catch (error) {
@@ -102,33 +113,35 @@ function isProtectedPath(relPath: string): boolean {
 }
 
 /**
- * Snapshot completo do working tree (inclui untracked) sem alterar arquivos.
- * `git add -A` + `stash create` + `reset` misto.
+ * Snapshot completo do working tree (inclui untracked) como commit solto sobre o
+ * HEAD. Usa um index temporário: não mexe no stage do usuário e pode rodar em
+ * paralelo com outros comandos git.
  */
 export async function captureUndoBaseline(
   cwd: string,
 ): Promise<string | null> {
   if (!(await isGitRepo(cwd))) return null;
+  const head = await readHeadSha(cwd);
+  if (!head) return null;
 
-  const add = await git(cwd, ['add', '-A']);
-  if (add.code !== 0) {
-    await git(cwd, ['reset']);
-    return null;
-  }
+  return withTemporaryIndex(cwd, async (env) => {
+    const add = await git(cwd, ['add', '-A'], env);
+    if (add.code !== 0) return null;
 
-  const stash = await git(cwd, ['stash', 'create']);
-  await git(cwd, ['reset']);
+    const tree = await git(cwd, ['write-tree'], env);
+    if (tree.code !== 0 || !tree.stdout) return null;
 
-  if (stash.code === 0 && stash.stdout) {
-    return stash.stdout;
-  }
+    // Working tree limpo: o próprio HEAD já é o snapshot.
+    const headTree = await git(cwd, ['rev-parse', `${head}^{tree}`]);
+    if (headTree.code === 0 && headTree.stdout === tree.stdout) return head;
 
-  const head = await git(cwd, ['rev-parse', 'HEAD']);
-  if (head.code === 0 && head.stdout) {
-    return head.stdout;
-  }
-
-  return null;
+    const commit = await git(
+      cwd,
+      ['commit-tree', tree.stdout, '-p', head, '-m', 'dev-assistent snapshot'],
+      SNAPSHOT_IDENTITY,
+    );
+    return commit.code === 0 && commit.stdout ? commit.stdout : null;
+  });
 }
 
 async function resolveCommit(

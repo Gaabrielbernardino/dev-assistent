@@ -1,4 +1,5 @@
 import { DeskDialogs } from "./desk-dialogs";
+import { IntegrateDialog } from "./integrate-dialog";
 import { DeskHeader } from "./desk-header";
 import { DeskHistoryList } from "./desk-history-list";
 import { DeskSurfaceSwitch } from "./desk-surface-switch";
@@ -17,6 +18,12 @@ import { useAppSettings } from "./use-app-settings";
 import { useConflictStatus } from "./use-conflict-status";
 import { useOpenProjectTabs } from "./use-open-project-tabs";
 import { useOrderPolling } from "./use-order-polling";
+import {
+  activityBySession,
+  composerQueueHint,
+  queueInfoByOrder,
+  useProjectActivity,
+} from "./project-activity";
 import { useSessionUrlSync } from "./use-session-url-sync";
 import { useCanUndo, useCopyAgentSummary } from "./use-order-affordances";
 import { useStableCallback } from "./use-stable-callback";
@@ -78,6 +85,8 @@ import {
   resetWorkSessionContext,
   deferOrder,
   deleteWorkSession,
+  getWorktreeWork,
+  type WorktreeWork,
   getOrder,
   getOrdersInbox,
   getSession,
@@ -268,11 +277,18 @@ function AskPageContent() {
   const { appSettings, appSettingsLoaded, telemetryBusy, saveTelemetryConsent } =
     useAppSettings(setError);
   const [namingSession, setNamingSession] = useState(false);
-  const [sessionToRemove, setSessionToRemove] = useState<{
+  const [sessionToIntegrate, setSessionToIntegrate] = useState<{
     id: string;
     title: string;
   } | null>(null);
+  const [sessionToRemove, setSessionToRemove] = useState<{
+    id: string;
+    title: string;
+    /** Trabalho que só existe na cópia isolada; null = sessão sem cópia própria. */
+    work: WorktreeWork | null;
+  } | null>(null);
   const [newSessionTitle, setNewSessionTitle] = useState("");
+  const [newSessionIsolated, setNewSessionIsolated] = useState(false);
   const [agentModels, setAgentModels] = useState<CursorModelInfo[]>([]);
   const [modelSelection, setModelSelection] = useState<ModelSelection | null>(
     null,
@@ -664,6 +680,54 @@ function AskPageContent() {
   }, [history.length]);
 
   const sessionsProjectSlug = session?.activeProjectSlug ?? null;
+
+  /**
+   * Sessão cuja pasta os arquivos da mesa leem e gravam. Com a mesa expirada, a
+   * solicitação aberta ainda diz se o trabalho está numa cópia isolada.
+   */
+  const filesWorkSessionId =
+    session?.activeWorkSessionId ??
+    (order?.worktreePath ? (order.workSessionId ?? null) : null);
+  const activeWorktree =
+    workSessions.find((ws) => ws.id === filesWorkSessionId)?.worktree ?? null;
+
+  // Fila da pasta da sessão aberta, mais o que roda em paralelo no projeto;
+  // quando anda, o histórico acompanha.
+  const projectActivity = useProjectActivity(
+    sessionsProjectSlug,
+    session?.activeWorkSessionId ?? null,
+    `${order?.id ?? ""}:${order?.status ?? ""}`,
+    () => void refreshHistory(),
+  );
+  const queueInfo = useMemo(
+    () =>
+      queueInfoByOrder(
+        projectActivity,
+        workSessions,
+        session?.activeWorkSessionId ?? null,
+      ),
+    [projectActivity, workSessions, session?.activeWorkSessionId],
+  );
+  const sessionActivity = useMemo(
+    () => activityBySession(projectActivity),
+    [projectActivity],
+  );
+  const queueHint = composerQueueHint(
+    projectActivity,
+    Boolean(activeWorktree),
+  );
+  const activeRun = projectActivity?.current ?? null;
+  const branchLockedReason = activeWorktree
+    ? `Esta sessão usa uma cópia isolada, na branch ${activeWorktree.branch}. Para trocar de branch, use uma sessão comum.`
+    : activeRun?.kind === "running"
+      ? `Agente trabalhando em “${activeRun.title}”. Espere terminar para trocar de branch.`
+      : null;
+  const undoBlockedReason =
+    activeRun?.kind === "running"
+      ? `Agente trabalhando em “${activeRun.title}”. Espere terminar para desfazer.`
+      : activeRun?.kind === "decision" && activeRun.orderId !== order?.id
+        ? `Decida antes sobre as alterações de “${activeRun.title}”.`
+        : null;
 
   // Mantém o “lugar” de cada aba (solicitação, sessão, views) ao trocar de projeto.
   useEffect(() => {
@@ -1781,6 +1845,7 @@ function AskPageContent() {
     }
     setError(null);
     setNewSessionTitle(`Sessão ${workSessions.length + 1}`);
+    setNewSessionIsolated(false);
     setNamingSession(true);
     requestAnimationFrame(() => {
       const input = newSessionInputRef.current;
@@ -1806,7 +1871,11 @@ function AskPageContent() {
     setBusy(true);
     setError(null);
     try {
-      const created = await createWorkSession({ projectSlug: slug, title });
+      const created = await createWorkSession({
+        projectSlug: slug,
+        title,
+        isolated: newSessionIsolated,
+      });
       cancelNamingSession();
       await activateWorkSession(created.id);
       await refreshSession();
@@ -1823,6 +1892,14 @@ function AskPageContent() {
       setOrder(pickAutoFocusOrder(items));
       setBuildFocusId(null);
       setBuildOpen(false);
+      const left = created.worktree?.uncommittedAtCreation ?? 0;
+      if (left > 0) {
+        setError(
+          `A cópia isolada parte do último commit: ${left} ${
+            left === 1 ? "arquivo sem commit ficou" : "arquivos sem commit ficaram"
+          } só na pasta do projeto. Se o agente precisar deles, faça commit e crie outra sessão isolada.`,
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao criar sessão");
     } finally {
@@ -1837,6 +1914,7 @@ function AskPageContent() {
       setError("Nenhum projeto ativo para limpar a sessão.");
       return;
     }
+    if (sessionHasPendingWork(session.activeWorkSessionId)) return;
     setBusy(true);
     setError(null);
     try {
@@ -2109,8 +2187,43 @@ function AskPageContent() {
     }
   }
 
-  function onRemoveWorkSession(id: string, title: string) {
-    setSessionToRemove({ id, title });
+  /** Remover a sessão deixaria órfã a solicitação que roda ou espera nela. */
+  function sessionHasPendingWork(id: string | null | undefined): boolean {
+    if (!id || !projectActivity) return false;
+    const { current, queue, parallel } = projectActivity;
+    const pending =
+      (current?.kind === "running" && current.workSessionId === id) ||
+      queue.some((item) => item.workSessionId === id) ||
+      parallel.some(
+        (item) => item.workSessionId === id && item.kind !== "decision",
+      );
+    if (pending) {
+      setError(
+        "Esta sessão tem solicitação em execução ou na fila. Pare ou tire da fila antes.",
+      );
+    }
+    return pending;
+  }
+
+  async function onRemoveWorkSession(id: string, title: string) {
+    if (sessionHasPendingWork(id)) return;
+    if (!workSessions.find((ws) => ws.id === id)?.worktree) {
+      setSessionToRemove({ id, title, work: null });
+      return;
+    }
+    // Cópia isolada: mostra no diálogo o que seria perdido.
+    setBusy(true);
+    setError(null);
+    try {
+      const { work } = await getWorktreeWork(id);
+      setSessionToRemove({ id, title, work });
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Falha ao conferir a cópia isolada",
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function confirmRemoveWorkSession() {
@@ -2119,7 +2232,12 @@ function AskPageContent() {
     setBusy(true);
     setError(null);
     try {
-      await deleteWorkSession(target.id);
+      // Só descarta o que o diálogo mostrou; sem nada pendente, a API confere de novo.
+      await deleteWorkSession(target.id, {
+        discard: Boolean(
+          target.work && (target.work.files > 0 || target.work.commits > 0),
+        ),
+      });
       setSessionToRemove(null);
       await refreshSession();
       await refreshWorkSessions(sessionsProjectSlug);
@@ -2491,6 +2609,44 @@ function AskPageContent() {
     }
   }
 
+  async function onLeaveQueue(target: Order) {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await cancelOrder(target.id);
+      setOrder((prev) => (prev?.id === updated.id ? updated : prev));
+      setHistory((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item)),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao tirar da fila");
+      void refreshHistory();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Leva até a solicitação que está segurando a fila, mesmo em outra sessão. */
+  async function onOpenQueueBlocker() {
+    const target = projectActivity?.current;
+    if (!target) return;
+    if (target.projectSlug && target.projectSlug !== sessionsProjectSlug) {
+      await onSelectProject(target.projectSlug);
+    }
+    if (
+      target.workSessionId &&
+      target.workSessionId !== session?.activeWorkSessionId
+    ) {
+      await onSelectWorkSession(target.workSessionId);
+    }
+    try {
+      focusOrder(await getOrder(target.orderId));
+      setSidebarTab("history");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Solicitação não encontrada");
+    }
+  }
+
   async function onRetry() {
     if (!order) return;
     const retryable =
@@ -2649,8 +2805,8 @@ function AskPageContent() {
   const deskProject = projects.find(
     (project) => project.slug === session?.activeProjectSlug,
   );
-  // Solicitação em execução bloqueia composer/ferramentas da solicitação atual —
-  // mas NÃO abas/add de projeto (jobs em paralelo em outros projetos).
+  // Solicitação em execução bloqueia as ferramentas da solicitação atual, mas NÃO
+  // o composer (o envio entra na fila) nem abas/add de projeto.
   const deskLocked = busy || order?.status === "running";
   const projectsNavLocked = busy;
   const hasDeskProject = Boolean(
@@ -2784,12 +2940,21 @@ function AskPageContent() {
     void onSelectWorkSession(id);
   });
   const onRemoveWorkSessionStable = useStableCallback(
-    (id: string, title: string) => onRemoveWorkSession(id, title),
+    (id: string, title: string) => void onRemoveWorkSession(id, title),
   );
+  const onIntegrateStable = useStableCallback((id: string, title: string) => {
+    if (!sessionHasPendingWork(id)) setSessionToIntegrate({ id, title });
+  });
   const startNamingSessionStable = useStableCallback(startNamingSession);
   const cancelNamingSessionStable = useStableCallback(cancelNamingSession);
   const confirmNewWorkSessionStable = useStableCallback(() => {
     void confirmNewWorkSession();
+  });
+  const onOpenQueueBlockerStable = useStableCallback(() => {
+    void onOpenQueueBlocker();
+  });
+  const onLeaveQueueStable = useStableCallback((target: Order) => {
+    void onLeaveQueue(target);
   });
   const onStopStable = useStableCallback(() => {
     void onStop();
@@ -2846,6 +3011,7 @@ function AskPageContent() {
         attentionCount={attentionCount}
         runningCount={runningCount}
         deskLocked={deskLocked}
+        branchLockedReason={branchLockedReason}
         agentBackends={agentBackends}
         effectiveProvider={headerProvider}
         agentBackendsRefreshing={agentBackendsRefreshing}
@@ -2899,17 +3065,21 @@ function AskPageContent() {
             <SessionsBar
               session={session}
               workSessions={workSessions}
+              activity={sessionActivity}
               busy={busy}
               namingSession={namingSession}
               newSessionTitle={newSessionTitle}
+              newSessionIsolated={newSessionIsolated}
               newSessionInputRef={newSessionInputRef}
               onClearSessionContext={onClearSessionContextStable}
+              onIntegrate={onIntegrateStable}
               onSelectWorkSession={onSelectWorkSessionStable}
               onRemove={onRemoveWorkSessionStable}
               onStartNaming={startNamingSessionStable}
               onCancelNaming={cancelNamingSessionStable}
               onConfirmNew={confirmNewWorkSessionStable}
               onNewSessionTitleChange={setNewSessionTitle}
+              onNewSessionIsolatedChange={setNewSessionIsolated}
             />
           ) : null}
 
@@ -2934,11 +3104,13 @@ function AskPageContent() {
 
           {buildOpen || deskSurface === "chat" ? null : (
             <FloatingComposer
+              workSessionId={filesWorkSessionId}
               value={utterance}
               valueRev={composerDraft.rev}
               onChange={persistComposerDraft}
               onSubmit={onComposerSubmit}
-              busy={deskLocked}
+              busy={busy}
+              queueHint={queueHint}
               ask={deskComposerAsk}
               onAskHint={onDeskAskHint}
               projectSlug={
@@ -2975,6 +3147,8 @@ function AskPageContent() {
           openProjectFiles.length > 0 &&
           (sessionsProjectSlug || order?.projectSlug) ? (
             <ProjectFileTabs
+              key={activeWorktree?.path ?? "project"}
+              workSessionId={filesWorkSessionId}
               projectSlug={sessionsProjectSlug || order!.projectSlug!}
               tabs={openProjectFiles}
               activePath={selectedProjectFile}
@@ -3041,12 +3215,14 @@ function AskPageContent() {
               pendingBuildUtterance={pendingBuild?.utterance ?? null}
               composer={
                 <FloatingComposer
+                  workSessionId={filesWorkSessionId}
                   variant="centered"
                   value={utterance}
                   valueRev={composerDraft.rev}
                   onChange={persistComposerDraft}
                   onSubmit={onComposerSubmit}
-                  busy={deskLocked}
+                  busy={busy}
+                  queueHint={queueHint}
                   ask={deskComposerAsk}
                   onAskHint={onDeskAskHint}
                   projectSlug={sessionsProjectSlug || null}
@@ -3115,6 +3291,9 @@ function AskPageContent() {
               onConfirmOrder={(item) => void confirmTargetOrder(item)}
               onRejectOrder={(item) => void rejectTargetOrder(item)}
               decisionBusy={busy}
+              queueInfo={queueInfo}
+              onOpenQueueBlocker={onOpenQueueBlockerStable}
+              onLeaveQueue={onLeaveQueueStable}
               onOpenProjectFile={
                 sessionsProjectSlug || order?.projectSlug
                   ? (path) => openProjectFile(path, false, false)
@@ -3122,12 +3301,14 @@ function AskPageContent() {
               }
               composer={
                 <FloatingComposer
+                  workSessionId={filesWorkSessionId}
                   variant="centered"
                   value={utterance}
                   valueRev={composerDraft.rev}
                   onChange={persistComposerDraft}
                   onSubmit={onComposerSubmit}
-                  busy={deskLocked}
+                  busy={busy}
+                  queueHint={queueHint}
                   ask={deskComposerAsk}
                   onAskHint={onDeskAskHint}
                   projectSlug={
@@ -3165,6 +3346,8 @@ function AskPageContent() {
               busy={busy}
               canRetry={canRetry}
               canUndo={canUndo}
+              undoBlockedReason={undoBlockedReason}
+              queueInfo={queueInfo.get(order.id) ?? null}
               summaryCopied={summaryCopied}
               stageAsk={stageAskProgress}
               confirmProjectSlug={confirmProjectSlug}
@@ -3183,6 +3366,8 @@ function AskPageContent() {
               onReopenDecision={reopenDecisionPromptStable}
               onCopySummary={copyAgentSummaryStable}
               onFollowUp={onFollowUp}
+              onOpenQueueBlocker={onOpenQueueBlockerStable}
+              onLeaveQueue={onLeaveQueueStable}
               onOpenProjectFile={onOpenProjectFileSimple}
             />
           )}
@@ -3190,6 +3375,7 @@ function AskPageContent() {
         {hasDeskProject && !showProjectBootstrap ? (
           <OrderFilesPanel
             order={order}
+            workSessionId={filesWorkSessionId}
             projectSlug={
               sessionsProjectSlug || order?.projectSlug || deskProject?.slug
             }
@@ -3228,6 +3414,14 @@ function AskPageContent() {
           onToggleBuild={onToggleBuild}
         />
       ) : null}
+      {sessionToIntegrate ? (
+        <IntegrateDialog
+          sessionId={sessionToIntegrate.id}
+          title={sessionToIntegrate.title}
+          onClose={() => setSessionToIntegrate(null)}
+          onIntegrated={() => setFilesRefreshKey((n) => n + 1)}
+        />
+      ) : null}
       <DeskDialogs
         busy={busy}
         telemetryOpen={appSettings?.telemetryConsent === "unset"}
@@ -3250,6 +3444,7 @@ function AskPageContent() {
         onReject={onRejectStable}
         onDismissDecision={dismissDecisionStable}
         sessionToRemoveTitle={sessionToRemove?.title ?? null}
+        sessionToRemoveWork={sessionToRemove?.work ?? null}
         onConfirmRemoveSession={confirmRemoveWorkSessionStable}
         onCancelRemoveSession={cancelRemoveWorkSessionStable}
         loginLabel={loginAuthPrompt?.label ?? null}

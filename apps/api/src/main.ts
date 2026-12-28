@@ -1,3 +1,4 @@
+import './load-observe-env.js';
 import { loadRootEnv } from './load-env.js';
 
 loadRootEnv();

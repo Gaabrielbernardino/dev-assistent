@@ -22,8 +22,9 @@ import {
 } from '../agent/git-conflicts.js';
 import {
   GIT_ACTIONS,
+  actionToArgv,
+  isReadOnlyGitArgv,
   parseGitInput,
-  runGitAction,
   runGitArgv,
   type GitActionId,
   type GitRunResult,
@@ -42,7 +43,10 @@ import {
   type RoutingMode,
   type RoutingPreference,
 } from '../agent/model-routing.js';
+import { ProjectLanes } from '../projects/project-lanes.js';
 import { ProjectsService } from '../projects/projects.service.js';
+import type { SessionWorktree } from '../agent/git-worktrees.js';
+import { WorkSessionsStore } from '../work-sessions/work-sessions.store.js';
 import { SessionStore } from './session.store.js';
 import type {
   DeskSession,
@@ -55,6 +59,10 @@ export class SessionService {
   constructor(
     private readonly projectsService: ProjectsService,
     @Optional() private readonly store: SessionStore = new SessionStore(),
+    @Optional() private readonly lanes: ProjectLanes = new ProjectLanes(),
+    // Store direto: WorkSessionsService depende deste serviço (ciclo).
+    @Optional()
+    private readonly workSessions: WorkSessionsStore = new WorkSessionsStore(),
   ) {}
 
   ttlMinutes(): number {
@@ -251,8 +259,16 @@ export class SessionService {
     if (!name) {
       throw new BadRequestException('branch é obrigatório');
     }
+    const worktree = await this.activeWorktree();
+    if (worktree) {
+      throw new BadRequestException(
+        `Esta sessão trabalha numa cópia isolada, na branch "${worktree.branch}". Para trocar de branch, use uma sessão comum do projeto.`,
+      );
+    }
     const cwd = await this.requireActiveProjectPath();
-    const result = await checkoutGitBranch(cwd, name);
+    const result = await this.lanes.runExclusive(cwd, 'trocar de branch', () =>
+      checkoutGitBranch(cwd, name),
+    );
     if (!result.ok) {
       if (/não commitadas/i.test(result.summary)) {
         throw new ConflictException(result.summary);
@@ -281,7 +297,7 @@ export class SessionService {
           `action inválida. Use: ${GIT_ACTIONS.join(', ')}`,
         );
       }
-      return runGitAction(cwd, action as GitActionId);
+      return this.runGitGuarded(cwd, actionToArgv(action as GitActionId));
     }
 
     if (typeof body.input === 'string') {
@@ -289,16 +305,24 @@ export class SessionService {
       if (!parsed.ok) {
         throw new BadRequestException(parsed.error);
       }
-      return runGitArgv(cwd, parsed.argv);
+      return this.runGitGuarded(cwd, parsed.argv);
     }
 
     if (Array.isArray(body.argv)) {
       const argv = body.argv.map((item) => String(item));
-      return runGitArgv(cwd, argv);
+      return this.runGitGuarded(cwd, argv);
     }
 
     throw new BadRequestException(
       'Informe action, input ou argv para executar git.',
+    );
+  }
+
+  /** Consultas passam sempre; o que altera o repositório espera o agente. */
+  private runGitGuarded(cwd: string, argv: string[]): Promise<GitRunResult> {
+    if (isReadOnlyGitArgv(argv)) return runGitArgv(cwd, argv);
+    return this.lanes.runExclusive(cwd, `rodar “git ${argv[0]}”`, () =>
+      runGitArgv(cwd, argv),
     );
   }
 
@@ -329,11 +353,16 @@ export class SessionService {
     if (!filePath) {
       throw new BadRequestException('Informe path do arquivo em conflito.');
     }
-    const result = await resolveConflictFile(cwd, filePath, {
-      choice: body.choice,
-      blockChoices: body.blockChoices,
-      content: body.content,
-    });
+    const result = await this.lanes.runExclusive(
+      cwd,
+      'resolver conflitos',
+      () =>
+        resolveConflictFile(cwd, filePath, {
+          choice: body.choice,
+          blockChoices: body.blockChoices,
+          content: body.content,
+        }),
+    );
     if (!result.ok) {
       throw new BadRequestException(result.error);
     }
@@ -343,7 +372,11 @@ export class SessionService {
 
   async continueConflicts(): Promise<{ ok: boolean; summary: string; status: ConflictStatus }> {
     const cwd = await this.requireActiveProjectPath();
-    const result = await continueAfterConflicts(cwd);
+    const result = await this.lanes.runExclusive(
+      cwd,
+      'concluir a resolução de conflitos',
+      () => continueAfterConflicts(cwd),
+    );
     const status = await getConflictStatus(cwd);
     if (!result.ok) {
       throw new ConflictException(result.summary);
@@ -353,7 +386,11 @@ export class SessionService {
 
   async abortConflictOp(): Promise<{ ok: boolean; summary: string; status: ConflictStatus }> {
     const cwd = await this.requireActiveProjectPath();
-    const result = await abortConflicts(cwd);
+    const result = await this.lanes.runExclusive(
+      cwd,
+      'abortar a operação git',
+      () => abortConflicts(cwd),
+    );
     const status = await getConflictStatus(cwd);
     if (!result.ok) {
       throw new BadRequestException(result.summary);
@@ -361,6 +398,17 @@ export class SessionService {
     return { ...result, status };
   }
 
+  /** Cópia isolada da sessão ativa; null = a sessão usa a pasta do projeto. */
+  private async activeWorktree(): Promise<SessionWorktree | null> {
+    const { workSessionId } = await this.readActiveSnapshot();
+    if (!workSessionId) return null;
+    const sessions = await this.workSessions.readAll();
+    return (
+      sessions.find((item) => item.id === workSessionId)?.worktree ?? null
+    );
+  }
+
+  /** Pasta em que a sessão ativa trabalha: a do projeto ou a cópia isolada. */
   private async requireActiveProjectPath(): Promise<string> {
     const snap = await this.readActiveSnapshot();
     const slug = snap.projectSlug;
@@ -376,7 +424,7 @@ export class SessionService {
         'Projeto sem caminho local. Informe localPath no chip de projetos.',
       );
     }
-    return project.localPath.trim();
+    return (await this.activeWorktree())?.cwd ?? project.localPath.trim();
   }
 
   private async resolveActiveBranch(

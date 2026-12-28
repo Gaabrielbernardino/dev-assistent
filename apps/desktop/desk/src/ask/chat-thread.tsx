@@ -15,6 +15,8 @@ import type { CursorModelInfo, Order } from "@/lib/api";
 import { headerStatus } from "./agent-activity";
 import { modelNameForId } from "./model-picker";
 import { StatusPill } from "./order-status-ui";
+import type { QueueInfo } from "./project-activity";
+import { QueuedOrderCard } from "./queued-order-card";
 import { SubAgentsPanel } from "./sub-agents-panel";
 import { ThinkingOrbs } from "./panel-thinking-orbs";
 import { ThinkingText } from "./thinking-orb";
@@ -156,6 +158,9 @@ type ChatMessageProps = {
   onSelectOrder: (order: Order) => void;
   onConfirmOrder: (order: Order) => void;
   onRejectOrder: (order: Order) => void;
+  queueInfo: QueueInfo | null;
+  onOpenQueueBlocker: () => void;
+  onLeaveQueue: (order: Order) => void;
   onOpenProjectFile: (path: string) => void;
 };
 
@@ -177,9 +182,13 @@ const ChatMessage = memo(function ChatMessage({
   onSelectOrder,
   onConfirmOrder,
   onRejectOrder,
+  queueInfo,
+  onOpenQueueBlocker,
+  onLeaveQueue,
   onOpenProjectFile,
 }: ChatMessageProps) {
-  const body = assistantBody(item);
+  const queued = item.status === "accepted_stub" && Boolean(item.queuedAt);
+  const body = queued ? "" : assistantBody(item);
   const worked = workedForLabel(item, nowMs);
   const streaming =
     item.status === "running" &&
@@ -237,12 +246,20 @@ const ChatMessage = memo(function ChatMessage({
           ) : null}
           {item.status !== "running" &&
           item.status !== "done" &&
+          !queued &&
           !needsDecision ? (
             <StatusPill status={item.status} />
           ) : null}
         </div>
 
-        {needsDecision ? (
+        {queued ? (
+          <QueuedOrderCard
+            info={queueInfo}
+            busy={decisionBusy}
+            onOpenBlocker={onOpenQueueBlocker}
+            onLeaveQueue={() => onLeaveQueue(item)}
+          />
+        ) : needsDecision ? (
           <div
             role="group"
             aria-label="Confirmação necessária"
@@ -345,6 +362,9 @@ type ChatThreadProps = {
   onConfirmOrder?: (order: Order) => void;
   onRejectOrder?: (order: Order) => void;
   decisionBusy?: boolean;
+  queueInfo: Map<string, QueueInfo>;
+  onOpenQueueBlocker: () => void;
+  onLeaveQueue: (order: Order) => void;
   composer: ReactNode;
   emptyHint?: string;
   /** Catálogo de modelos do agente atual (nomes legíveis; ids fora dele saem crus). */
@@ -361,6 +381,9 @@ export function ChatThread({
   onConfirmOrder,
   onRejectOrder,
   decisionBusy = false,
+  queueInfo,
+  onOpenQueueBlocker,
+  onLeaveQueue,
   composer,
   emptyHint = "Envie uma mensagem para começar o chat desta sessão.",
   models = EMPTY_MODELS,
@@ -525,6 +548,9 @@ export function ChatThread({
                   onSelectOrder={selectOrder}
                   onConfirmOrder={confirmOrder}
                   onRejectOrder={rejectOrder}
+                  queueInfo={queueInfo.get(item.id) ?? null}
+                  onOpenQueueBlocker={onOpenQueueBlocker}
+                  onLeaveQueue={onLeaveQueue}
                   onOpenProjectFile={openFile}
                 />
               );

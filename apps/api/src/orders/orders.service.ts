@@ -8,6 +8,7 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import type { AgentProgress } from '../agent/agent-progress.js';
 import {
   ANTIGRAVITY_GEMINI_FAILOVER_MODEL,
@@ -22,6 +23,10 @@ import {
   MAX_QUOTA_FAILOVERS,
 } from '../agent/agent-quota.js';
 import type { AgentBackendId } from '../agent/backend.js';
+import {
+  hasIntegrationSince,
+  type SessionWorktree,
+} from '../agent/git-worktrees.js';
 import {
   CAPABILITY_PREFERENCE,
   capabilityFromIntent,
@@ -93,7 +98,12 @@ import {
   interpretUtterance,
   type InterpretResponse,
 } from '../orchestrator/orchestrator.client.js';
+import {
+  ProjectLanes,
+  projectLaneKey,
+} from '../projects/project-lanes.js';
 import { ProjectsService } from '../projects/projects.service.js';
+import { WorktreeService } from '../projects/worktree.service.js';
 import { SessionService } from '../session/session.service.js';
 import { SettingsService } from '../settings/settings.service.js';
 import { WorkSessionsService } from '../work-sessions/work-sessions.service.js';
@@ -105,6 +115,7 @@ import {
   buildAuditTrailExport,
   type AuditTrailExport,
 } from './audit-export.js';
+import type { Project } from '../projects/project.types.js';
 import { classifyOrderFailure } from './order-errors.js';
 import {
   computeReliabilityMetrics,
@@ -125,6 +136,8 @@ import type {
   OrderInboxItem,
   OrderStatus,
   OrderSubAgentRun,
+  ProjectActivity,
+  ProjectActivityItem,
 } from './order.types.js';
 import {
   RETRYABLE_ORDER_STATUSES,
@@ -136,6 +149,14 @@ import {
   stripMesaAskBlock,
 } from './mesa-ask.js';
 import { OrdersStore } from './orders.store.js';
+import {
+  contiguousChain,
+  isQueuedOrder,
+  laterForeignChange,
+  orderTitle,
+  pendingDiffDecision,
+  sortQueue,
+} from './project-queue.js';
 
 const ACTIVE_RETRY_CHILD_STATUSES: OrderStatus[] = [
   'needs_confirmation',
@@ -158,6 +179,9 @@ const ACTION_ALTERNATIVE_INTENTS = new Set([
 
 export const ORPHANED_RUN_MESSAGE =
   'Execução interrompida: a API reiniciou. O processo do agente não sobrevive ao restart.';
+
+export const ORPHANED_QUEUE_MESSAGE =
+  'Estava na fila quando a API reiniciou e não chegou a executar. Use “Tentar de novo” para enviar outra vez.';
 
 const PROGRESS_FLUSH_MS = 200;
 
@@ -192,7 +216,12 @@ export class OrdersService implements OnModuleInit {
     private readonly settingsService: SettingsService,
     @Optional() private readonly store: OrdersStore = new OrdersStore(),
     @Optional() private readonly buildStore: BuildStore = new BuildStore(),
-  ) {}
+    @Optional() private readonly lanes: ProjectLanes = new ProjectLanes(),
+    @Optional()
+    private readonly worktrees: WorktreeService = new WorktreeService(),
+  ) {
+    this.lanes.onRelease((key) => void this.drainLane(key));
+  }
 
   async onModuleInit(): Promise<void> {
     await this.reclaimOrphanedRuns();
@@ -224,7 +253,7 @@ export class OrdersService implements OnModuleInit {
       {
         orderId,
         projectName: project.name,
-        localPath: project.localPath,
+        localPath: order.worktreePath ?? project.localPath,
         modelSelection: order.modelSelection ?? null,
       },
       requests,
@@ -288,6 +317,22 @@ export class OrdersService implements OnModuleInit {
     await this.store.update((orders) => {
       let changed = false;
       const next = orders.map((order) => {
+        // Fila não recomeça sozinha: o usuário pode ter fechado a mesa há dias.
+        if (isQueuedOrder(order)) {
+          reclaimed += 1;
+          changed = true;
+          return {
+            ...order,
+            status: 'failed' as const,
+            executionState: 'finished' as const,
+            queuedAt: null,
+            message: ORPHANED_QUEUE_MESSAGE,
+            agentSummary: ORPHANED_QUEUE_MESSAGE,
+            errorClass: 'transient' as const,
+            errorNextStep: 'Use “Tentar de novo” nesta solicitação.',
+            updatedAt: now,
+          };
+        }
         if (order.status !== 'running') return order;
         reclaimed += 1;
         changed = true;
@@ -573,6 +618,10 @@ export class OrdersService implements OnModuleInit {
       }
     }
 
+    const worktree = interpreted.projectSlug
+      ? await this.sessionWorktree(workSessionId)
+      : null;
+
     const settings = await this.settingsService.get();
     let status = interpreted.status;
     let confirmationPrompt = interpreted.confirmationPrompt ?? null;
@@ -640,7 +689,7 @@ export class OrdersService implements OnModuleInit {
         const project = await this.projectsService.getBySlug(
           interpreted.projectSlug,
         );
-        localPath = project?.localPath ?? null;
+        localPath = worktree?.cwd ?? project?.localPath ?? null;
       }
       commitMessage = await proposeCommitMessage(localPath, utterance);
       if (confirmationPrompt && commitMessage) {
@@ -691,7 +740,10 @@ export class OrdersService implements OnModuleInit {
       interpretationErrorCode,
       retriedFromOrderId: options.retriedFromOrderId ?? null,
       quotaFailover: Boolean(options.quotaFailover),
-      gitBranch: await gitBranchPromise,
+      gitBranch: worktree
+        ? await getCurrentBranch(worktree.cwd)
+        : await gitBranchPromise,
+      worktreePath: worktree?.cwd ?? null,
       deferredUntil: null,
       deferReason: null,
       confirmationPrompt,
@@ -876,6 +928,9 @@ export class OrdersService implements OnModuleInit {
       return orders;
     });
 
+    // Recusar um diff pendente pode ter destravado filas.
+    if (rejected > 0) void this.drainAllLanes();
+
     return { cleared: rejected + dismissed, rejected, dismissed };
   }
 
@@ -1009,6 +1064,7 @@ export class OrdersService implements OnModuleInit {
     if (
       created.status !== 'running' &&
       created.status !== 'done' &&
+      !isQueuedOrder(created) &&
       (created.executionState === 'processing' ||
         created.executionState === 'waiting_confirmation')
     ) {
@@ -1209,16 +1265,26 @@ export class OrdersService implements OnModuleInit {
           );
         }
       }
+      // A decisão saiu da frente: quem esperava pode começar.
+      void this.drainOrderLane(confirmed);
       return confirmed;
     }
     return this.beginExecution(id);
   }
 
   async cancel(id: string): Promise<Order> {
-    const current = await this.getById(id);
+    // Na fila: nada rodou ainda, é só tirar da espera.
+    const dequeued = await this.patchOrderIf(id, isQueuedOrder, {
+      status: 'cancelled',
+      executionState: 'finished',
+      message: 'Removida da fila antes de começar — nada foi alterado.',
+    });
+    if (dequeued.applied) return dequeued.order;
+
+    const current = dequeued.order;
     if (current.status !== 'running') {
       throw new ConflictException(
-        'Só é possível parar solicitações em execução (running)',
+        'Só é possível parar solicitações em execução ou na fila',
       );
     }
 
@@ -1302,32 +1368,55 @@ export class OrdersService implements OnModuleInit {
       );
     }
 
-    const result = await restoreUndoBaseline(
-      project.localPath,
-      current.undoBaseline,
-      { orderId: current.id },
-    );
-    if (!result.ok) {
-      throw new ConflictException(result.summary);
-    }
+    const baseline = current.undoBaseline;
+    const localPath = current.worktreePath ?? project.localPath;
+    return this.lanes.runExclusive(localPath, 'desfazer', async () => {
+      // O snapshot é da pasta inteira: restaurar apagaria o que outra sessão fez
+      // depois. Na mesma sessão, “última concluída” já garante a ordem.
+      const later = laterForeignChange(
+        (await this.laneOrders(projectLaneKey(localPath))).filter(
+          (item) =>
+            item.id === id || item.workSessionId !== current.workSessionId,
+        ),
+        current,
+      );
+      if (later) {
+        throw new ConflictException(
+          `Outra sessão alterou este projeto depois desta solicitação (“${orderTitle(later)}”). Desfazer apagaria esse trabalho — desfaça aquela primeiro ou peça a reversão ao agente.`,
+        );
+      }
 
-    const recoveryNote = result.recoveryRef
-      ? `\nRecuperação disponível: ${result.recoveryRef}`
-      : '';
+      if (await hasIntegrationSince(localPath, baseline)) {
+        throw new ConflictException(
+          'Uma cópia isolada foi integrada depois desta solicitação. Desfazer apagaria esse trabalho — peça a reversão ao agente.',
+        );
+      }
 
-    return this.patchOrder(id, {
-      status: 'undone',
-      message: 'Alterações desta solicitação desfeitas no código (com snapshot de recuperação).',
-      agentSummary: [
-        current.agentSummary?.trim(),
-        '',
-        '—',
-        result.summary + recoveryNote,
-      ]
-        .filter((part) => part !== undefined)
-        .join('\n')
-        .trim(),
-      undoBaseline: null,
+      const result = await restoreUndoBaseline(localPath, baseline, {
+        orderId: current.id,
+      });
+      if (!result.ok) {
+        throw new ConflictException(result.summary);
+      }
+
+      const recoveryNote = result.recoveryRef
+        ? `\nRecuperação disponível: ${result.recoveryRef}`
+        : '';
+
+      return this.patchOrder(id, {
+        status: 'undone',
+        message: 'Alterações desta solicitação desfeitas no código (com snapshot de recuperação).',
+        agentSummary: [
+          current.agentSummary?.trim(),
+          '',
+          '—',
+          result.summary + recoveryNote,
+        ]
+          .filter((part) => part !== undefined)
+          .join('\n')
+          .trim(),
+        undoBaseline: null,
+      });
     });
   }
 
@@ -1410,20 +1499,12 @@ export class OrdersService implements OnModuleInit {
    * Assim o diff acumula o que a solicitação que falhou já tinha escrito.
    */
   private async findChainChangesBase(order: Order): Promise<string | null> {
-    let base = order.changesBaseTree ?? null;
-    let id: string | null = order.retriedFromOrderId ?? null;
-    let guard = 0;
-    while (id && guard < MAX_QUOTA_FAILOVERS + 8) {
-      guard += 1;
-      const parent: Order | null = await this.getById(id).catch(() => null);
-      if (!parent) break;
-      const normalized = this.normalize(parent);
-      if (normalized.changesBaseTree) {
-        base = normalized.changesBaseTree;
-      }
-      id = normalized.retriedFromOrderId;
-    }
-    return base;
+    if (!order.retriedFromOrderId) return order.changesBaseTree ?? null;
+    const chain = await this.contiguousChainOf(order);
+    // Da mais nova para a mais antiga: a última com snapshot é a raiz.
+    return (
+      chain.findLast((item) => item.changesBaseTree)?.changesBaseTree ?? null
+    );
   }
 
   /**
@@ -1431,19 +1512,11 @@ export class OrdersService implements OnModuleInit {
    */
   private async findNearestChangesResult(order: Order): Promise<string | null> {
     if (order.changesResultTree) return order.changesResultTree;
-    let id: string | null = order.retriedFromOrderId ?? null;
-    let guard = 0;
-    while (id && guard < MAX_QUOTA_FAILOVERS + 8) {
-      guard += 1;
-      const parent: Order | null = await this.getById(id).catch(() => null);
-      if (!parent) break;
-      const normalized = this.normalize(parent);
-      if (normalized.changesResultTree) {
-        return normalized.changesResultTree;
-      }
-      id = normalized.retriedFromOrderId;
-    }
-    return null;
+    if (!order.retriedFromOrderId) return null;
+    const chain = await this.contiguousChainOf(order);
+    return (
+      chain.find((item) => item.changesResultTree)?.changesResultTree ?? null
+    );
   }
 
   /** Copia base+resultado do pai para o filho (UI já mostra o diff acumulado). */
@@ -1452,6 +1525,10 @@ export class OrdersService implements OnModuleInit {
     childId: string,
   ): Promise<void> {
     const parent = this.normalize(await this.getById(parentId));
+    const child = await this.getById(childId);
+    // Outra solicitação mexeu no projeto entre as duas: o filho começa do zero.
+    const chain = await this.contiguousChainOf(child);
+    if (!chain.some((item) => item.id === parentId)) return;
     const base =
       (await this.findChainChangesBase(parent)) ?? parent.changesBaseTree;
     const result = parent.changesResultTree ?? null;
@@ -1490,7 +1567,9 @@ export class OrdersService implements OnModuleInit {
 
     // Em execução: base da cadeia → worktree ao vivo (inclui o que falhou).
     if (order.status === 'running') {
-      const now = await captureWorktreeTree(project.localPath).catch(() => null);
+      const now = await captureWorktreeTree(
+        order.worktreePath ?? project.localPath,
+      ).catch(() => null);
       if (!now) {
         return { reason: 'Não foi possível ler o working tree agora.' };
       }
@@ -1503,6 +1582,8 @@ export class OrdersService implements OnModuleInit {
     }
 
     // Concluído / falhou / filho ainda sem run: resultado próprio ou do pai.
+    // A cópia isolada divide os objetos git com o projeto, então o diff continua
+    // disponível a partir dele mesmo depois que ela é removida.
     const to = await this.findNearestChangesResult(order);
     if (!to) {
       return { reason: 'Snapshot final da execução indisponível.' };
@@ -1531,7 +1612,11 @@ export class OrdersService implements OnModuleInit {
     if (!project?.localPath) {
       throw new ConflictException('Projeto sem caminho local.');
     }
-    const tree = await this.captureResultTree(project.localPath);
+    // Com outro agente gravando, o snapshot misturaria o trabalho dele neste diff.
+    const folder = order.worktreePath ?? project.localPath;
+    const holder = this.lanes.holder(projectLaneKey(folder));
+    if (holder?.kind === 'order' && holder.orderId !== id) return order;
+    const tree = await this.captureResultTree(folder);
     if (!tree) {
       throw new ConflictException('Não foi possível ler o working tree.');
     }
@@ -1558,28 +1643,58 @@ export class OrdersService implements OnModuleInit {
     }
 
     // Diff gate: recusar = desfazer working tree ao baseline desta solicitação.
-    let undoSummary: string | null = null;
     if (
       current.interpretationErrorCode === 'high_impact_diff_gate' &&
       current.undoBaseline &&
       current.projectSlug
     ) {
       const project = await this.projectsService.getBySlug(current.projectSlug);
-      if (project?.localPath) {
-        const undo = await restoreUndoBaseline(
-          project.localPath,
-          current.undoBaseline,
-          { orderId: id },
+      const localPath = current.worktreePath ?? project?.localPath;
+      const baseline = current.undoBaseline;
+      // Cópia isolada já removida: as alterações foram junto, resta registrar.
+      const gone =
+        Boolean(current.worktreePath) && !existsSync(current.worktreePath!);
+      if (localPath && !gone) {
+        // Restaura e grava a recusa com a pasta reservada; ao soltar, a fila anda.
+        return this.lanes.runExclusive(
+          localPath,
+          'recusar e desfazer as alterações',
+          async () => {
+            const later = laterForeignChange(
+              await this.laneOrders(projectLaneKey(localPath)),
+              current,
+            );
+            if (later) {
+              throw new ConflictException(
+                `Outra solicitação alterou este projeto depois desta (“${orderTitle(later)}”). Desfazer apagaria esse trabalho — confirme para manter e peça a reversão ao agente.`,
+              );
+            }
+            if (await hasIntegrationSince(localPath, baseline)) {
+              throw new ConflictException(
+                'Uma cópia isolada foi integrada depois desta solicitação. Desfazer apagaria esse trabalho — confirme para manter e peça a reversão ao agente.',
+              );
+            }
+            const undo = await restoreUndoBaseline(localPath, baseline, {
+              orderId: id,
+            });
+            if (!undo.ok) {
+              throw new ConflictException(
+                `Não foi possível desfazer as alterações ao recusar: ${undo.summary}`,
+              );
+            }
+            return this.markRejected(id, undo.summary);
+          },
         );
-        undoSummary = undo.summary;
-        if (!undo.ok) {
-          throw new ConflictException(
-            `Não foi possível desfazer as alterações ao recusar: ${undo.summary}`,
-          );
-        }
       }
     }
 
+    return this.markRejected(id, null);
+  }
+
+  private async markRejected(
+    id: string,
+    undoSummary: string | null,
+  ): Promise<Order> {
     const updatedList = await this.store.update(async (orders) => {
       const index = orders.findIndex((item) => item.id === id);
       if (index < 0) {
@@ -1599,6 +1714,7 @@ export class OrdersService implements OnModuleInit {
         status: 'rejected',
         executionState: 'finished',
         confirmationPrompt: null,
+        changesReverted: Boolean(undoSummary),
         message: undoSummary
           ? `Rejeitado — alterações desfeitas. ${undoSummary}`
           : 'Rejeitado pelo usuário',
@@ -1636,7 +1752,7 @@ export class OrdersService implements OnModuleInit {
       throw new NotFoundException('Solicitação não encontrada');
     }
 
-    const normalized = this.normalize(current);
+    let normalized = this.normalize(current);
 
     if (!normalized.projectSlug) {
       const classified = classifyOrderFailure({ kind: 'no_project' });
@@ -1656,13 +1772,263 @@ export class OrdersService implements OnModuleInit {
         executionState: 'processing',
         message:
           'Solicitação aceita, mas o projeto não tem caminho local. Edite o projeto na mesa (chip Projetos) e informe localPath.',
+        queuedAt: null,
       });
     }
 
+    // A sessão define a pasta (projeto ou cópia isolada) e, com ela, a fila.
+    const workSessionId =
+      normalized.workSessionId ??
+      (await this.resolveWorkSessionForProject(project.slug, null));
+    const worktreePath =
+      (await this.sessionWorktree(workSessionId))?.cwd ?? null;
+    if (
+      workSessionId !== normalized.workSessionId ||
+      worktreePath !== normalized.worktreePath
+    ) {
+      normalized = await this.patchOrder(orderId, {
+        workSessionId,
+        worktreePath,
+        gitBranch: await this.resolveGitBranch(project.slug, worktreePath),
+      });
+    }
+
+    // Login de CLI não toca no projeto: roda na hora e não segura a fila.
+    const laneKey = resolveCliLoginFromUtterance(normalized.utterance, null)
+      ? null
+      : projectLaneKey(worktreePath ?? project.localPath);
+    if (!laneKey) return this.startExecution(normalized, project, null);
+
+    if (this.lanes.isHeldBy(laneKey, orderId)) return normalized;
+    const acquired = this.lanes.acquire(
+      laneKey,
+      { orderId, title: orderTitle(normalized) },
+      {
+        handoffFrom: normalized.quotaFailover
+          ? normalized.retriedFromOrderId
+          : null,
+      },
+    );
+    if (!acquired) return this.enqueueOrder(normalized, laneKey);
+
+    let started = false;
+    try {
+      // Failover continua a mesma execução; os demais respeitam quem chegou antes.
+      if (
+        !normalized.quotaFailover &&
+        (await this.mustWaitInLane(normalized, laneKey))
+      ) {
+        return await this.enqueueOrder(normalized, laneKey);
+      }
+      const result = await this.startExecution(normalized, project, laneKey);
+      started = result.status === 'running';
+      return result;
+    } finally {
+      // Começou: quem solta a pista é o fim real da execução (startExecution).
+      if (!started) this.lanes.release(laneKey, orderId);
+    }
+  }
+
+  /** Há solicitação mais antiga na fila ou um diff esperando decisão? */
+  private async mustWaitInLane(order: Order, laneKey: string): Promise<boolean> {
+    const orders = await this.laneOrders(laneKey);
+    if (pendingDiffDecision(orders)) return true;
+    const queue = sortQueue(orders);
+    const position = queue.findIndex((item) => item.id === order.id);
+    return position < 0 ? queue.length > 0 : position > 0;
+  }
+
+  private async enqueueOrder(order: Order, laneKey: string): Promise<Order> {
+    const { order: queued } = await this.patchOrderIf(
+      order.id,
+      (current) => current.status === 'accepted_stub',
+      {
+        executionState: 'processing',
+        queuedAt: order.queuedAt ?? new Date().toISOString(),
+        message:
+          'Na fila — começa sozinha quando o projeto ficar livre.',
+      },
+    );
+    // A pista pode ter ficado livre enquanto gravava: sem isto ninguém a puxaria.
+    void this.drainLane(laneKey);
+    return queued;
+  }
+
+  /** Solicitações por pasta em que rodam: a do projeto ou uma cópia isolada. */
+  private async ordersByLane(): Promise<Map<string, Order[]>> {
+    const [projects, orders] = await Promise.all([
+      this.projectsService.list(),
+      this.store.readAll(),
+    ]);
+    const projectKeys = new Map(
+      projects.map((project) => [
+        project.slug,
+        projectLaneKey(project.localPath),
+      ]),
+    );
+    const lanes = new Map<string, Order[]>();
+    for (const order of orders) {
+      const projectKey = projectKeys.get(order.projectSlug ?? '');
+      if (!projectKey) continue;
+      const key = projectLaneKey(order.worktreePath) ?? projectKey;
+      const lane = lanes.get(key);
+      if (lane) lane.push(order);
+      else lanes.set(key, [order]);
+    }
+    return lanes;
+  }
+
+  /** Solicitações de todos os projetos que usam a mesma pasta. */
+  private async laneOrders(laneKey: string | null): Promise<Order[]> {
+    if (!laneKey) return [];
+    const orders = (await this.ordersByLane()).get(laneKey) ?? [];
+    return orders.map((order) => this.normalize(order));
+  }
+
+  private async orderLaneKey(order: Order): Promise<string | null> {
+    if (order.worktreePath) return projectLaneKey(order.worktreePath);
+    if (!order.projectSlug) return null;
+    const project = await this.projectsService.getBySlug(order.projectSlug);
+    return projectLaneKey(project?.localPath);
+  }
+
+  /** Cópia isolada da sessão; null = a sessão usa a pasta do projeto. */
+  private async sessionWorktree(
+    workSessionId: string | null,
+  ): Promise<SessionWorktree | null> {
+    if (!workSessionId) return null;
+    const session = await this.workSessionsService.getById(workSessionId);
+    return session?.worktree ?? null;
+  }
+
+  private async contiguousChainOf(order: Order): Promise<Order[]> {
+    const orders = await this.laneOrders(await this.orderLaneKey(order));
+    return contiguousChain(orders, order);
+  }
+
+  /** Inicia a próxima da fila, se a pasta estiver livre. */
+  private async drainLane(laneKey: string): Promise<void> {
+    try {
+      for (;;) {
+        if (this.lanes.holder(laneKey)) return;
+        const orders = await this.laneOrders(laneKey);
+        const next = sortQueue(orders)[0];
+        if (!next || pendingDiffDecision(orders)) return;
+        try {
+          const result = await this.beginExecution(next.id);
+          // Rodando, ou ainda na fila porque outro pegou a pista primeiro.
+          if (result.status === 'running' || isQueuedOrder(result)) return;
+        } catch (error) {
+          this.logger.warn(
+            `Falha ao iniciar solicitação da fila ${next.id}`,
+            error as Error,
+          );
+          const classified = classifyOrderFailure({ kind: 'prepare' });
+          const { applied } = await this.patchOrderIf(next.id, isQueuedOrder, {
+            status: 'failed',
+            executionState: 'finished',
+            message: 'Não foi possível iniciar esta solicitação da fila.',
+            agentSummary:
+              error instanceof Error ? error.message : String(error),
+            errorClass: classified.errorClass,
+            errorNextStep: classified.errorNextStep,
+          });
+          // Não saiu da fila: parar aqui evita tentar a mesma para sempre.
+          if (!applied) return;
+        }
+      }
+    } catch (error) {
+      this.logger.error(`Falha ao avançar a fila (${laneKey})`, error as Error);
+    }
+  }
+
+  private async drainOrderLane(order: Order): Promise<void> {
+    const key = await this.orderLaneKey(order).catch(() => null);
+    if (key) await this.drainLane(key);
+  }
+
+  private async drainAllLanes(): Promise<void> {
+    for (const [key, orders] of await this.ordersByLane()) {
+      if (orders.some(isQueuedOrder)) await this.drainLane(key);
+    }
+  }
+
+  /**
+   * Quem está usando a pasta da sessão e quem espera a vez, mais o que roda em
+   * paralelo nas outras pastas do projeto. Sem sessão, vale a pasta do projeto.
+   */
+  async projectActivity(
+    projectSlug: string,
+    workSessionId: string | null = null,
+  ): Promise<ProjectActivity> {
+    const project = projectSlug
+      ? await this.projectsService.getBySlug(projectSlug)
+      : null;
+    if (!project?.localPath) return { current: null, queue: [], parallel: [] };
+    // Sessão recém-removida: mostra a pasta do projeto até a mesa se atualizar.
+    const worktree = await this.sessionWorktree(workSessionId).catch(
+      () => null,
+    );
+    const laneKey = projectLaneKey(worktree?.cwd ?? project.localPath)!;
+
+    const lanes = await this.ordersByLane();
+    const parallel: ProjectActivity['parallel'] = [];
+    for (const [key, orders] of lanes) {
+      if (key === laneKey) continue;
+      if (!orders.some((order) => order.projectSlug === projectSlug)) continue;
+      const other = this.laneActivity(key, orders);
+      if (other.current) parallel.push(other.current);
+      for (const item of other.queue) parallel.push({ ...item, kind: 'queued' });
+    }
+    return {
+      ...this.laneActivity(laneKey, lanes.get(laneKey) ?? []),
+      parallel,
+    };
+  }
+
+  private laneActivity(
+    laneKey: string,
+    raw: Order[],
+  ): Pick<ProjectActivity, 'current' | 'queue'> {
+    const orders = raw.map((order) => this.normalize(order));
+    const toItem = (order: Order): ProjectActivityItem => ({
+      orderId: order.id,
+      title: orderTitle(order),
+      projectSlug: order.projectSlug,
+      workSessionId: order.workSessionId,
+    });
+    const holder = this.lanes.holder(laneKey);
+    const running =
+      holder?.kind === 'order'
+        ? orders.find((order) => order.id === holder.orderId)
+        : undefined;
+    const decision = running ? null : pendingDiffDecision(orders);
+    return {
+      current: running
+        ? { ...toItem(running), kind: 'running' }
+        : decision
+          ? { ...toItem(decision), kind: 'decision' }
+          : null,
+      queue: sortQueue(orders)
+        .filter((order) => order.id !== running?.id)
+        .map(toItem),
+    };
+  }
+
+  /**
+   * Prepara e dispara o agente. Com `laneKey`, a pista é solta só quando a
+   * execução inteira termina (processo encerrado e resultado gravado).
+   */
+  private async startExecution(
+    normalized: Order,
+    project: Project,
+    laneKey: string | null,
+  ): Promise<Order> {
+    const orderId = normalized.id;
     let workSessionId = normalized.workSessionId;
     if (!workSessionId) {
       workSessionId = await this.resolveWorkSessionForProject(
-        normalized.projectSlug,
+        project.slug,
         null,
       );
     }
@@ -1699,7 +2065,9 @@ export class OrdersService implements OnModuleInit {
 
     let executionCwd: string;
     try {
-      executionCwd = await this.projectsService.resolveExecutionPath(project);
+      executionCwd = workSession.worktree
+        ? await this.worktrees.ensure(workSession.worktree)
+        : await this.projectsService.resolveExecutionPath(project);
     } catch (error) {
       const detail =
         error instanceof Error ? error.message : 'Pasta local inválida';
@@ -1715,27 +2083,36 @@ export class OrdersService implements OnModuleInit {
 
     // Marca running imediatamente para a UI não esperar git/probe de CLIs.
     const startedAt = new Date().toISOString();
-    const preparing = await this.patchOrder(orderId, {
-      status: 'running',
-      executionState: 'running',
-      message: routing.notice
-        ? `Preparando execução… (${routing.notice})`
-        : 'Preparando execução…',
-      agentProvider: backend.id,
-      routing,
-      workSessionId,
-      gitBranch: normalized.gitBranch ?? null,
-      changesResultTree: null,
-      executionStartedAt: startedAt,
-      agentProgress: {
-        phase: 'Preparando…',
-        detail: null,
-        toolName: null,
-        lastEventAt: startedAt,
-        eventCount: 0,
+    const { order: preparing, applied } = await this.patchOrderIf(
+      orderId,
+      // Removida da fila nesse meio-tempo: não roda.
+      (current) => current.status === 'accepted_stub',
+      {
+        status: 'running',
+        executionState: 'running',
+        message: routing.notice
+          ? `Preparando execução… (${routing.notice})`
+          : 'Preparando execução…',
+        agentProvider: backend.id,
+        routing,
+        workSessionId,
+        // A branch pode ter mudado enquanto esperava na fila.
+        gitBranch: normalized.queuedAt
+          ? await this.resolveGitBranch(project.slug, normalized.worktreePath)
+          : (normalized.gitBranch ?? null),
+        changesResultTree: null,
+        executionStartedAt: startedAt,
+        agentProgress: {
+          phase: 'Preparando…',
+          detail: null,
+          toolName: null,
+          lastEventAt: startedAt,
+          eventCount: 0,
+        },
+        agentUsage: null,
       },
-      agentUsage: null,
-    });
+    );
+    if (!applied) return preparing;
 
     void this.prepareAndExecute(orderId, {
       utterance: normalized.utterance,
@@ -1748,19 +2125,21 @@ export class OrdersService implements OnModuleInit {
       backendId: backend.id,
       backendLabel: backend.label,
       attachments: normalized.attachments,
-    }).catch((error) => {
+    }).catch(async (error) => {
       this.logger.error(
         `prepareAndExecute falhou (${orderId}): ${error?.stack || error}`,
       );
       const classified = classifyOrderFailure({ kind: 'prepare' });
-      void this.patchOrder(orderId, {
+      await this.patchOrder(orderId, {
         status: 'failed',
         executionState: 'finished',
         message: 'Falha ao preparar a execução.',
         agentSummary: String(error?.message || error),
         errorClass: classified.errorClass,
         errorNextStep: classified.errorNextStep,
-      });
+      }).catch(() => undefined);
+    }).finally(() => {
+      if (laneKey) this.lanes.release(laneKey, orderId);
     });
 
     return preparing;
@@ -1958,7 +2337,8 @@ export class OrdersService implements OnModuleInit {
     });
 
     const latest = this.normalize(await this.getById(orderId));
-    void this.executeInBackground(orderId, {
+    // Aguarda até o fim: a pista do projeto só é solta depois disso.
+    await this.executeInBackground(orderId, {
       utterance: input.utterance,
       intent: input.intent,
       projectName: input.projectName,
@@ -1989,23 +2369,12 @@ export class OrdersService implements OnModuleInit {
     const current = this.normalize(await this.getById(orderId));
     if (!current.retriedFromOrderId) return null;
 
-    let changesBaseTree: string | null = null;
-    let undoBaseline: string | null = null;
-    let id: string | null = current.retriedFromOrderId;
-    let guard = 0;
-    while (id && guard < MAX_QUOTA_FAILOVERS + 8) {
-      guard += 1;
-      const order: Order | null = await this.getById(id).catch(() => null);
-      if (!order) break;
-      const normalized = this.normalize(order);
-      if (normalized.changesBaseTree) {
-        changesBaseTree = normalized.changesBaseTree;
-      }
-      if (normalized.undoBaseline) {
-        undoBaseline = normalized.undoBaseline;
-      }
-      id = normalized.retriedFromOrderId;
-    }
+    const [, ...ancestors] = await this.contiguousChainOf(current);
+    const changesBaseTree =
+      ancestors.findLast((item) => item.changesBaseTree)?.changesBaseTree ??
+      null;
+    const undoBaseline =
+      ancestors.findLast((item) => item.undoBaseline)?.undoBaseline ?? null;
     if (!changesBaseTree && !undoBaseline) return null;
     return { changesBaseTree, undoBaseline };
   }
@@ -2052,13 +2421,10 @@ export class OrdersService implements OnModuleInit {
     if (parents.length === 0) return [];
 
     // Snapshot da raiz da cadeia (mais antigo com base).
-    let chainBaseTree: string | null = null;
-    for (let i = parents.length - 1; i >= 0; i -= 1) {
-      if (parents[i]?.changesBaseTree) {
-        chainBaseTree = parents[i]!.changesBaseTree!;
-        break;
-      }
-    }
+    const [, ...ancestors] = await this.contiguousChainOf(current);
+    const chainBaseTree =
+      ancestors.findLast((item) => item.changesBaseTree)?.changesBaseTree ??
+      null;
     const worktreeFiles = await this.summarizeWorktreeFiles(
       localPath,
       chainBaseTree,
@@ -2154,12 +2520,24 @@ export class OrdersService implements OnModuleInit {
     orderId: string,
     patch: Partial<Order>,
   ): Promise<Order> {
+    return (await this.patchOrderIf(orderId, () => true, patch)).order;
+  }
+
+  /** Aplica o patch só se `condition` valer no estado gravado (checagem atômica). */
+  private async patchOrderIf(
+    orderId: string,
+    condition: (current: Order) => boolean,
+    patch: Partial<Order>,
+  ): Promise<{ order: Order; applied: boolean }> {
+    let applied = false;
     const updatedList = await this.store.update((orders) => {
       const index = orders.findIndex((item) => item.id === orderId);
       if (index < 0) {
         throw new NotFoundException('Solicitação não encontrada');
       }
       const current = this.normalize(orders[index]);
+      if (!condition(current)) return orders;
+      applied = true;
       const nextPatch = { ...patch };
       if (nextPatch.executionState) {
         nextPatch.executionState = this.transitionExecutionState(
@@ -2173,9 +2551,16 @@ export class OrdersService implements OnModuleInit {
         ...nextPatch,
         updatedAt: new Date().toISOString(),
       };
+      // Saiu da espera (rodando, falhou, removida): não está mais na fila.
+      if (orders[index].status !== 'accepted_stub') {
+        orders[index].queuedAt = null;
+      }
       return orders;
     });
-    return this.normalize(updatedList.find((item) => item.id === orderId)!);
+    return {
+      order: this.normalize(updatedList.find((item) => item.id === orderId)!),
+      applied,
+    };
   }
 
   /**
@@ -2640,7 +3025,8 @@ export class OrdersService implements OnModuleInit {
       } else {
         this.markProviderQuotaBlocked(failoverProvider, summary);
       }
-      void this.tryQuotaFailover(orderId, failoverProvider);
+      // Aguarda: a substituta herda a pista antes que a fila avance.
+      await this.tryQuotaFailover(orderId, failoverProvider);
     }
   }
 
@@ -2784,9 +3170,9 @@ export class OrdersService implements OnModuleInit {
     }
 
     const listed = await this.workSessionsService.list(projectSlug);
-    if (listed.length > 0) {
-      return listed[listed.length - 1]!.id;
-    }
+    // Sem sessão escolhida, a pasta do projeto vem antes de uma cópia isolada.
+    const picked = listed.findLast((item) => !item.worktree) ?? listed.at(-1);
+    if (picked) return picked.id;
 
     const created = await this.workSessionsService.create({ projectSlug });
     return created.id;
@@ -2838,6 +3224,8 @@ export class OrdersService implements OnModuleInit {
       agentProgress: order.agentProgress ?? null,
       agentUsage: this.normalizeAgentUsage(order.agentUsage),
       executionStartedAt: order.executionStartedAt ?? null,
+      queuedAt: order.queuedAt ?? null,
+      worktreePath: order.worktreePath ?? null,
       modelSelection: order.modelSelection ?? null,
       agentProvider: order.agentProvider ?? null,
       routing: order.routing ?? null,
@@ -3222,9 +3610,11 @@ export class OrdersService implements OnModuleInit {
 
   private async resolveGitBranch(
     projectSlug: string | null | undefined,
+    worktreePath?: string | null,
   ): Promise<string | null> {
     if (!projectSlug) return null;
     try {
+      if (worktreePath) return await getCurrentBranch(worktreePath);
       const project = await this.projectsService.getBySlug(projectSlug);
       if (!project?.localPath) return null;
       return await getCurrentBranch(project.localPath);

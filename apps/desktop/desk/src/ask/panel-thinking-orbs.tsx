@@ -548,7 +548,7 @@ export function orderStatusToOrb(
     case "running":
       return { state: "thinking", tone: "current" };
     case "accepted_stub":
-      return { state: "thinking", tone: "info" };
+      return { state: "idle", tone: "info" };
     default:
       return { state: "idle", tone: "current" };
   }

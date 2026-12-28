@@ -33,6 +33,8 @@ import type {
   UpdateProjectDto,
   WriteProjectFileDto,
 } from './project.types.js';
+import { isWorktreeOnDisk } from '../agent/git-worktrees.js';
+import { WorkSessionsStore } from '../work-sessions/work-sessions.store.js';
 import { ProjectsStore } from './projects.store.js';
 
 const execFileAsync = promisify(execFile);
@@ -222,6 +224,9 @@ function normalize(project: Project): Project {
 export class ProjectsService {
   constructor(
     @Optional() private readonly store: ProjectsStore = new ProjectsStore(),
+    // Store direto: WorkSessionsService depende deste serviço (ciclo).
+    @Optional()
+    private readonly workSessions: WorkSessionsStore = new WorkSessionsStore(),
   ) {}
 
   async list(): Promise<Project[]> {
@@ -260,11 +265,6 @@ export class ProjectsService {
 
     const localPath = dto.localPath?.trim() || null;
 
-    const projects = await this.store.readAll();
-    if (projects.some((item) => item.slug === slug)) {
-      throw new ConflictException(`Já existe um projeto com slug "${slug}"`);
-    }
-
     const now = new Date().toISOString();
     let repoEmpty = true;
     if (localPath) {
@@ -293,8 +293,14 @@ export class ProjectsService {
       createdAt: now,
     };
 
-    projects.push(project);
-    await this.store.writeAll(projects);
+    // Checagem de slug e gravação no mesmo passo: duas criações simultâneas não
+    // podem passar as duas nem uma apagar a outra.
+    await this.store.update((projects) => {
+      if (projects.some((item) => item.slug === slug)) {
+        throw new ConflictException(`Já existe um projeto com slug "${slug}"`);
+      }
+      return [...projects, project];
+    });
     return normalize(project);
   }
 
@@ -444,14 +450,39 @@ export class ProjectsService {
     return localPath;
   }
 
-  async update(id: string, dto: UpdateProjectDto): Promise<Project> {
-    const projects = await this.store.readAll();
-    const index = projects.findIndex((item) => item.id === id);
-    if (index < 0) {
-      throw new NotFoundException('Projeto não encontrado');
-    }
+  /**
+   * Lê, altera e grava um projeto numa única operação serializada — ler e gravar
+   * em passos separados perdia atualizações simultâneas.
+   */
+  private async mutateProject(
+    matches: (project: Project) => boolean,
+    change: (current: Project, all: Project[]) => Project,
+  ): Promise<Project | null> {
+    let result: Project | null = null;
+    await this.store.update((projects) => {
+      const index = projects.findIndex(matches);
+      if (index < 0) return projects;
+      result = change(normalize(projects[index]), projects);
+      return projects.map((item, i) => (i === index ? result! : item));
+    });
+    return result;
+  }
 
-    const current = normalize(projects[index]);
+  async update(id: string, dto: UpdateProjectDto): Promise<Project> {
+    const updated = await this.mutateProject(
+      (item) => item.id === id,
+      (current, projects) => this.applyUpdate(current, dto, projects),
+    );
+    if (!updated) throw new NotFoundException('Projeto não encontrado');
+    return normalize(updated);
+  }
+
+  private applyUpdate(
+    current: Project,
+    dto: UpdateProjectDto,
+    projects: Project[],
+  ): Project {
+    const id = current.id;
     const nextName = dto.name?.trim() ?? current.name;
     const nextAlias = dto.speakableAlias?.trim() ?? current.speakableAlias;
     const nextSlug = dto.slug ? slugify(dto.slug) : current.slug;
@@ -488,7 +519,7 @@ export class ProjectsService {
       methodologyId = next;
     }
 
-    const updated: Project = {
+    return {
       ...current,
       name: nextName,
       speakableAlias: nextAlias,
@@ -501,45 +532,37 @@ export class ProjectsService {
           ? current.currentStageId
           : (getMethodology(methodologyId)?.stages[0]?.id ?? 'idea'),
     };
-    projects[index] = updated;
-    await this.store.writeAll(projects);
-    return normalize(updated);
   }
 
   async setStageByIdOrSlug(idOrSlug: string, dto: SetProjectStageDto): Promise<Project> {
     const stageId = dto.stageId?.trim();
     if (!stageId) throw new BadRequestException('stageId é obrigatório');
 
-    const projects = await this.store.readAll();
-    const index = projects.findIndex(
+    const updated = await this.mutateProject(
       (item) => item.id === idOrSlug || item.slug === idOrSlug,
+      (current) => {
+        const stage = getStage(current.methodologyId, stageId);
+        if (!stage) {
+          throw new BadRequestException(
+            `Etapa “${stageId}” não existe na metodologia ${current.methodologyId}.`,
+          );
+        }
+        if (current.currentStageId === stageId) return current;
+        return {
+          ...current,
+          currentStageId: stageId,
+          stageHistory: [
+            ...current.stageHistory,
+            {
+              stageId,
+              enteredAt: new Date().toISOString(),
+              approvedBy: dto.fromSuggestion ? 'inferred_confirmed' : 'user',
+            },
+          ],
+        };
+      },
     );
-    if (index < 0) throw new NotFoundException('Projeto não encontrado');
-
-    const current = normalize(projects[index]);
-    const stage = getStage(current.methodologyId, stageId);
-    if (!stage) {
-      throw new BadRequestException(
-        `Etapa “${stageId}” não existe na metodologia ${current.methodologyId}.`,
-      );
-    }
-    if (current.currentStageId === stageId) return current;
-
-    const now = new Date().toISOString();
-    const updated: Project = {
-      ...current,
-      currentStageId: stageId,
-      stageHistory: [
-        ...current.stageHistory,
-        {
-          stageId,
-          enteredAt: now,
-          approvedBy: dto.fromSuggestion ? 'inferred_confirmed' : 'user',
-        },
-      ],
-    };
-    projects[index] = updated;
-    await this.store.writeAll(projects);
+    if (!updated) throw new NotFoundException('Projeto não encontrado');
     return normalize(updated);
   }
 
@@ -554,18 +577,39 @@ export class ProjectsService {
     slug: string,
     providerSessionId: string | null,
   ): Promise<Project | null> {
-    const projects = await this.store.readAll();
-    const index = projects.findIndex((item) => item.slug === slug);
-    if (index < 0) return null;
+    return this.mutateProject(
+      (item) => item.slug === slug,
+      (current) => ({
+        ...current,
+        providerSessionId,
+        cursorAgentId: providerSessionId,
+      }),
+    );
+  }
 
-    const updated: Project = {
-      ...normalize(projects[index]),
-      providerSessionId,
-      cursorAgentId: providerSessionId,
-    };
-    projects[index] = updated;
-    await this.store.writeAll(projects);
-    return updated;
+  /**
+   * Pasta cujos arquivos a sessão vê: a do projeto ou a cópia isolada dela.
+   * Na dúvida falha, em vez de ler ou gravar na pasta errada.
+   */
+  private async resolveFilesRoot(
+    project: Project,
+    workSessionId?: string | null,
+  ): Promise<string> {
+    const id = workSessionId?.trim();
+    if (!id) return this.resolveExecutionPath(project);
+    const session = (await this.workSessions.readAll()).find(
+      (item) => item.id === id,
+    );
+    if (!session || session.projectSlug !== project.slug) {
+      throw new NotFoundException('Sessão não encontrada neste projeto');
+    }
+    if (!session.worktree) return this.resolveExecutionPath(project);
+    if (!(await isWorktreeOnDisk(session.worktree))) {
+      throw new ConflictException(
+        'A cópia isolada desta sessão não está no disco. Ela é recriada quando você enviar a próxima solicitação.',
+      );
+    }
+    return session.worktree.cwd;
   }
 
   private async findProjectOrThrow(idOrSlug: string): Promise<Project> {
@@ -582,7 +626,10 @@ export class ProjectsService {
    * Pastas pesadas (node_modules, .git, …) aparecem com profundidade 1.
    * `ignored` = paths cobertos pelo .gitignore (via `git check-ignore`).
    */
-  async listProjectTree(idOrSlug: string): Promise<{
+  async listProjectTree(
+    idOrSlug: string,
+    workSessionId?: string | null,
+  ): Promise<{
     files: string[];
     dirs: string[];
     ignored: string[];
@@ -590,7 +637,7 @@ export class ProjectsService {
     truncated: boolean;
   }> {
     const project = await this.findProjectOrThrow(idOrSlug);
-    const root = await this.resolveExecutionPath(project);
+    const root = await this.resolveFilesRoot(project, workSessionId);
     const files: string[] = [];
     const dirs: string[] = [];
     let truncated = false;
@@ -695,6 +742,7 @@ export class ProjectsService {
   async readProjectFile(
     idOrSlug: string,
     relativePath: string,
+    workSessionId?: string | null,
   ): Promise<{
     path: string;
     content: string;
@@ -702,7 +750,7 @@ export class ProjectsService {
     size: number;
   }> {
     const project = await this.findProjectOrThrow(idOrSlug);
-    const root = await this.resolveExecutionPath(project);
+    const root = await this.resolveFilesRoot(project, workSessionId);
     const { absolute, cleaned } = resolveSafeProjectFilePath(
       root,
       relativePath,
@@ -745,9 +793,10 @@ export class ProjectsService {
   async writeProjectFile(
     idOrSlug: string,
     dto: WriteProjectFileDto,
+    workSessionId?: string | null,
   ): Promise<{ path: string; size: number }> {
     const project = await this.findProjectOrThrow(idOrSlug);
-    const root = await this.resolveExecutionPath(project);
+    const root = await this.resolveFilesRoot(project, workSessionId);
     const { absolute, cleaned } = resolveSafeProjectFilePath(
       root,
       dto?.path ?? '',
@@ -792,11 +841,12 @@ export class ProjectsService {
   }
 
   async remove(id: string): Promise<void> {
-    const projects = await this.store.readAll();
-    const next = projects.filter((item) => item.id !== id);
-    if (next.length === projects.length) {
-      throw new NotFoundException('Projeto não encontrado');
-    }
-    await this.store.writeAll(next);
+    await this.store.update((projects) => {
+      const next = projects.filter((item) => item.id !== id);
+      if (next.length === projects.length) {
+        throw new NotFoundException('Projeto não encontrado');
+      }
+      return next;
+    });
   }
 }

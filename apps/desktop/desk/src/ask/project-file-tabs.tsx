@@ -30,6 +30,7 @@ export const ProjectFileTabs = forwardRef<
   ProjectFileTabsHandle,
   {
     projectSlug: string;
+    workSessionId?: string | null;
     tabs: ProjectFileTab[];
     activePath: string;
     onSelectTab: (path: string) => void;
@@ -40,6 +41,7 @@ export const ProjectFileTabs = forwardRef<
 >(function ProjectFileTabs(
   {
     projectSlug,
+    workSessionId = null,
     tabs,
     activePath,
     onSelectTab,
@@ -169,6 +171,7 @@ export const ProjectFileTabs = forwardRef<
             >
               <ProjectFileView
                 projectSlug={projectSlug}
+                workSessionId={workSessionId}
                 path={tab.path}
                 startEditing={Boolean(tab.startEditing)}
                 editEpoch={tab.editEpoch ?? 0}

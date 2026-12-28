@@ -139,6 +139,8 @@ type FloatingComposerProps = {
     attachments: PendingAttachment[];
   }) => void | Promise<void>;
   busy?: boolean;
+  /** Projeto ocupado: avisa que o envio entra na fila. */
+  queueHint?: string | null;
   placeholder?: string;
   /** Pergunta conversacional dentro do mesmo bloco do textarea. */
   ask?: ComposerAsk | null;
@@ -147,6 +149,8 @@ type FloatingComposerProps = {
   onOpenProjectFile?: (path: string) => void;
   /** Projeto ativo — lista arquivos no menu @. */
   projectSlug?: string | null;
+  /** Sessão cuja pasta (projeto ou cópia isolada) alimenta o menu @. */
+  workSessionId?: string | null;
   /** `dock`: rodapé da lateral. `centered`: centralizado na mesa (Construir). */
   variant?: "dock" | "centered";
 };
@@ -157,11 +161,13 @@ export function FloatingComposer({
   onChange: persistDraft,
   onSubmit,
   busy = false,
+  queueHint = null,
   placeholder,
   ask = null,
   onAskHint,
   onOpenProjectFile,
   projectSlug = null,
+  workSessionId = null,
   variant = "dock",
 }: FloatingComposerProps) {
   const fileInputId = useId();
@@ -242,7 +248,7 @@ export function FloatingComposer({
     treeLoadedFor.current = null;
     setProjectFiles([]);
     setTreeError(null);
-  }, [projectSlug]);
+  }, [projectSlug, workSessionId]);
 
   async function ensureProjectTree() {
     const slug = projectSlug?.trim() || null;
@@ -255,7 +261,7 @@ export function FloatingComposer({
     setTreeLoading(true);
     setTreeError(null);
     try {
-      const tree = await getProjectTree(slug);
+      const tree = await getProjectTree(slug, workSessionId);
       setProjectFiles(tree.files);
       treeLoadedFor.current = slug;
     } catch (err) {
@@ -453,7 +459,7 @@ export function FloatingComposer({
 
     setAttaching(true);
     try {
-      const file = await getProjectFile(slug, filePath);
+      const file = await getProjectFile(slug, filePath, workSessionId);
       const contentBase64 = utf8ToBase64(file.content);
       const name = filePath.split("/").pop() || filePath;
       setAttachments((prev) => [
@@ -684,6 +690,12 @@ export function FloatingComposer({
     !attaching &&
     (value.trim().length > 0 || attachments.length > 0);
 
+  const sendLabel = busy
+    ? "Trabalhando…"
+    : queueHint && !ask?.message
+      ? "Enviar para a fila"
+      : "Enviar solicitação";
+
   const shellClass =
     variant === "centered"
       ? "shrink-0 py-3 pl-8 pr-20 sm:px-12 lg:px-16"
@@ -828,6 +840,15 @@ export function FloatingComposer({
                 </ul>
               ) : null}
             </div>
+          ) : null}
+
+          {queueHint && !ask?.message ? (
+            <p
+              role="status"
+              className="border-b border-line px-3 py-2 text-[12px] leading-snug text-fg-muted"
+            >
+              {queueHint}
+            </p>
           ) : null}
 
           {attachments.length > 0 ? (
@@ -990,8 +1011,8 @@ export function FloatingComposer({
               <button
                 type="submit"
                 disabled={!canSend}
-                title={busy ? "Trabalhando…" : "Enviar solicitação"}
-                aria-label={busy ? "Trabalhando…" : "Enviar solicitação"}
+                title={sendLabel}
+                aria-label={sendLabel}
                 aria-busy={busy || undefined}
                 className={`flex items-center justify-center overflow-hidden rounded-lg shadow-card transition disabled:cursor-default ${
                   busy

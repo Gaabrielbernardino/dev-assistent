@@ -56,6 +56,18 @@ export function PlusIcon() {
   );
 }
 
+/** Ramificação: sessão que trabalha numa cópia isolada. */
+export function IsolatedIcon() {
+  return (
+    <Glyph>
+      <circle cx="4.5" cy="3.5" r="1.5" />
+      <circle cx="4.5" cy="12.5" r="1.5" />
+      <circle cx="11.5" cy="8" r="1.5" />
+      <path d="M4.5 5v6M4.5 8H10" />
+    </Glyph>
+  );
+}
+
 export function CloseIcon() {
   return (
     <Glyph>

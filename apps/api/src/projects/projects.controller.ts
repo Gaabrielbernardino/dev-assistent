@@ -46,16 +46,19 @@ export class ProjectsController {
     return this.projectsService.cloneFromRemote(body);
   }
 
-  /** Árvore de arquivos do projeto (caminhos relativos). */
+  /** Árvore de arquivos do projeto ou da cópia isolada da sessão. */
   @Get(':id/tree')
-  listTree(@Param('id') id: string): Promise<{
+  listTree(
+    @Param('id') id: string,
+    @Query('workSessionId') workSessionId?: string,
+  ): Promise<{
     files: string[];
     dirs: string[];
     ignored: string[];
     total: number;
     truncated: boolean;
   }> {
-    return this.projectsService.listProjectTree(id);
+    return this.projectsService.listProjectTree(id, workSessionId);
   }
 
   /** Conteúdo de arquivo do projeto (caminho relativo). */
@@ -63,13 +66,18 @@ export class ProjectsController {
   readFile(
     @Param('id') id: string,
     @Query('path') filePath?: string,
+    @Query('workSessionId') workSessionId?: string,
   ): Promise<{
     path: string;
     content: string;
     truncated: boolean;
     size: number;
   }> {
-    return this.projectsService.readProjectFile(id, filePath ?? '');
+    return this.projectsService.readProjectFile(
+      id,
+      filePath ?? '',
+      workSessionId,
+    );
   }
 
   /** Grava arquivo de texto no disco do projeto (cria se não existir). */
@@ -77,8 +85,13 @@ export class ProjectsController {
   writeFile(
     @Param('id') id: string,
     @Body() body: WriteProjectFileDto,
+    @Query('workSessionId') workSessionId?: string,
   ): Promise<{ path: string; size: number }> {
-    return this.projectsService.writeProjectFile(id, body ?? { path: '', content: '' });
+    return this.projectsService.writeProjectFile(
+      id,
+      body ?? { path: '', content: '' },
+      workSessionId,
+    );
   }
 
   @Get(':id')

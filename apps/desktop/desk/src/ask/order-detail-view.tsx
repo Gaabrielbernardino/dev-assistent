@@ -15,6 +15,8 @@ import {
   providerIconSrc,
 } from "./agent-icons";
 import { AgentUsagePanel } from "./agent-usage-ui";
+import type { QueueInfo } from "./project-activity";
+import { QueuedOrderCard } from "./queued-order-card";
 import { SubAgentsPanel } from "./sub-agents-panel";
 import { LoadingLabel } from "./loading-ui";
 import {
@@ -232,6 +234,9 @@ export type OrderDetailViewProps = {
   busy: boolean;
   canRetry: boolean;
   canUndo: boolean;
+  /** Por que não dá para desfazer agora (agente rodando, decisão pendente). */
+  undoBlockedReason: string | null;
+  queueInfo: QueueInfo | null;
   summaryCopied: boolean;
   stageAsk: StageAskProgress | null;
   confirmProjectSlug: string;
@@ -248,6 +253,8 @@ export type OrderDetailViewProps = {
   onReopenDecision: () => void;
   onCopySummary: () => void;
   onFollowUp: (utterance: string, orderId: string) => void;
+  onOpenQueueBlocker: () => void;
+  onLeaveQueue: (order: Order) => void;
   onOpenProjectFile: (path: string) => void;
 };
 
@@ -258,6 +265,8 @@ export const OrderDetailView = memo(function OrderDetailView({
   busy,
   canRetry,
   canUndo,
+  undoBlockedReason,
+  queueInfo,
   summaryCopied,
   stageAsk,
   confirmProjectSlug,
@@ -274,8 +283,11 @@ export const OrderDetailView = memo(function OrderDetailView({
   onReopenDecision,
   onCopySummary,
   onFollowUp,
+  onOpenQueueBlocker,
+  onLeaveQueue,
   onOpenProjectFile,
 }: OrderDetailViewProps) {
+  const queued = order.status === "accepted_stub" && Boolean(order.queuedAt);
   return (
     <>
 {(conflictStatus?.files.length ?? 0) > 0 ? (
@@ -374,10 +386,13 @@ export const OrderDetailView = memo(function OrderDetailView({
         <button
           type="button"
           onClick={onUndo}
-          disabled={busy}
+          disabled={busy || Boolean(undoBlockedReason)}
           aria-busy={busy || undefined}
           className="ui-btn ui-btn-secondary ui-btn-sm"
-          title="Restaura o código ao estado de antes desta solicitação"
+          title={
+            undoBlockedReason ??
+            "Restaura o código ao estado de antes desta solicitação"
+          }
         >
           <LoadingLabel loading={busy} loadingText="Desfazendo…">
             <>
@@ -402,6 +417,7 @@ export const OrderDetailView = memo(function OrderDetailView({
         <span className="min-w-0">{order.message}</span>
       </p>
     ) : order.message &&
+    !queued &&
     order.status !== "rejected" &&
     order.status !== "running" &&
     order.status !== "failed" &&
@@ -410,6 +426,15 @@ export const OrderDetailView = memo(function OrderDetailView({
         <InfoIcon />
         <span className="min-w-0">{order.message}</span>
       </p>
+    ) : null}
+
+    {queued ? (
+      <QueuedOrderCard
+        info={queueInfo}
+        busy={busy}
+        onOpenBlocker={onOpenQueueBlocker}
+        onLeaveQueue={() => onLeaveQueue(order)}
+      />
     ) : null}
 
     <OrderOutcomeHint order={order} />

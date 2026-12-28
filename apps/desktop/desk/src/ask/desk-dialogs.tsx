@@ -1,5 +1,5 @@
 import { memo } from "react";
-import type { Order, Project } from "@/lib/api";
+import type { Order, Project, WorktreeWork } from "@/lib/api";
 import { AuthCodeDialog } from "@/components/AuthCodeDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DecisionDialog } from "@/components/DecisionDialog";
@@ -27,6 +27,8 @@ export type DeskDialogsProps = {
   onDismissDecision: () => void;
   // Remover sessão
   sessionToRemoveTitle: string | null;
+  /** Trabalho que só existe na cópia isolada da sessão a remover. */
+  sessionToRemoveWork: WorktreeWork | null;
   onConfirmRemoveSession: () => void;
   onCancelRemoveSession: () => void;
   // Código de autenticação do login
@@ -38,6 +40,28 @@ export type DeskDialogsProps = {
   onSubmitAuthCode: () => void;
   onCancelAuthCode: () => void;
 };
+
+function hasWork(work: WorktreeWork | null): work is WorktreeWork {
+  return Boolean(work && (work.files > 0 || work.commits > 0));
+}
+
+function removeSessionDescription(work: WorktreeWork | null): string {
+  const base =
+    "O histórico das solicitações permanece; o contexto do agente desta aba deixa de ser usado.";
+  if (!work) return base;
+  if (!hasWork(work)) {
+    return `A cópia isolada desta sessão também será apagada; não há trabalho pendente nela. ${base}`;
+  }
+  const parts = [
+    work.files > 0
+      ? `${work.files} ${work.files === 1 ? "arquivo sem commit" : "arquivos sem commit"}`
+      : null,
+    work.commits > 0
+      ? `${work.commits} ${work.commits === 1 ? "commit" : "commits"}`
+      : null,
+  ].filter(Boolean);
+  return `A cópia isolada desta sessão será apagada, com ${parts.join(" e ")} que não estão em nenhum outro lugar. O git guarda uma referência de recuperação em refs/dev-assistent/removed.`;
+}
 
 export const DeskDialogs = memo(function DeskDialogs({
   busy,
@@ -56,6 +80,7 @@ export const DeskDialogs = memo(function DeskDialogs({
   onReject,
   onDismissDecision,
   sessionToRemoveTitle,
+  sessionToRemoveWork,
   onConfirmRemoveSession,
   onCancelRemoveSession,
   loginLabel,
@@ -116,8 +141,12 @@ export const DeskDialogs = memo(function DeskDialogs({
             ? `Remover a sessão “${sessionToRemoveTitle}”?`
             : "Remover sessão?"
         }
-        description="O histórico das solicitações permanece; o contexto do agente desta aba deixa de ser usado."
-        confirmLabel="Remover sessão"
+        description={removeSessionDescription(sessionToRemoveWork)}
+        confirmLabel={
+          hasWork(sessionToRemoveWork)
+            ? "Descartar e remover"
+            : "Remover sessão"
+        }
         cancelLabel="Cancelar"
         busy={busy}
         busyLabel="Removendo…"

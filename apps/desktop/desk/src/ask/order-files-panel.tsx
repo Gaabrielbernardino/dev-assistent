@@ -57,6 +57,7 @@ function toTreeFiles(
 export function OrderFilesPanel({
   order = null,
   projectSlug,
+  workSessionId = null,
   selectedPath = null,
   onSelectPath,
   onOpenProjectFile,
@@ -66,6 +67,8 @@ export function OrderFilesPanel({
 }: {
   order?: Order | null;
   projectSlug?: string | null;
+  /** Sessão cuja pasta (projeto ou cópia isolada) aparece na aba Projeto. */
+  workSessionId?: string | null;
   selectedPath?: string | null;
   /** Solicitação: abre diff do order. */
   onSelectPath?: (path: string | null) => void;
@@ -158,7 +161,7 @@ export function OrderFilesPanel({
     if (tab !== "project" || !slug) return;
     let cancelled = false;
     setTreeLoading(true);
-    void getProjectTree(slug)
+    void getProjectTree(slug, workSessionId)
       .then((next) => {
         if (cancelled) return;
         setTree(next);
@@ -176,7 +179,7 @@ export function OrderFilesPanel({
     return () => {
       cancelled = true;
     };
-  }, [tab, slug, refreshKey]);
+  }, [tab, slug, workSessionId, refreshKey]);
 
   const touched = touchedFilesFromActivity(activity, 12);
   const files = changes?.available ? changes.files : [];

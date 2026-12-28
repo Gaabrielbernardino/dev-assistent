@@ -38,10 +38,13 @@ function BranchIcon({ className }: { className?: string }) {
 export function BranchPicker({
   currentBranch,
   disabled,
+  disabledReason,
   onChange,
 }: {
   currentBranch: string | null | undefined;
   disabled?: boolean;
+  /** Explica o bloqueio no tooltip. */
+  disabledReason?: string | null;
   onChange: (branch: string) => void | Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
@@ -226,7 +229,9 @@ export function BranchPicker({
         aria-controls={listId}
         onClick={() => setOpen((prev) => !prev)}
         title={
-          currentBranch
+          disabledReason
+            ? disabledReason
+            : currentBranch
             ? `Branch atual: ${currentBranch}`
             : "Escolher branch do projeto"
         }

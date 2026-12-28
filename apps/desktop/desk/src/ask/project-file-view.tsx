@@ -4,6 +4,7 @@ import { CodeEditor } from "./code-editor";
 
 export function ProjectFileView({
   projectSlug,
+  workSessionId = null,
   path,
   onClose,
   onShowDiff,
@@ -17,6 +18,8 @@ export function ProjectFileView({
   registerCloseHandler,
 }: {
   projectSlug: string;
+  /** Sessão cuja pasta (projeto ou cópia isolada) é lida e gravada. */
+  workSessionId?: string | null;
   path: string;
   onClose: () => void;
   /** Volta para o diff da solicitação (quando aberto a partir do painel Arquivos). */
@@ -34,6 +37,11 @@ export function ProjectFileView({
   /** Expõe o fechamento com confirmação de dirty (abas). */
   registerCloseHandler?: (close: (() => void) | null) => void;
 }) {
+  // Fora das deps: trocar entre sessões da mesma pasta não descarta a edição.
+  // Quando a pasta muda, o pai remonta este componente pela `key`.
+  const workSessionIdRef = useRef(workSessionId);
+  workSessionIdRef.current = workSessionId;
+
   const [content, setContent] = useState<string>("");
   const [baseline, setBaseline] = useState<string>("");
   const [truncated, setTruncated] = useState(false);
@@ -56,7 +64,7 @@ export function ProjectFileView({
     setContent("");
     setBaseline("");
     setTruncated(false);
-    void getProjectFile(projectSlug, path)
+    void getProjectFile(projectSlug, path, workSessionIdRef.current)
       .then((file) => {
         if (cancelled) return;
         setContent(file.content);
@@ -131,7 +139,7 @@ export function ProjectFileView({
     setSaveError(null);
     setSavedFlash(false);
     try {
-      await putProjectFile(projectSlug, path, next);
+      await putProjectFile(projectSlug, path, next, workSessionIdRef.current);
       setBaseline(next);
       onSaved?.();
       if (onShowDiff) {

@@ -1,9 +1,8 @@
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { copyFile, rm, stat } from 'node:fs/promises';
-import os from 'node:os';
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { withTemporaryIndex } from './git-temp-index.js';
 import { isGitRepo } from './git-undo.js';
 
 const execFileAsync = promisify(execFile);
@@ -126,18 +125,7 @@ export async function captureWorktreeTree(
 ): Promise<string | null> {
   if (!(await isGitRepo(cwd))) return null;
 
-  const indexPath = await git(cwd, ['rev-parse', '--git-path', 'index']);
-  const tmpIndex = path.join(
-    os.tmpdir(),
-    `dev-assistent-index-${randomUUID()}`,
-  );
-  try {
-    if (indexPath.code === 0 && indexPath.stdout.trim()) {
-      const real = path.resolve(cwd, indexPath.stdout.trim());
-      // Copiar o index reaproveita o cache de stat (add -A fica rápido).
-      await copyFile(real, tmpIndex).catch(() => undefined);
-    }
-    const env = { GIT_INDEX_FILE: tmpIndex };
+  return withTemporaryIndex(cwd, async (env) => {
     const add = await git(cwd, ['add', '-A'], env);
     if (add.code !== 0) return null;
 
@@ -147,19 +135,14 @@ export async function captureWorktreeTree(
     );
     for (let i = 0; i < ignored.length; i += IGNORED_ADD_BATCH) {
       const batch = ignored.slice(i, i + IGNORED_ADD_BATCH);
-      const forced = await git(cwd, ['add', '-f', '--', ...batch], env);
-      if (forced.code !== 0) {
-        // Um path problemático não deve derrubar o snapshot inteiro.
-        continue;
-      }
+      // Um path problemático não deve derrubar o snapshot inteiro.
+      await git(cwd, ['add', '-f', '--', ...batch], env);
     }
 
     const tree = await git(cwd, ['write-tree'], env);
     const sha = tree.stdout.trim();
     return tree.code === 0 && sha ? sha : null;
-  } finally {
-    await rm(tmpIndex, { force: true }).catch(() => undefined);
-  }
+  });
 }
 
 function statusFromLetter(letter: string): ChangedFileStatus {

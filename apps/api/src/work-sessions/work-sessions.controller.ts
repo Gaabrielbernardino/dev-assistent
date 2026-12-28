@@ -9,6 +9,10 @@ import {
   Query,
 } from '@nestjs/common';
 import type {
+  WorktreeIntegration,
+  WorktreeWork,
+} from '../agent/git-worktrees.js';
+import type {
   CreateWorkSessionDto,
   WorkSession,
 } from './work-session.types.js';
@@ -58,10 +62,39 @@ export class WorkSessionsController {
     return this.workSessionsService.activate(id);
   }
 
+  /** Trabalho que só existe na cópia isolada (para avisar antes de remover). */
+  @Get(':id/worktree-work')
+  async worktreeWork(
+    @Param('id') id: string,
+  ): Promise<{ work: WorktreeWork | null }> {
+    return { work: await this.workSessionsService.worktreeWork(id) };
+  }
+
+  /** Simulação do merge: arquivos, conflitos e o que impede integrar. */
+  @Get(':id/integration')
+  integrationPreview(@Param('id') id: string): Promise<WorktreeIntegration> {
+    return this.workSessionsService.integrationPreview(id);
+  }
+
+  /** Só chamado depois da confirmação do usuário na mesa. */
+  @Post(':id/integrate')
+  integrate(
+    @Param('id') id: string,
+    @Body() body: { message?: string },
+  ): Promise<{ targetBranch: string; files: number }> {
+    return this.workSessionsService.integrate(id, body?.message ?? '');
+  }
+
+  /** `discard=1`: descarta o trabalho que só existe na cópia isolada. */
   @Delete(':id')
   remove(
     @Param('id') id: string,
-  ): Promise<{ ok: true; activatedId: string | null }> {
-    return this.workSessionsService.remove(id);
+    @Query('discard') discard?: string,
+  ): Promise<{
+    ok: true;
+    activatedId: string | null;
+    recoveryRefs: string[];
+  }> {
+    return this.workSessionsService.remove(id, { discard: discard === '1' });
   }
 }

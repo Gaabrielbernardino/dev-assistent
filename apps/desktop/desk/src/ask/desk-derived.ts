@@ -12,6 +12,9 @@ export function computeStageHint(busy: boolean, order: Order | null): string {
     // Só a fase/status do agente — nunca `detail` (arquivos, JSON bruto).
     return headerStatus(order.agentProgress);
   }
+  if (order?.status === "accepted_stub" && order.queuedAt) {
+    return "Na fila — começa sozinha quando o projeto ficar livre.";
+  }
   if (order?.status === "needs_confirmation") {
     return (
       order.confirmationPrompt?.trim() ||

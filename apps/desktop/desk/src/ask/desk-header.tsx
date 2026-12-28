@@ -39,6 +39,8 @@ export type DeskHeaderProps = {
   attentionCount: number;
   runningCount: number;
   deskLocked: boolean;
+  /** Agente rodando em qualquer sessão do projeto: branch não pode mudar. */
+  branchLockedReason: string | null;
   agentBackends: AgentBackendStatus[];
   effectiveProvider: ComponentProps<typeof ProviderPicker>["selectedId"];
   agentBackendsRefreshing: boolean;
@@ -75,6 +77,7 @@ export const DeskHeader = memo(function DeskHeader({
   attentionCount,
   runningCount,
   deskLocked,
+  branchLockedReason,
   agentBackends,
   effectiveProvider,
   agentBackendsRefreshing,
@@ -255,7 +258,8 @@ export const DeskHeader = memo(function DeskHeader({
           {session?.active && session.activeProjectSlug ? (
             <BranchPicker
               currentBranch={session.activeBranch}
-              disabled={deskLocked}
+              disabled={deskLocked || Boolean(branchLockedReason)}
+              disabledReason={branchLockedReason}
               onChange={onBranchChange}
             />
           ) : null}

@@ -98,8 +98,14 @@ export type ProjectFileContent = {
   size: number;
 };
 
-export function getProjectFile(projectIdOrSlug: string, filePath: string) {
+/** `workSessionId`: a API usa a cópia isolada quando a sessão tem uma. */
+export function getProjectFile(
+  projectIdOrSlug: string,
+  filePath: string,
+  workSessionId?: string | null,
+) {
   const q = new URLSearchParams({ path: filePath });
+  if (workSessionId) q.set("workSessionId", workSessionId);
   return request<ProjectFileContent>(
     `/projects/${encodeURIComponent(projectIdOrSlug)}/files?${q}`,
   );
@@ -113,9 +119,18 @@ export type ProjectTree = {
   truncated: boolean;
 };
 
-export function getProjectTree(projectIdOrSlug: string) {
+function workSessionQuery(workSessionId?: string | null): string {
+  return workSessionId
+    ? `?workSessionId=${encodeURIComponent(workSessionId)}`
+    : "";
+}
+
+export function getProjectTree(
+  projectIdOrSlug: string,
+  workSessionId?: string | null,
+) {
   return request<ProjectTree>(
-    `/projects/${encodeURIComponent(projectIdOrSlug)}/tree`,
+    `/projects/${encodeURIComponent(projectIdOrSlug)}/tree${workSessionQuery(workSessionId)}`,
   );
 }
 
@@ -128,9 +143,10 @@ export function putProjectFile(
   projectIdOrSlug: string,
   filePath: string,
   content: string,
+  workSessionId?: string | null,
 ) {
   return request<ProjectFileWriteResult>(
-    `/projects/${encodeURIComponent(projectIdOrSlug)}/files`,
+    `/projects/${encodeURIComponent(projectIdOrSlug)}/files${workSessionQuery(workSessionId)}`,
     {
       method: "PUT",
       body: JSON.stringify({ path: filePath, content }),
@@ -363,6 +379,8 @@ export type Order = {
   /** Solicitação criado pelo failover automático de cota/auth. */
   quotaFailover?: boolean;
   gitBranch?: string | null;
+  /** Cópia isolada onde rodou; null = pasta do projeto. */
+  worktreePath?: string | null;
   deferredUntil?: string | null;
   deferReason?: string | null;
   confirmationPrompt: string | null;
@@ -384,6 +402,8 @@ export type Order = {
   agentUsage?: OrderAgentUsage | null;
   /** Sub-agents read-only (research/review) acionados pelo agente. */
   subAgents?: OrderSubAgentRun[];
+  /** Entrou na fila do projeto; só existe com status accepted_stub. */
+  queuedAt?: string | null;
   executionStartedAt?: string | null;
   /** Snapshot do modelo desta solicitação (Detalhes após failover). */
   modelSelection?: ModelSelection | null;
@@ -411,6 +431,14 @@ export type WorkSession = {
   cursorAgentId: string | null;
   /** Resumo acumulado da sessão (continuidade do harness). */
   contextSummary?: string | null;
+  /** Cópia isolada (git worktree); null = trabalha na pasta do projeto. */
+  worktree?: {
+    path: string;
+    cwd: string;
+    branch: string;
+    baseBranch: string | null;
+    uncommittedAtCreation: number;
+  } | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -766,6 +794,8 @@ export function listWorkSessions(projectSlug?: string) {
 export function createWorkSession(input: {
   projectSlug: string;
   title?: string;
+  /** Trabalha numa cópia isolada do projeto, em paralelo com as outras sessões. */
+  isolated?: boolean;
 }) {
   return request<WorkSession>("/work-sessions", {
     method: "POST",
@@ -794,11 +824,47 @@ export function activateWorkSession(id: string) {
   });
 }
 
-export function deleteWorkSession(id: string) {
-  return request<{ ok: true; activatedId: string | null }>(
-    `/work-sessions/${id}`,
-    { method: "DELETE" },
+/** Trabalho que só existe na cópia isolada; null = a sessão não tem cópia própria. */
+export type WorktreeWork = { files: number; commits: number };
+
+export function getWorktreeWork(id: string) {
+  return request<{ work: WorktreeWork | null }>(
+    `/work-sessions/${id}/worktree-work`,
   );
+}
+
+export type WorktreeIntegration = {
+  branch: string;
+  targetBranch: string | null;
+  baseBranch: string | null;
+  files: string[];
+  uncommitted: number;
+  conflicts: string[];
+  blockers: string[];
+};
+
+export function getWorktreeIntegration(id: string) {
+  return request<WorktreeIntegration>(`/work-sessions/${id}/integration`);
+}
+
+export function integrateWorktree(id: string, message: string) {
+  return request<{ targetBranch: string; files: number }>(
+    `/work-sessions/${id}/integrate`,
+    { method: "POST", body: JSON.stringify({ message }) },
+  );
+}
+
+export function deleteWorkSession(
+  id: string,
+  options: { discard?: boolean } = {},
+) {
+  return request<{
+    ok: true;
+    activatedId: string | null;
+    recoveryRefs: string[];
+  }>(`/work-sessions/${id}${options.discard ? "?discard=1" : ""}`, {
+    method: "DELETE",
+  });
 }
 
 export function getOrder(id: string) {
@@ -996,6 +1062,33 @@ export function getReliabilityMetrics(filters?: {
 
 export function undoOrder(id: string) {
   return request<Order>(`/orders/${id}/undo`, { method: "POST" });
+}
+
+export type ProjectActivityItem = {
+  orderId: string;
+  title: string;
+  projectSlug: string | null;
+  workSessionId: string | null;
+};
+
+export type ProjectActivity = {
+  /** decision = diff amplo esperando manter/desfazer; segura a fila. */
+  current: (ProjectActivityItem & { kind: "running" | "decision" }) | null;
+  queue: ProjectActivityItem[];
+  /** Ativas em outras pastas do projeto; não seguram esta fila. */
+  parallel: (ProjectActivityItem & {
+    kind: "running" | "decision" | "queued";
+  })[];
+};
+
+/** Quem está usando a pasta da sessão, a fila e o que roda em paralelo. */
+export function getProjectActivity(
+  projectSlug: string,
+  workSessionId?: string | null,
+) {
+  const q = new URLSearchParams({ projectSlug });
+  if (workSessionId) q.set("workSessionId", workSessionId);
+  return request<ProjectActivity>(`/orders/activity?${q}`);
 }
 
 export function listOrders(filters?: {

@@ -1,4 +1,5 @@
 import type { AgentBackendId } from '../agent/backend.js';
+import type { SessionWorktree } from '../agent/git-worktrees.js';
 
 export type WorkSession = {
   id: string;
@@ -17,6 +18,11 @@ export type WorkSession = {
    * Atualizado a cada solicitação `done`; handoff em create; null após reset.
    */
   contextSummary: string | null;
+  /**
+   * Cópia isolada do projeto: a sessão roda em paralelo com as outras.
+   * null = trabalha direto na pasta do projeto (com fila).
+   */
+  worktree?: SessionWorktree | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -29,4 +35,9 @@ export type CreateWorkSessionDto = {
    * reset-context passa false para zerar de verdade.
    */
   inheritContext?: boolean;
+  /**
+   * Trabalha numa cópia isolada (git worktree). Começa sem o resumo da sessão
+   * ativa, que descreve arquivos que podem não existir na cópia.
+   */
+  isolated?: boolean;
 };

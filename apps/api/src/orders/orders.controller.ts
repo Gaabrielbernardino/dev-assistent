@@ -17,6 +17,7 @@ import type {
   Order,
   OrderChanges,
   OrderInbox,
+  ProjectActivity,
 } from './order.types.js';
 import type { AuditTrailExport } from './audit-export.js';
 import type { ReliabilityMetrics } from '../metrics/reliability.js';
@@ -109,6 +110,18 @@ export class OrdersController {
     @Body() body: { url?: string },
   ): Promise<CreateOrderAttachmentDto & { size: number; url: string }> {
     return fetchUrlAsAttachment(body?.url ?? '');
+  }
+
+  /** Quem está usando a pasta da sessão, a fila de espera e o que roda em paralelo. */
+  @Get('activity')
+  activity(
+    @Query('projectSlug') projectSlug?: string,
+    @Query('workSessionId') workSessionId?: string,
+  ): Promise<ProjectActivity> {
+    return this.ordersService.projectActivity(
+      projectSlug?.trim() ?? '',
+      workSessionId?.trim() || null,
+    );
   }
 
   @Get(':id')
