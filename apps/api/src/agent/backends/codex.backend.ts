@@ -19,7 +19,7 @@ import {
 const CHATGPT_MODEL_BLOCKED =
   /not supported when using Codex with a ChatGPT account/i;
 
-async function config(): Promise<CliBackendConfig> {
+export async function codexCliConfig(): Promise<CliBackendConfig> {
   const sandbox =
     process.env.CODEX_SANDBOX?.trim() ||
     (cliSkipPermissionsEnabled()
@@ -208,7 +208,7 @@ export const codexBackend: AgentBackend = {
   enforcesReadOnly: true,
 
   async run(orderId, input) {
-    const cfg = await config();
+    const cfg = await codexCliConfig();
     const first = await runCliBackend(orderId, input, cfg);
     if (
       first.ok ||
@@ -240,7 +240,7 @@ export const codexBackend: AgentBackend = {
         params: input.modelSelection?.params,
       },
     };
-    const second = await runCliBackend(orderId, retryInput, await config());
+    const second = await runCliBackend(orderId, retryInput, await codexCliConfig());
     if (!second.ok) return second;
 
     const note =

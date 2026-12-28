@@ -7,6 +7,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentBackendId } from '../backend.js';
+import { invalidateOllamaProbe, probeOllama } from '../ollama-client.js';
 import { resolveBin } from './cli-process.js';
 import {
   AGENT_INSTALL_INFO,
@@ -34,6 +35,7 @@ const authProbeCache = new Map<
 
 /** Invalida cache após login / mudança de bin / Atualizar. */
 export function invalidateCliAuthCache(id?: AgentBackendId): void {
+  if (!id || id === 'ollama') invalidateOllamaProbe();
   if (!id) {
     authProbeCache.clear();
     binResolveCache.clear();
@@ -485,6 +487,25 @@ async function probeBackend(
     configuredBinPath: stored.binPath,
     loginAction: null as AgentLoginAction | null,
   };
+
+  if (id === 'ollama') {
+    const { running, models } = await probeOllama();
+    const ready = models.length > 0;
+    let detail = `${models.length} modelo(s) local(is) disponível(is)`;
+    if (!running) {
+      detail = 'Ollama não respondeu nem pôde ser iniciado. Confira se está instalado e clique em Atualizar.';
+    } else if (models.length === 0) {
+      detail =
+        'Ollama no ar, mas sem modelo compatível (precisa aceitar ferramentas e ter 16 mil tokens de contexto ou mais).';
+    }
+    return {
+      ...base,
+      ready,
+      installed: ready,
+      resolvedBin: null,
+      detail,
+    };
+  }
 
   if (info.authMode === 'apiKey') {
     const key = await resolveProviderApiKey(id);

@@ -56,6 +56,7 @@ export type DeskHeaderProps = {
   onBranchChange: (branch: string) => void;
   onProviderChange: ComponentProps<typeof ProviderPicker>["onChange"];
   onRefreshBackends: () => void | Promise<void>;
+  onRefreshModels: () => void | Promise<void>;
   onAgentLogin: NonNullable<ComponentProps<typeof ProviderPicker>["onLogin"]>;
   onModelChange: ComponentProps<typeof ModelPicker>["onChange"];
   routingMode: RoutingMode;
@@ -91,6 +92,7 @@ export const DeskHeader = memo(function DeskHeader({
   onBranchChange,
   onProviderChange,
   onRefreshBackends,
+  onRefreshModels,
   onAgentLogin,
   onModelChange,
   routingMode,
@@ -289,6 +291,7 @@ export const DeskHeader = memo(function DeskHeader({
               label="Modelos"
               provider={effectiveProvider}
               locked={routingMode === "smart"}
+              onRefresh={onRefreshModels}
             />
           ) : null}
           <span aria-hidden className="ui-divider-v mx-0.5 hidden sm:block" />

@@ -13,7 +13,8 @@ export type AgentBackendId =
   | "cursor"
   | "antigravity"
   | "claude-code"
-  | "codex";
+  | "codex"
+  | "ollama";
 
 export type Project = {
   id: string;

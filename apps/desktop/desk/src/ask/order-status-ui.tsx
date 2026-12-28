@@ -25,6 +25,7 @@ const PROVIDER_LABEL: Record<AgentBackendId, string> = {
   antigravity: "Antigravity",
   "claude-code": "Claude Code",
   codex: "Codex",
+  ollama: "Ollama",
 };
 
 function providerLabel(
@@ -331,7 +332,8 @@ export function AgentRunningPanel({ order }: { order: Order }) {
           progress.toolName !== "claude-code" &&
           progress.toolName !== "cursor" &&
           progress.toolName !== "antigravity" &&
-          progress.toolName !== "codex" ? (
+          progress.toolName !== "codex" &&
+          progress.toolName !== "ollama" ? (
             <p className="mt-1 font-mono text-[11px] text-fg/40">
               ferramenta · {progress.toolName}
             </p>

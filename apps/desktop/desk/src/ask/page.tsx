@@ -1639,6 +1639,26 @@ function AskPageContent() {
   const effectiveProvider =
     agentProvider ?? session?.agentProvider ?? defaultAgentProvider;
 
+  const effectiveProviderRef = useRef(effectiveProvider);
+  effectiveProviderRef.current = effectiveProvider;
+
+  async function refreshAgentModels() {
+    const provider = effectiveProvider;
+    try {
+      const payload = await listAgentModels(provider);
+      // Trocou de agente durante a consulta: esta lista não vale mais.
+      if (effectiveProviderRef.current !== provider) return;
+      // Sem resposta ao vivo (ex.: Ollama fechado), mantém a lista anterior.
+      if (payload.source === "live") setAgentModels(payload.models);
+    } catch {
+      // Mantém a lista anterior.
+    }
+  }
+
+  const effectiveProviderReady = agentBackends.some(
+    (item) => item.id === effectiveProvider && item.ready,
+  );
+
   useEffect(() => {
     let cancelled = false;
     void listAgentModels(effectiveProvider)
@@ -1691,8 +1711,9 @@ function AskPageContent() {
       cancelled = true;
     };
     // modelSelection de propósito fora: só recarrega ao trocar de agente
+    // ou quando ele fica pronto (ex.: Ollama aberto depois da mesa)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveProvider]);
+  }, [effectiveProvider, effectiveProviderReady]);
 
   const showModelPicker = agentModels.length > 0;
 
@@ -2716,6 +2737,7 @@ function AskPageContent() {
   const onRefreshBackends = useStableCallback(() =>
     refreshAgentBackends({ fresh: true }),
   );
+  const onRefreshModels = useStableCallback(refreshAgentModels);
   const onProviderChangeStable = useStableCallback((next: AgentBackendId) => {
     void onProviderChange(next);
   });
@@ -2841,6 +2863,7 @@ function AskPageContent() {
         onBranchChange={onBranchChangeStable}
         onProviderChange={onProviderChangeStable}
         onRefreshBackends={onRefreshBackends}
+        onRefreshModels={onRefreshModels}
         onAgentLogin={onAgentLoginStable}
         onModelChange={onModelChangeStable}
         routingMode={session?.routingMode ?? "manual"}

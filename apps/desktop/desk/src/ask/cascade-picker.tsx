@@ -40,6 +40,8 @@ export function CascadePicker({
   disabled,
   footer,
   listClassName = "min-w-[13.5rem]",
+  onRefresh,
+  refreshOnOpen,
 }: {
   chip: ReactNode;
   chipTitle?: string;
@@ -49,9 +51,14 @@ export function CascadePicker({
   disabled?: boolean;
   footer?: ReactNode;
   listClassName?: string;
+  /** Mostra o botão “Atualizar” no topo da lista. */
+  onRefresh?: () => void | Promise<void>;
+  /** Também atualiza sozinho cada vez que a lista abre. */
+  refreshOnOpen?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [draftId, setDraftId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const rootRef = useRef<HTMLSpanElement | null>(null);
   const listId = useId();
 
@@ -65,6 +72,17 @@ export function CascadePicker({
   function close() {
     setOpen(false);
     setDraftId(null);
+  }
+
+  function refresh() {
+    if (!onRefresh || refreshing) return;
+    setRefreshing(true);
+    void Promise.resolve(onRefresh()).finally(() => setRefreshing(false));
+  }
+
+  function toggle() {
+    if (!open && refreshOnOpen) refresh();
+    setOpen(!open);
   }
 
   useEffect(() => {
@@ -116,7 +134,7 @@ export function CascadePicker({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listId}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={toggle}
         title={chipTitle}
         className={`inline-flex max-w-[16rem] items-center gap-1.5 ui-chip text-fg transition disabled:opacity-45 ${
           open ? "ui-chip-open" : "ui-chip-idle"
@@ -132,10 +150,20 @@ export function CascadePicker({
         >
           <div className="flex">
             <div className={`flex flex-col ${listClassName}`}>
-              <div className="px-3.5 pb-1.5 pt-3">
+              <div className="flex items-center justify-between gap-2 px-3.5 pb-1.5 pt-3">
                 <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-fg/40">
                   {heading}
                 </p>
+                {onRefresh ? (
+                  <button
+                    type="button"
+                    disabled={refreshing}
+                    className="rounded-md px-1.5 py-0.5 text-[11px] text-fg-muted transition hover:bg-[var(--glass-hover)] hover:text-fg disabled:opacity-55"
+                    onClick={refresh}
+                  >
+                    {refreshing ? "Atualizando…" : "Atualizar"}
+                  </button>
+                ) : null}
               </div>
               <ul
                 role="listbox"

@@ -72,6 +72,8 @@ export type OrderAgentProvider =
   | 'antigravity'
   | 'claude-code'
   | 'codex'
+  /** Modelos locais do Ollama. */
+  | 'ollama'
   /** Git/commit/push direto na mesa, sem CLI de coding agent. */
   | 'local'
   /** @deprecated removido do seletor; solicitações antigos podem ainda trazer. */

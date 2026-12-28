@@ -132,6 +132,7 @@ export function ModelPicker({
   label = "Modelos",
   provider = null,
   locked,
+  onRefresh,
 }: {
   models: CursorModelInfo[];
   selection: ModelSelection | null;
@@ -141,6 +142,7 @@ export function ModelPicker({
   provider?: AgentBackendId | null;
   /** Modo Inteligente: modelos bloqueados (espelham o roteador). */
   locked?: boolean;
+  onRefresh?: () => void | Promise<void>;
 }) {
   if (models.length === 0) return null;
 
@@ -203,6 +205,9 @@ export function ModelPicker({
       items={items}
       selectedId={selectedId}
       disabled={Boolean(disabled || locked)}
+      onRefresh={onRefresh}
+      // Só o Ollama: a consulta é local e rápida; os outros abrem CLI ou rede.
+      refreshOnOpen={provider === "ollama"}
       chipTitle={locked ? `Inteligente — último escolhido: ${summary}` : summary}
       chip={
         <>

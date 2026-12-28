@@ -7,7 +7,10 @@ import {
   type CursorModelInfo,
   type ModelSelection,
 } from './cursor-models.js';
-import { resolveBackendExecutable } from './backends/cli-status.js';
+import { probeOllama } from './ollama-client.js';
+import {
+  resolveBackendExecutable,
+} from './backends/cli-status.js';
 import { resolveBin } from './backends/cli-process.js';
 import { toSpawnableCli } from './backends/spawnable-cli.js';
 import { silentExecSpawnable } from './backends/silent-exec.js';
@@ -433,6 +436,14 @@ export async function listProviderModels(
   if (provider === 'antigravity') return listAntigravityModels();
   if (provider === 'claude-code') return listClaudeModels();
   if (provider === 'codex') return listCodexModels();
+  if (provider === 'ollama') {
+    const { running, models } = await probeOllama();
+    return {
+      provider,
+      models,
+      source: running ? 'live' : 'none',
+    };
+  }
   return { provider, models: [], source: 'none' };
 }
 

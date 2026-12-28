@@ -669,6 +669,11 @@ export async function listAccountUsage(): Promise<AccountUsageSnapshot> {
       if (status.id === 'claude-code') return usageForClaude(status);
       if (status.id === 'codex') return usageForCodex(status);
       if (status.id === 'cursor') return usageForCursor(status);
+      if (status.id === 'ollama') {
+        return baseFromStatus(status, {
+          planLabel: status.ready ? 'Local, sem cota' : 'Não configurado',
+        });
+      }
       return baseFromStatus(status, {});
     }),
   );

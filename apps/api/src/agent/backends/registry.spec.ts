@@ -21,6 +21,7 @@ describe('agent backend registry', () => {
         'antigravity',
         'claude-code',
         'codex',
+        'ollama',
       ]),
     );
     expect(ids).not.toContain('stub');

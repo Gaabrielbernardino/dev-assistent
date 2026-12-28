@@ -12,9 +12,10 @@ const PROVIDER_ICON: Record<AgentBackendId, string> = {
   antigravity: publicAsset("agent-icons/antigravity-color.svg"),
   "claude-code": publicAsset("agent-icons/claude-color.svg"),
   codex: publicAsset("agent-icons/codex-color.svg"),
+  ollama: publicAsset("agent-icons/ollama.svg"),
 };
 
-const MONOCHROME_ICON_SUFFIX = /(^|\/)(cursor|openai|grok)\.svg$/i;
+const MONOCHROME_ICON_SUFFIX = /(^|\/)(cursor|openai|grok|ollama)\.svg$/i;
 
 /** Ícone do executor (lista e chip). */
 export function providerIconSrc(id: AgentBackendId | null | undefined): string {
@@ -45,6 +46,8 @@ function defaultModelIconForProvider(
       return publicAsset("agent-icons/gemini-color.svg");
     case "cursor":
       return publicAsset("agent-icons/cursor.svg");
+    case "ollama":
+      return publicAsset("agent-icons/ollama.svg");
     default:
       return null;
   }

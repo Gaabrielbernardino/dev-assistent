@@ -7,13 +7,15 @@ export type AgentBackendId =
   | 'cursor'
   | 'antigravity'
   | 'claude-code'
-  | 'codex';
+  | 'codex'
+  | 'ollama';
 
 export const AGENT_BACKEND_IDS: AgentBackendId[] = [
   'cursor',
   'antigravity',
   'claude-code',
   'codex',
+  'ollama',
 ];
 
 export type AgentModelSelection = {

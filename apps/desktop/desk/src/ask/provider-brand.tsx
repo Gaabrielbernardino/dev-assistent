@@ -6,6 +6,7 @@ const LABEL: Record<AgentBackendId, string> = {
   antigravity: "Antigravity",
   "claude-code": "Claude Code",
   codex: "Codex",
+  ollama: "Ollama",
 };
 
 /** Ícone + nome em texto (mesmo padrão para todos). */

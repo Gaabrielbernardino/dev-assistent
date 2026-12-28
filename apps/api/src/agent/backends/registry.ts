@@ -8,12 +8,14 @@ import { antigravityBackend } from './antigravity.backend.js';
 import { claudeCodeBackend } from './claude-code.backend.js';
 import { codexBackend } from './codex.backend.js';
 import { cursorBackend } from './cursor.backend.js';
+import { ollamaBackend } from './ollama.backend.js';
 
 const backends: Record<AgentBackendId, AgentBackend> = {
   cursor: cursorBackend,
   antigravity: antigravityBackend,
   'claude-code': claudeCodeBackend,
   codex: codexBackend,
+  ollama: ollamaBackend,
 };
 
 export function listAgentBackends(): AgentBackendInfo[] {

@@ -2482,9 +2482,11 @@ export class OrdersService implements OnModuleInit {
         !result.ok &&
         !result.cancelled &&
         isAgentAuthError(null, result.summary);
+      // Modelo local nunca passa a solicitação sozinho para um agente na nuvem.
       const failoverHit =
         !result.ok &&
         !result.cancelled &&
+        (result.agentProvider ?? current.agentProvider) !== 'ollama' &&
         isProviderFailoverError(null, result.summary);
       const failedMessage = result.stalled
         ? 'Agente sem resposta — interrompido automaticamente.'

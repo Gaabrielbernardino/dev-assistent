@@ -32,6 +32,7 @@ const BACKEND_TOOL_IDS = new Set([
   "claude-code",
   "claude",
   "codex",
+  "ollama",
   "background",
 ]);
 

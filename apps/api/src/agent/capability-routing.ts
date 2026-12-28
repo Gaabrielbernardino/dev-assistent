@@ -43,6 +43,8 @@ export type RoutingInput = {
 
 /**
  * Preferência fixa por capability (MVP). Ajuste aqui — não por UI.
+ * `ollama` fica fora de propósito: modelo local só roda quando escolhido
+ * no chip ou pedido na solicitação, nunca por roteamento/failover.
  * Git e instalação de pacotes no composer seguem o mesmo caminho do agente.
  */
 export const CAPABILITY_PREFERENCE: Record<
@@ -63,6 +65,7 @@ const PROVIDER_LABEL: Record<AgentBackendId, string> = {
   cursor: 'Cursor',
   codex: 'Codex',
   antigravity: 'Antigravity',
+  ollama: 'Ollama',
 };
 
 const INTENT_CAPABILITY: Record<string, Capability> = {
@@ -184,6 +187,7 @@ const PIN_ORDER_RES: Array<{ re: RegExp; id: AgentBackendId }> = [
   { re: /\b(?:usa|use|usar|com|pelo|pela)\s+(?:o\s+|a\s+)?codex\b/, id: 'codex' },
   { re: /\b(?:usa|use|usar|com|pelo|pela)\s+(?:o\s+|a\s+)?cursor\b/, id: 'cursor' },
   { re: /\b(?:usa|use|usar|com|pelo|pela)\s+(?:o\s+|a\s+)?antigravity\b/, id: 'antigravity' },
+  { re: /\b(?:usa|use|usar|pelo)\s+(?:o\s+)?ollama\b/, id: 'ollama' },
 ];
 
 /** “usa o Codex nesta solicitação” → pin de solicitação. */

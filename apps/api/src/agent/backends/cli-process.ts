@@ -42,6 +42,8 @@ export type CliCommand = {
   command: string;
   args: string[];
   env?: NodeJS.ProcessEnv;
+  /** Texto enviado ao stdin (ex.: prompt que não pode passar pelo cmd.exe). */
+  stdin?: string;
 };
 
 /** Prompt do `-p`/`exec` + harness opcional para `--append-system-prompt`. */
@@ -242,7 +244,9 @@ export async function runCliBackend(
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    child.stdin.end();
+    // CLI que sai antes de ler tudo não pode derrubar a API com EPIPE.
+    child.stdin.on('error', () => {});
+    child.stdin.end(cmd.stdin);
   } catch (error) {
     const message =
       error instanceof Error ? error.message : 'Falha ao iniciar o processo';

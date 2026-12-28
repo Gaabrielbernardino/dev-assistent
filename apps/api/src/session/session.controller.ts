@@ -153,7 +153,7 @@ export class SessionController {
     const id = String(raw).trim().toLowerCase();
     if (!isAgentBackendId(id)) {
       throw new BadRequestException(
-        'Provider inválido. Use cursor, antigravity, claude-code ou codex.',
+        'Provider inválido. Use cursor, antigravity, claude-code, codex ou ollama.',
       );
     }
     return this.sessionService.setAgentProvider(id);

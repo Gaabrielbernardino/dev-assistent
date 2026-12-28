@@ -70,6 +70,7 @@ const PROVIDER_LABEL: Record<AgentBackendId, string> = {
   antigravity: "Antigravity",
   "claude-code": "Claude Code",
   codex: "Codex",
+  ollama: "Ollama",
 };
 
 function resolveTint(status: PlanStatus): string {

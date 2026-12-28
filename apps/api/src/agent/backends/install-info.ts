@@ -93,4 +93,19 @@ export const AGENT_INSTALL_INFO: Record<AgentBackendId, AgentInstallInfo> = {
     authMode: 'cli',
     loginHint: 'Rode `codex` uma vez no terminal para autenticar.',
   },
+  ollama: {
+    id: 'ollama',
+    label: 'Ollama',
+    summary:
+      'Modelos locais do Ollama. Rodam na sua máquina, sem conta, cota ou outro CLI.',
+    docsUrl: 'https://docs.ollama.com',
+    installSteps: [
+      'Instale e abra o Ollama: https://ollama.com/download',
+      'Baixe um modelo com suporte a ferramentas: ollama pull <modelo>',
+    ],
+    verifyCommand: 'ollama list',
+    binEnvKeys: [],
+    defaultBin: null,
+    authMode: 'none',
+  },
 };

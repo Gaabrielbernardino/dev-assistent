@@ -9,6 +9,8 @@ export function providerLabel(id: AgentBackendId): string {
       return "Antigravity";
     case "codex":
       return "Codex";
+    case "ollama":
+      return "Ollama";
     default:
       return "Cursor";
   }
